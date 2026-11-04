@@ -75,6 +75,7 @@
     (:addr :i "lea%k %M0, %=") (:swap :i "xchg%k %0, %1")
     (:sign :l "cqto") (:sign :w "cltd")
     (:xdiv :i "div%k %0") (:xidiv :i "idiv%k %0")
+    (:xumul :i "mul%k %0") (:xsmul :i "imul%k %0")
     (:xcmp :s "ucomiss %S0, %S1") (:xcmp :d "ucomisd %D0, %D1") (:xcmp :i "cmp%k %0, %1")
     (:xtest :i "test%k %0, %1")))
 

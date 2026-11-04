@@ -49,7 +49,10 @@
     ("setthread" . :rsetthread)
     ("setnil" . :rsetnil)
     ("getsp" . :rgetsp)
-    ("setsp" . :rsetsp)))
+    ("setsp" . :rsetsp)
+    ;; not upstream QBE: the high half of a full product (qbcl #20)
+    ("umulh" . :umulh)
+    ("smulh" . :smulh)))
 
 ;;; name string -> op keyword, for the generic-instruction parse path.
 ;;; (phi / call / blit are handled specially by the parser, not here.)
@@ -191,6 +194,9 @@
     (:sign (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:salloc (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xidiv (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
+    ;; isel-internal: one-operand mul / imul, RDX:RAX = RAX * arg0 (for umulh/smulh)
+    (:xumul (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xsmul (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xdiv (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xcmp (:w :l :s :d) (:w :l :s :d) 0 0 0 0 0 0 0 0 0 0)
     (:xtest (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
@@ -239,6 +245,10 @@
     ;; switching, stack scrubbing, non-local exit entries -- qbcl #18).  A
     ;; function that writes RSP keeps an rbp frame, like one that salloc's.
     (:rgetsp       (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; not upstream QBE: `%h =l umulh %a, %b` / `smulh`: the high half of the
+    ;; unsigned / signed full product (qbcl #20).  Pure; amd64 only so far.
+    (:umulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
+    (:smulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
     (:rsetsp       (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; isel-internal flag-setting ops (result of a compare feeding a value).
     (:flagieq  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)

@@ -514,6 +514,8 @@
       ((eq op :sign) (enc-sign e i))
       ((eq op :xdiv) (enc-xdiv e i 6))
       ((eq op :xidiv) (enc-xdiv e i 7))
+      ((eq op :xumul) (enc-xdiv e i 4))                          ; mul%k  F7 /4
+      ((eq op :xsmul) (enc-xdiv e i 5))                          ; imul%k F7 /5
       ((eq op :xtest) (enc-test e i))
       ((eq op :swap) (enc-swap e i))
       ((eq op :salloc) (enc-salloc e i))

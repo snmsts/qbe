@@ -66,6 +66,7 @@ case "$OS" in
     # amd64_sbcl (not upstream): SBCL's Lisp convention, entered natively
     run amd64-sbcl-e2e
     run amd64-sbcl-encode
+    run amd64-mulh
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`

@@ -100,6 +100,10 @@ conservative GC keep working:
 - R12 and R13 are reserved. The IL reads them as `%t =l thread` (R13, the
   thread base) and `%n =l nil` (R12, NIL). It writes them with `setthread`
   and `setnil`, so that a SysV function can enter Lisp from C.
+- `%h =l umulh %a, %b` and `smulh` give the high half of the unsigned / signed
+  full product (amd64 only so far). Overflow and carry checks need no new ops:
+  `test/amd64-mulh.lisp` writes them in plain IL and checks them against the C
+  compiler's `__builtin_*_overflow`.
 - `%sp =l getsp` and `setsp %sp` read and write rsp, for stack switching and
   stack scrubbing. A function that writes rsp keeps an rbp frame, the same way
   one that uses `salloc` does.

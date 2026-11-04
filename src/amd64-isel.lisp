@@ -497,6 +497,21 @@
     (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
     (when dcon (emit :copy k dvr divisor nil))))
 
+;; not upstream: umulh/smulh (qbcl #20).  The one-operand mul/imul takes RAX and
+;; leaves the full product in RDX:RAX; the high half is RDX.  Shaped like
+;; sel-divrem: RDX gets a dummy definition first so the allocator keeps it free,
+;; RAX is marked clobbered after, and a constant multiplier goes to a register.
+(defun sel-mulh (i fn)
+  (let* ((k (ins-cls i)) (m (ins-arg1 i)) (mcon (con-p m))
+         (mr (if mcon (newtmp "isel" k fn) m)))
+    (emit :copy k (ins-to i) (rg 3) nil)             ; result: RDX
+    (emit :copy k nil (rg 1) nil)                    ; RAX clobbered
+    (emit (if (eq (ins-op i) :umulh) :xumul :xsmul) k nil mr nil)
+    (emit :copy k (rg 3) (getcon 0 fn) nil)          ; reserve RDX
+    (emit :copy k (rg 1) (ins-arg0 i) nil)
+    (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
+    (when mcon (emit :copy k mr m nil))))
+
 ;; variable shift amounts must be in CL (RCX) (amd64/isel.c sel Osar/Oshr/Oshl).
 (defun sel-shift (i fn)
   (let ((k (ins-cls i)) (amt (ins-arg1 i)) (ic (copy-ins i)))
@@ -580,6 +595,7 @@
       ((member op *sel-passthrough*) (sel-emit i fn))
       ((member op '(:div :rem :udiv :urem))
        (if (= (cls-base k) 1) (sel-emit i fn) (sel-divrem i fn)))
+      ((member op '(:umulh :smulh)) (sel-mulh i fn))
       ((member op '(:sar :shr :shl))
        (if (con-p (ins-arg1 i)) (sel-emit i fn) (sel-shift i fn)))
       ((iscmp op)
