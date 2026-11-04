@@ -445,8 +445,9 @@
   '(:copy :add :sub :neg :mul :and :or :xor :xtest
     :stosi :dtosi :swtof :sltof :exts :truncd :cast
     :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc
-    ;; not upstream: amd64_sbcl's register reads, emitted as a plain mov
-    :rgetsp :rsetsp :blkaddr))
+    ;; not upstream: amd64_sbcl's blkaddr (its target ops are declared:
+    ;; target-ops.lisp)
+    :blkaddr))
 
 (defun emit-fix (ic fn)
   "Emit already-prepared instruction IC, then fix up both operands (the C
@@ -793,12 +794,9 @@
 
 (defun amd64-isel (fn)
   "amd64 instruction selection (M3/B3 + slice d: addressing modes / fast locals)."
-  ;; amd64_sbcl's setsp moves rsp under the function's feet: like salloc, it
-  ;; needs the rbp frame and an epilogue that does not trust rsp
-  (when (some (lambda (b) (find :rsetsp (blk-ins b) :key #'ins-op)) (fn-blocks fn))
-    (setf (fn-dynalloc fn) t))
-  ;; declared target ops that need an rbp frame (getfp reads this function's
-  ;; rbp; a Lisp frame always has one)
+  ;; declared target ops that need an rbp frame: getfp reads this function's
+  ;; rbp (a Lisp frame always has one); setsp moves rsp under the function's
+  ;; feet, so like salloc it needs an epilogue that does not trust rsp
   (when (some (lambda (b) (some (lambda (i) (let ((d (target-op (ins-op i))))
                                               (and d (target-op-needs-frame d))))
                                 (blk-ins b)))

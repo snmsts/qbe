@@ -45,3 +45,17 @@
   :il-name "setnil" :targets ("amd64_sbcl") :result nil :args (:l) :effect :writes-state
   :emit "movq %L0, %%r12"
   :encode (lambda (e i) (enc-to-glob e (ins-arg0 i) +r12+)))
+
+;;; `%sp =l getsp` / `setsp %sp` read and write RSP (stack switching, stack
+;;; scrubbing, non-local exit entries -- qbcl #18, #25).  A function that
+;;; writes RSP keeps an rbp frame, like one that salloc's.
+(define-target-op :rgetsp
+  :il-name "getsp" :targets ("amd64_sbcl") :result :l :args () :effect :reads-state
+  :emit "movq %%rsp, %="
+  :encode (lambda (e i) (enc-from-glob e (ins-to i) +rsp+)))
+
+(define-target-op :rsetsp
+  :il-name "setsp" :targets ("amd64_sbcl") :result nil :args (:l) :effect :writes-state
+  :needs-frame t
+  :emit "movq %L0, %%rsp"
+  :encode (lambda (e i) (enc-to-glob e (ins-arg0 i) +rsp+)))

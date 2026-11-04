@@ -480,9 +480,6 @@
       ((eq op :nop))
       ((target-op op) (funcall (target-op-encode (target-op op)) e i)) ; target-ops.lisp
       ((eq op :call) (enc-call e i))
-      ;; amd64_sbcl (amd64-sbcl.lisp): RSP
-      ((eq op :rgetsp) (enc-from-glob e (ins-to i) +rsp+))
-      ((eq op :rsetsp) (enc-to-glob e (ins-arg0 i) +rsp+))
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))
        (enc-fbin e i (ecase op (:add #x58) (:sub #x5c) (:mul #x59) (:div #x5e))
                  (member op '(:add :mul))))

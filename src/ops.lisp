@@ -42,8 +42,6 @@
     ("lispargc" . :lispargc)
     ("lispsetval" . :lispsetval)
     ("lispsetcount" . :lispsetcount)
-    ("getsp" . :rgetsp)
-    ("setsp" . :rsetsp)
     ;; not upstream QBE: the high half of a full product (qbcl #20)
     ("umulh" . :umulh)
     ("smulh" . :smulh)))
@@ -243,15 +241,10 @@ by an alias prints that alias."
     (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetcount (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
-    ;; amd64_sbcl: `%sp =l getsp` / `setsp %sp` read and write RSP (stack
-    ;; switching, stack scrubbing, non-local exit entries -- qbcl #18).  A
-    ;; function that writes RSP keeps an rbp frame, like one that salloc's.
-    (:rgetsp       (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; not upstream QBE: `%h =l umulh %a, %b` / `smulh`: the high half of the
     ;; unsigned / signed full product (qbcl #20).  Pure; amd64 only so far.
     (:umulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
     (:smulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
-    (:rsetsp       (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; amd64_sbcl, non-local exits (qbcl #18): `%pc =l blkaddr @L` is L's
     ;; address, L being a jump-in entry (amd64-sbcl.lisp).  Pinned: blkaddr
     ;; closes its block, whose invisible second edge leads to L.  (getfp is a

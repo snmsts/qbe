@@ -229,9 +229,6 @@
       ((eq op :neg) (be-emit-neg i e))
       ((eq op :div) (be-emit-div i e))
       ((eq op :call) (be-emit-call i e))
-      ;; amd64_sbcl (amd64-sbcl.lisp): read / write RSP
-      ((eq op :rgetsp) (be-emitf "movq %%rsp, %=" i e))
-      ((eq op :rsetsp) (be-emitf "movq %L0, %%rsp" i e))
       ;; non-local exits (amd64-sbcl.lisp, qbcl #18)
       ((eq op :blkaddr)
        (unless (reg-p (ins-to i)) (error "emit: blkaddr into ~s" (ins-to i)))
