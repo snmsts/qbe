@@ -164,10 +164,14 @@ drop unreachable blocks from the layout list."
 (defun simpljmp (fn)
   (let* ((nblk (fn-nblk fn))
          (ret (make-instance 'blk :name "ret"))
-         (uf (make-array (1+ nblk) :initial-element nil)))
+         (uf (make-array (1+ nblk) :initial-element nil))
+         ;; Not in cfg.c: a Lisp function (amd64-sbcl.lisp) keeps each return,
+         ;; whose RCall mask says how its epilogue sets CF (single/multiple
+         ;; values); merging them into one shared block would lose that.
+         (merge-rets (not (lisp-fn-p fn))))
     (setf (blk-id ret) nblk (fn-nblk fn) (1+ nblk) (blk-jmp-type ret) :ret0)
     (dolist (b (fn-blocks fn))
-      (when (eq (blk-jmp-type b) :ret0)
+      (when (and merge-rets (eq (blk-jmp-type b) :ret0))
         (setf (blk-jmp-type b) :jmp (blk-s1 b) ret))
       (when (and (null (blk-ins b)) (eq (blk-jmp-type b) :jmp))
         (let ((rep (uf-find (blk-s1 b) uf)))
@@ -178,5 +182,5 @@ drop unreachable blocks from the layout list."
       (when (blk-s2 b) (setf (blk-s2 b) (uf-find (blk-s2 b) uf)))
       (when (and (blk-s1 b) (eq (blk-s1 b) (blk-s2 b)))
         (setf (blk-jmp-type b) :jmp (blk-s2 b) nil)))
-    (setf (fn-blocks fn) (append (fn-blocks fn) (list ret)))
+    (when merge-rets (setf (fn-blocks fn) (append (fn-blocks fn) (list ret))))
     (loop for (b . rest) on (fn-blocks fn) do (setf (blk-link b) (car rest)))))

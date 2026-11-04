@@ -466,6 +466,10 @@
                 (emit :loadsw :l nr r0 nil)
                 (emit :add :l r0 ap (if isint z c4))))))))))
 
+(defparameter *lisp-only-ops*
+  '(:rthread :rnil :lispval :lispcount :lispargc :lispsetval :lispsetcount)
+  "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
+
 (defun lisp-conv-check (fn)
   "A `lisp` function or call is only meaningful on amd64_sbcl (amd64-sbcl.lisp);
 refuse it elsewhere instead of lowering it as SysV."
@@ -473,7 +477,7 @@ refuse it elsewhere instead of lowering it as SysV."
     (when (or (lisp-fn-p fn)
               (some (lambda (b) (some (lambda (i) (or (and (eq (ins-op i) :call)
                                                            (eq (ins-arg1 i) :lisp))
-                                                      (member (ins-op i) '(:rthread :rnil))))
+                                                      (member (ins-op i) *lisp-only-ops*)))
                                       (blk-ins b)))
                     (fn-blocks fn)))
       (error "qbe: `lisp` calling convention needs the amd64_sbcl target (~a)"
@@ -486,19 +490,24 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
   (dolist (b (fn-blocks fn)) (setf (blk-visit b) 0))
   (let ((*abi-ral* nil) (*abi-fa* 0) (lispfn (lisp-fn-p fn)))
     ;; 1. lower parameters
-    (let* ((start (fn-start fn)) (pars '()) (rest nil))
+    (let* ((start (fn-start fn)) (pars '()) (rest nil) (argcs '()))
+      (when lispfn                      ; `lispargc` reads RCX on entry
+        (setf argcs (remove :lispargc (blk-ins start) :key #'ins-op :test-not #'eq)
+              (blk-ins start) (remove :lispargc (blk-ins start) :key #'ins-op)))
       (dolist (i (blk-ins start))
         (if (and (null rest) (ispar-op (ins-op i))) (push i pars) (push i rest)))
       (setf pars (nreverse pars) rest (nreverse rest))
       (let ((*emitted* nil))
-        (setf *abi-fa* (if lispfn (sel-par-lisp fn pars) (sel-par fn pars)))
+        (setf *abi-fa* (if lispfn (sel-par-lisp fn pars argcs) (sel-par fn pars)))
         (setf (blk-ins start) (append *emitted* rest))))
     ;; 2. lower returns, calls (and later varargs); start block processed LAST so
     ;; the accumulated struct-return pad allocs land at its head.
     (let* ((blocks (fn-blocks fn)) (start (car blocks)))
       (dolist (b (append (cdr blocks) (list start)))
-        (let ((*emitted* nil) (vec (coerce (blk-ins b) 'vector)))
-          (if lispfn (sel-ret-lisp b fn) (sel-ret b fn))
+        (let ((*emitted* nil) (vec (coerce (blk-ins b) 'vector)) (setvals '()) (setcount nil))
+          (when (lisp-target-p)
+            (multiple-value-setq (vec setvals setcount) (lisp-prepare-block vec lispfn)))
+          (if lispfn (sel-ret-lisp b fn setvals setcount) (sel-ret b fn))
           (loop with k = (length vec) while (> k 0) do
             (decf k)
             (let ((i (aref vec k)))
@@ -510,6 +519,7 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
                        (sel-call-lisp fn (coerce (subseq vec i0 k) 'list) i)
                        (sel-call fn (coerce (subseq vec i0 k) 'list) i))
                    (setf k i0)))
+                ((member (ins-op i) '(:lispval :lispcount)) (sel-lispres i))
                 ((eq (ins-op i) :vastart) (sel-vastart fn *abi-fa* (ins-arg0 i)))
                 ((eq (ins-op i) :vaarg) (sel-vaarg fn b i))
                 (t (push i *emitted*)))))

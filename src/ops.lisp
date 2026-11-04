@@ -39,7 +39,13 @@
     ;; not upstream QBE: amd64_sbcl's global registers (amd64-sbcl.lisp).
     ;; Not :thread/:nil -- a keyword spelled NIL invites mistakes.
     ("thread" . :rthread)
-    ("nil" . :rnil)))
+    ("nil" . :rnil)
+    ;; amd64_sbcl: Lisp multiple values and argument count (amd64-sbcl.lisp)
+    ("lispval" . :lispval)
+    ("lispcount" . :lispcount)
+    ("lispargc" . :lispargc)
+    ("lispsetval" . :lispsetval)
+    ("lispsetcount" . :lispsetcount)))
 
 ;;; name string -> op keyword, for the generic-instruction parse path.
 ;;; (phi / call / blit are handled specially by the parser, not here.)
@@ -208,6 +214,15 @@
     ;; amd64_sbcl: read R13 (thread) / R12 (NIL); no arguments, pure
     (:rthread (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:rnil    (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
+    ;; amd64_sbcl: `%v =l lispval %call, N` / `%n =l lispcount %call` read a
+    ;; Lisp call's extra results; `%n =l lispargc` the incoming count;
+    ;; `lispsetval N, %v` / `lispsetcount %n` set a Lisp return's.  Pinned:
+    ;; abi1 finds them by position (next to their call / their ret).
+    (:lispval      (:e :l :e :e) (:e :l :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:lispcount    (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:lispsetcount (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; isel-internal flag-setting ops (result of a compare feeding a value).
     (:flagieq  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:flagine  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)

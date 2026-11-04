@@ -100,8 +100,21 @@ conservative GC keep working:
 - R12 and R13 are reserved. The IL reads them as `%t =l thread` (R13, the
   thread base) and `%n =l nil` (R12, NIL).
 
-So far this covers fixed arguments and a single return value (RDI, RCX = fixnum
-1, CF = 0). It produces assembly text only: the encoder refuses Lisp frames.
+Values and the argument count:
+- A call's extra results are read with `%v =l lispval %r, 1|2` (RSI/RDX) and
+  `%n =l lispcount %r` (RCX), where `%r` is the call's own result.
+- The incoming count is read with `%n =l lispargc`.
+- A return sets values 1 and 2 with `lispsetval 1|2, %v`, and the count (a
+  fixnum) with `lispsetcount %n`.
+- Without `lispsetcount` the return is single-valued: RCX = fixnum 1.
+- CF tells SBCL code that reads it whether the return is single (0) or
+  multiple (1). It is set statically, or from RCX when the count is only
+  known at run time.
+- Values from the fourth on travel through the thread structure, as in
+  SBCL's `:tls-based-mv-return`. The IL does that itself, through `thread`.
+
+This covers fixed arguments only. Tail calls, `&more` and non-local exits are
+not done yet. It produces assembly text only: the encoder refuses Lisp frames.
 `test/amd64-sbcl-e2e.lisp` enters compiled Lisp functions through an assembly
 stub that builds the frame the way SBCL's `call_into_lisp` does, and checks
 these:
@@ -111,6 +124,10 @@ these:
 - recursion
 - calls through a register with `env`
 - thread-base loads and stores through `thread`, and comparisons against `nil`
+- three values returned and received, with an unrelated instruction between
+  the call and `lispval`
+- the incoming argument count
+- CF for constant and run-time counts (one, several, zero)
 - a C call from Lisp code, with SysV stack alignment
 - a walk of the rbp chain through Lisp frames
 

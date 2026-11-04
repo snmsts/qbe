@@ -385,12 +385,18 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
           (+ (* 4 f) (* 8 o)
              (if (tg-windows) 0 (* 176 (if (fn-vararg fn) 1 0)))))))
 
-(defun be-emit-epilogue (e)
+(defun be-emit-epilogue (e &optional retref)
   (let ((s (es-stream e)) (fn (es-fn e)) (rclob (tg-rclob)))
-    ;; Lisp convention: no callee-saves; `leave` also undoes any salloc.  CF=0
-    ;; tells a CF-reading caller (SBCL's own code) "single value".
+    ;; Lisp convention: no callee-saves; `leave` also undoes any salloc.  CF
+    ;; tells a CF-reading caller (SBCL's own code) single (0) or multiple (1)
+    ;; values; leave and ret keep the flags.  RCX holds the count as a fixnum,
+    ;; and r11 is free here, so CF = (RCX != fixnum 1) is `neg (rcx - 2)`.
     (when (lisp-fn-p fn)
-      (format s "~Cleave~%~Cclc~%~Cret~%" #\Tab #\Tab #\Tab)
+      (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
+        (0 (format s "~Cleave~%~Cclc~%" #\Tab #\Tab))
+        (1 (format s "~Cleave~%~Cstc~%" #\Tab #\Tab))
+        (2 (format s "~Cleaq -2(%rcx), %r11~%~Cnegq %r11~%~Cleave~%" #\Tab #\Tab #\Tab)))
+      (format s "~Cret~%" #\Tab)
       (return-from be-emit-epilogue))
     ;; a dynalloc function moved rsp; restore it to the fixed frame before leave
     (when (fn-dynalloc fn)
@@ -411,7 +417,7 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
   (let ((s (es-stream e)) (l (tg-asloc)))
     (case (blk-jmp-type b)
       (:hlt (format s "~Cud2~%" #\Tab) t)
-      (:ret0 (be-emit-epilogue e) t)
+      (:ret0 (be-emit-epilogue e (blk-jmp-arg b)) t)
       (:jmp (cond ((not (eq (blk-s1 b) (blk-link b)))
                    (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
                   (t nil)))

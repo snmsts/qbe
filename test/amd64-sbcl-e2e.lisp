@@ -155,6 +155,40 @@ export lisp function l $isnil(l %x) {
   ret %e
 }
 
+# multiple values and the argument count (qbcl #14)
+export lisp function l $three(l %a) {
+@start
+  %b =l add %a, 1
+  %c =l add %a, 2
+  lispsetval 1, %b
+  lispsetval 2, %c
+  lispsetcount 6
+  ret %a
+}
+export lisp function l $recv3(l %x) {
+@start
+  %v0 =l call lisp $three(l %x)
+  %x2 =l mul %x, 1000
+  %v1 =l lispval %v0, 1
+  %v2 =l lispval %v0, 2
+  %n =l lispcount %v0
+  %s1 =l add %v0, %v1
+  %s2 =l add %s1, %v2
+  %s3 =l add %s2, %n
+  %s4 =l add %s3, %x2
+  ret %s4
+}
+export lisp function l $argc(l %a) {
+@start
+  %n =l lispargc
+  ret %n
+}
+export lisp function l $dyncount(l %n) {
+@start
+  lispsetcount %n
+  ret %n
+}
+
 # a C call from Lisp code, and a walk of the rbp chain from C
 export lisp function l $deep(l %n) {
 @start
@@ -218,7 +252,7 @@ call_lisp:
 #include <stdio.h>
 extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
-  tls(), tlsacross(), isnil();
+  tls(), tlsacross(), isnil(), three(), recv3(), argc(), dyncount();
 long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
 long thread_block[8];
 
@@ -254,6 +288,14 @@ static void check(const char *name, long got, long want) {
   if (!ok) fails++;
 }
 
+/* a call whose returned count / CF are the point */
+static void check_mv(const char *name, long got, long want, long count, long cf) {
+  int ok = got == want && last_count == count && last_cf == cf;
+  printf(\"%s %s => %ld (want %ld) rcx=%ld (want %ld) cf=%ld (want %ld)\\n\",
+         ok ? \"ok  \" : \"FAIL\", name, got, want, last_count, count, last_cf, cf);
+  if (!ok) fails++;
+}
+
 int main(void) {
   check(\"id\", call_lisp(id, 42, 0, 0, 1), 42);
   check(\"add3\", call_lisp(add3, 10, 20, 30, 3), 10 + 40 + 90);
@@ -269,6 +311,13 @@ int main(void) {
   check(\"thread across a call\", call_lisp(tlsacross, 9, 0, 0, 1), 9);
   check(\"nil is R12\", call_lisp(isnil, 0x1234, 0, 0, 1), 1);
   check(\"nil is not 7\", call_lisp(isnil, 7, 0, 0, 1), 0);
+  /* three(10) returns 10, 11, 12 with count 3 (fixnum 6) and CF = 1 */
+  check_mv(\"3 values returned\", call_lisp(three, 10, 0, 0, 1), 10, 6, 1);
+  check(\"3 values received\", call_lisp(recv3, 10, 0, 0, 1), 10 + 11 + 12 + 6 + 10000);
+  check_mv(\"argument count\", call_lisp(argc, 1, 2, 3, 3), 6, 2, 0);
+  check_mv(\"run-time count, single\", call_lisp(dyncount, 2, 0, 0, 1), 2, 2, 0);
+  check_mv(\"run-time count, multiple\", call_lisp(dyncount, 8, 0, 0, 1), 8, 8, 1);
+  check_mv(\"run-time count, zero\", call_lisp(dyncount, 0, 0, 0, 1), 0, 0, 1);
   /* walk's frame -> deep(0) -> ... -> deep(6): 7 hops to call_lisp's frame */
   check(\"rbp chain\", call_lisp(deep, 6, 0, 0, 1), 7);
   return fails;
