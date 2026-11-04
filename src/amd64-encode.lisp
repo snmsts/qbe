@@ -444,7 +444,15 @@
           (enc-fcopy e x15 (ins-arg0 i) cls)
           (enc-fcopy e (ins-arg0 i) (ins-arg1 i) cls)
           (enc-fcopy e (ins-arg1 i) x15 cls))
-        (rr e #x87 (ins-arg0 i) (ins-arg1 i) cls))))
+        (let ((a (ins-arg0 i)) (b (ins-arg1 i)))
+          ;; `as` takes the one-byte form 90+r when either side is the
+          ;; accumulator -- except xchg %eax,%eax, whose 90 would be a nop.
+          (if (and (reg-p a) (reg-p b) (or (= (rhw a) 0) (= (rhw b) 0))
+                   (not (and (= (rhw a) 0) (= (rhw b) 0))))
+              (let ((other (if (= (rhw a) 0) (rhw b) (rhw a))))
+                (maybe-rex e (wbit cls) 0 0 (ash other -3))
+                (e8 e (logior #x90 (logand other 7))))
+              (rr e #x87 a b cls))))))
 
 ;;; byte/half extends (movsx/movzx reg or mem source); BYTE forces REX to reach a
 ;;; low-byte source (sil/dil/spl/bpl).  Same opcodes as the byte/half loads.
@@ -471,6 +479,11 @@
     (cond
       ((eq op :nop))
       ((eq op :call) (enc-call e i))
+      ;; amd64_sbcl (amd64-sbcl.lisp): the global registers R13 (thread), R12 (NIL)
+      ((eq op :rthread) (enc-from-glob e (ins-to i) +r13+))
+      ((eq op :rnil) (enc-from-glob e (ins-to i) +r12+))
+      ((eq op :rsetthread) (enc-to-glob e (ins-arg0 i) +r13+))
+      ((eq op :rsetnil) (enc-to-glob e (ins-arg0 i) +r12+))
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))
        (enc-fbin e i (ecase op (:add #x58) (:sub #x5c) (:mul #x59) (:div #x5e))
                  (member op '(:add :mul))))
@@ -511,6 +524,9 @@
 ;;; internal symbols directly and externs through a stub.  Reg call = FF /2.
 (defun enc-call (e i)
   (let ((a0 (ins-arg0 i)))
+    ;; a Lisp call hands the callee its frame only now (be-emit-call)
+    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+      (rr-hw e #x89 (hwid +lisp-newfp-reg+) (hwid +rbp+) 1))      ; movq %r11, %rbp
     (cond
       ((con-p a0)
        (e8 e #xe8)
@@ -537,6 +553,28 @@
 
 (defun enc-push (e hw) (when (>= hw 8) (e8 e #x41)) (e8 e (logior #x50 (logand hw 7))))
 (defun enc-pop  (e hw) (when (>= hw 8) (e8 e #x41)) (e8 e (logior #x58 (logand hw 7))))
+
+(defun rbp-mem (off) (make-mem :base (rg +rbp+) :offset (make-con :kind :bits :value off)))
+
+(defun enc-from-glob (e to glob)
+  "movq %glob, %to (be-emitins `movq %r13, %=`)."
+  (unless (reg-p to) (error "enc: thread/nil into ~s" to))
+  (rr-hw e #x89 (hwid glob) (rhw to) 1))
+
+(defun enc-to-glob (e src glob)
+  "movq src, %glob (be-emitins `movq %L0, %r13`).  A constant is encoded the
+way `as` encodes `movq $imm, %reg` -- C7 /0 imm32, or movabs past 32 bits --
+not through enc-copy, which would pick the shorter movl."
+  (cond
+    ((reg-p src) (rr-hw e #x89 (rhw src) (hwid glob) 1))
+    ((con-bits-p src)
+     (let ((v (con-rawbits src)) (hw (hwid glob)))
+       (if (<= (- (ash 1 31)) (norm-i64 v) (1- (ash 1 31)))
+           (progn (maybe-rex e 1 0 0 (ash hw -3)) (e8 e #xc7) (e8 e (modrm 3 0 hw))
+                  (e32 e (logand v #xffffffff)))
+           (progn (maybe-rex e 1 0 0 (ash hw -3)) (e8 e (logior #xb8 (logand hw 7)))
+                  (dotimes (k 8) (e8 e (ldb (byte 8 (* 8 k)) v)))))))
+    (t (error "enc: setthread/setnil from ~s" src))))
 
 ;;; ---- p2align NOP fill -----------------------------------------------------
 ;;; gas's amd64 code-alignment NOP table (verified byte-exact via `.nops N` and
@@ -580,13 +618,26 @@
                :fix (nreverse (enc-fixups e)))))
 
 ;;; epilogue (mirrors be-emit-epilogue): pop callee-saves, leave/add, ret.
-(defun enc-epilogue (e es)
+(defun enc-epilogue (e es &optional retref)
   (let ((fn (es-fn es)))
+    ;; Lisp convention (be-emit-epilogue): no callee-saves; CF from the mask
+    (when (lisp-fn-p fn)
+      (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
+        (0 (e8 e #xc9) (e8 e #xf8))                               ; leave; clc
+        (1 (e8 e #xc9) (e8 e #xf9))                               ; leave; stc
+        (2 (enc-rm-mem e (hwid +r11+) (make-mem :base (rg +rcx+)
+                                                :offset (make-con :kind :bits :value -2))
+                       1 '(#x8d))                                 ; leaq -2(%rcx), %r11
+           (maybe-rex e 1 0 0 1) (e8 e #xf7) (e8 e (modrm 3 3 (logand (hwid +r11+) 7))) ; negq %r11
+           (e8 e #xc9)))                                          ; leave
+      (e8 e #xc3)                                                 ; ret
+      (return-from enc-epilogue))
     (when (fn-dynalloc fn)                        ; rsp moved by salloc: restore it first
       (rr-hw e #x89 (hwid +rbp+) (hwid +rsp+) 1)  ; movq %rbp, %rsp
       (alu-imm-hw e 5 (+ (es-fsz es) (* (es-nclob es) 8)) (hwid +rsp+) 1))  ; subq $..,%rsp
-    (loop for k from (1- (length *rclob*)) downto 0
-          for rc = (aref *rclob* k)
+    (loop with rclob = (tg-rclob)         ; the target's set (amd64_sbcl differs)
+          for k from (1- (length rclob)) downto 0
+          for rc = (aref rclob k)
           when (logbitp rc (fn-reg fn))
             do (enc-pop e (hwid rc)))
     (cond ((= (es-fp es) +rbp+) (e8 e #xc9))                       ; leave
@@ -598,7 +649,7 @@
 (defun plan-term (b es)
   (case (blk-jmp-type b)
     (:hlt  (values (list (make-item :kind :bytes :bytes #(#x0f #x0b))) t))
-    (:ret0 (values (list (chunk-item es (lambda (e) (enc-epilogue e es)))) t))
+    (:ret0 (values (list (chunk-item es (lambda (e) (enc-epilogue e es (blk-jmp-arg b))))) t))
     (:jmp  (if (eq (blk-s1 b) (blk-link b))
                (values nil nil)
                (values (list (make-item :kind :jmp :target (blk-id (blk-s1 b)))) t)))
@@ -677,34 +728,30 @@
 (defun enc-prologue (e es)
   (let ((fn (es-fn es)))
     (e8 e #xf3) (e8 e #x0f) (e8 e #x1e) (e8 e #xfa)       ; endbr64
+    (when (lisp-fn-p fn)                                  ; Lisp frame (be-emit-fn)
+      (enc-rm-mem e 0 (rbp-mem 8) 0 '(#x8f))              ; popq 8(%rbp)
+      (enc-rm-mem e (hwid +rsp+) (rbp-mem (- (es-fsz es))) 1 '(#x8d))  ; leaq -fsz(%rbp), %rsp
+      (return-from enc-prologue))
     (when (= (es-fp es) +rbp+)
       (enc-push e (hwid +rbp+))                           ; pushq %rbp
       (rr-hw e #x89 (hwid +rsp+) (hwid +rbp+) 1))         ; movq %rsp, %rbp
     (when (> (es-fsz es) 0)
       (alu-imm-hw e 5 (es-fsz es) (hwid +rsp+) 1))        ; subq $fsz, %rsp
     (when (fn-vararg fn) (enc-vararg-save e))             ; spill arg regs (va_start)
-    (loop for rc across *rclob*                            ; callee-save pushes
+    (loop for rc across (tg-rclob)                         ; callee-save pushes
           when (logbitp rc (fn-reg fn))
             do (enc-push e (hwid rc)) (incf (es-nclob es)))))
 
 (defun enc-fn (fn)
   "Encode a backend-pipelined FN to (values code-bytes symbols fixups)."
-  ;; The encoder's prologue/epilogue are SysV-only (they read *rclob* directly);
-  ;; the Lisp frame of amd64-sbcl.lisp is assembly-text only for now.
-  (when (or (lisp-fn-p fn)
-            (some (lambda (b)
-                    (some (lambda (i) (and (eq (ins-op i) :call) (call-ref-p (ins-arg1 i))
-                                           (lisp-mask-p (call-ref-val (ins-arg1 i)))))
-                          (blk-ins b)))
-                  (fn-blocks fn)))
-    (error "qbe encode: the Lisp convention (~a) is not supported by the encoder yet"
-           (fn-name fn)))
   (let* ((leaf (notany (lambda (b) (some (lambda (i) (eq (ins-op i) :call)) (blk-ins b)))
                        (fn-blocks fn)))
          (es (make-es :fn fn :leaf leaf))
          (items '()) (lbl nil))
     ;; a non-leaf, vararg, or dynalloc function needs the rbp frame (be-emit-fn)
-    (setf (es-fp es) (if (and leaf (not (fn-vararg fn)) (not (fn-dynalloc fn))) +rsp+ +rbp+))
+    (setf (es-fp es) (if (and leaf (not (fn-vararg fn)) (not (fn-dynalloc fn))
+                              (not (lisp-fn-p fn)))       ; a Lisp frame always has rbp
+                         +rsp+ +rbp+))
     (be-framesz es)                                       ; -> es-fsz (reuse emit.c logic)
     (push (chunk-item es (lambda (e) (enc-prologue e es))) items)
     ;; body, layout order.  A block gets a label when the prior block didn't fall

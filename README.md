@@ -115,7 +115,9 @@ Values and the argument count:
   SBCL's `:tls-based-mv-return`. The IL does that itself, through `thread`.
 
 This covers fixed arguments only. Tail calls, `&more` and non-local exits are
-not done yet. It produces assembly text only: the encoder refuses Lisp frames.
+not done yet. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
+checks that the encoded bytes of every function in the e2e module match
+what `as` makes of the text emitter's output.
 `test/amd64-sbcl-e2e.lisp` enters compiled Lisp functions through an assembly
 stub that builds the frame the way SBCL's `call_into_lisp` does, and checks
 these:
