@@ -284,8 +284,12 @@
           (decf i)
           (block iter
             (let* ((ins (aref bins i)) (op (ins-op ins)) sz r1 r (ld nil))
+              ;; a declared target op that writes memory is a call here:
+              ;; memory the function let escape is unknown after it
+              ;; (target-ops.lisp; finer :mem-write aliasing can come later)
               (when (or (killsl (ins-to ins) sl)
-                        (and (eq op :call) (escapes (slice-ref sl) fn)))
+                        (and (or (eq op :call) (target-op-writes-memory-p op))
+                             (escapes (slice-ref sl) fn)))
                 (return-from def (go-load)))
               (cond
                 ((setf ld (isload-op op)) (setf sz (loadsz ins) r1 (ins-arg0 ins) r (ins-to ins)))

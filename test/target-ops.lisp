@@ -55,5 +55,55 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
   (check (format nil "dump parses back to the same text~%~a~%--- vs ---~%~a" d1 d2)
          (string= d1 d2)))
 
+;;; 2. the passes read a declaration's :effect.  Two ops declared here, from
+;;;    outside qbe-cl, exist only to drive the passes (never emitted):
+;;;    testclr8 %p writes 8 bytes at %p; %r =l testbump changes machine state
+;;;    and also returns a value.
+(define-target-op :test-clr8
+  :il-name "testclr8" :targets ("amd64_sbcl") :result nil :args (:l) :effect :mem-write
+  :emit (lambda (i e) (declare (ignore i e)) (error "test op"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "test op")))
+(define-target-op :test-bump
+  :il-name "testbump" :targets ("amd64_sbcl") :result :l :args () :effect :writes-state
+  :emit (lambda (i e) (declare (ignore i e)) (error "test op"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "test op")))
+
+(defun fn-ops (fn)
+  (loop for b in (fn-blocks fn) append (mapcar #'ins-op (blk-ins b))))
+
+(defun after-passes (text passes)
+  "Parse TEXT (one function) for amd64_sbcl and run PASSES (functions of fn)."
+  (let ((*target* *amd64-sbcl-target*))
+    (let ((fn (first (module-funcs (parse-string text)))))
+      (dolist (p passes fn) (funcall p fn)))))
+
+(defun through-loadopt (text)
+  (after-passes text (list #'fill-cfg #'fill-use #'promote #'fill-use #'ssa #'fill-use
+                           #'fill-alias #'loadopt)))
+
+;;; loadopt must not forward a store across an op that writes memory.
+(dolist (case '(("heap pointer" "function l $f(l %p) {
+@s
+	storel 1, %p
+	~a
+	%v =l loadl %p
+	ret %v
+}")
+                ("stack slot" "function l $f() {
+@s
+	%p =l alloc8 8
+	storel 1, %p
+	~a
+	%v =l loadl %p
+	ret %v
+}")))
+  (destructuring-bind (what fmt) case
+    ;; control: without the op, the load is forwarded away (so the test can
+    ;; see forwarding at all)
+    (check (format nil "loadopt forwards the store (~a, control)" what)
+           (not (member :load (fn-ops (through-loadopt (format nil fmt ""))))))
+    (check (format nil "loadopt keeps the load after a :mem-write op (~a)" what)
+           (member :load (fn-ops (through-loadopt (format nil fmt "testclr8 %p")))))))
+
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))

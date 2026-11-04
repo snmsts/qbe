@@ -94,6 +94,12 @@ Every option is data (unevaluated) except :emit and :encode, which are code."
                                collect k
                                collect (if (member k '(:emit :encode)) v `',v))))
 
+(defun target-op-writes-memory-p (op)
+  "True if OP is a declared target op that writes memory (:mem-write or
+:barrier).  loadopt treats it as a call."
+  (let ((d (target-op op)))
+    (and d (member (target-op-effect d) '(:mem-write :barrier)) t)))
+
 (defun target-op-allowed-p (op)
   "True unless OP is a declared target op the current target does not accept."
   (let ((d (target-op op)))
