@@ -1,4 +1,4 @@
-;;;; amd64-mulh.lisp --- umulh/smulh, and overflow checks in plain IL (qbcl #20)
+;;;; amd64-mulh.lisp --- umulh/smulh; overflow and carry chains in plain IL (#20 #21)
 ;;;;
 ;;;; usage:  ros -Q run -- --script test/amd64-mulh.lisp
 ;;;;
@@ -82,6 +82,31 @@ export function w $mulov(l %a, l %b) {
   %r =w cnel %hi, %sg
   ret %r
 }
+# add with carry in and out (qbcl #21): carry chains for bignums, plain IL.
+# CIN is 0 or 1; the result is the sum, the carry out goes to *COUT
+export function l $adc(l %a, l %b, l %cin, l %cout) {
+@s
+  %s1 =l add %a, %b
+  %c1 =w cultl %s1, %a
+  %s =l add %s1, %cin
+  %c2 =w cultl %s, %s1
+  %c =w or %c1, %c2
+  %cl =l extuw %c
+  storel %cl, %cout
+  ret %s
+}
+# subtract with borrow in and out
+export function l $sbb(l %a, l %b, l %bin, l %bout) {
+@s
+  %d1 =l sub %a, %b
+  %b1 =w cultl %a, %b
+  %d =l sub %d1, %bin
+  %b2 =w cultl %d1, %bin
+  %bo =w or %b1, %b2
+  %bl =l extuw %bo
+  storel %bl, %bout
+  ret %d
+}
 export function w $umulov(l %a, l %b) {
 @s
   %hi =l umulh %a, %b
@@ -98,6 +123,7 @@ extern int64_t umulh_l(int64_t, int64_t), smulh_l(int64_t, int64_t), umulh_k(int
 extern int32_t umulh_w(int32_t, int32_t), smulh_w(int32_t, int32_t);
 extern int addov(int64_t, int64_t), subov(int64_t, int64_t), addcy(int64_t, int64_t),
   subcy(int64_t, int64_t), mulov(int64_t, int64_t), umulov(int64_t, int64_t);
+extern uint64_t adc(uint64_t, uint64_t, uint64_t, uint64_t *), sbb(uint64_t, uint64_t, uint64_t, uint64_t *);
 static int64_t vals[64]; static int nvals;
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
@@ -125,6 +151,16 @@ int main(void) {
     CHECK(\"subcy\", subcy(a, b), __builtin_sub_overflow((uint64_t)a, (uint64_t)b, &ur));
     CHECK(\"mulov\", mulov(a, b), __builtin_mul_overflow(a, b, &r));
     CHECK(\"umulov\", umulov(a, b), __builtin_mul_overflow((uint64_t)a, (uint64_t)b, &ur));
+    for (uint64_t cin = 0; cin <= 1; cin++) {
+      uint64_t co, sum = adc(a, b, cin, &co);
+      unsigned __int128 w = (unsigned __int128)(uint64_t)a + (uint64_t)b + cin;
+      CHECK(\"adc sum\", sum, (uint64_t)w);
+      CHECK(\"adc carry\", co, (uint64_t)(w >> 64));
+      uint64_t bo, dif = sbb(a, b, cin, &bo);
+      unsigned __int128 v = (unsigned __int128)(uint64_t)a - (uint64_t)b - cin;
+      CHECK(\"sbb difference\", dif, (uint64_t)v);
+      CHECK(\"sbb borrow\", bo, (uint64_t)((uint64_t)a < (uint64_t)b + cin || ((uint64_t)b == UINT64_MAX && cin)));
+    }
   }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
