@@ -100,6 +100,14 @@ Every option is data (unevaluated) except :emit and :encode, which are code."
   (let ((d (target-op op)))
     (and d (member (target-op-effect d) '(:mem-write :barrier)) t)))
 
+(defun target-op-removable-p (op)
+  "True if an unused result of OP may be dropped.  Ops that are not declared
+keep the old rule (isel drops any unused result: upstream has no op with both
+a result and a side effect except call, whose result abi1 turns into a
+register)."
+  (let ((d (target-op op)))
+    (or (null d) (and (member (target-op-effect d) '(:pure :reads-state)) t))))
+
 (defun target-op-allowed-p (op)
   "True unless OP is a declared target op the current target does not accept."
   (let ((d (target-op op)))

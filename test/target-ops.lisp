@@ -105,5 +105,31 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
     (check (format nil "loadopt keeps the load after a :mem-write op (~a)" what)
            (member :load (fn-ops (through-loadopt (format nil fmt "testclr8 %p")))))))
 
+;;; isel drops an unused result only when the op may be dropped: a state
+;;; read (thread) goes, a state write that also returns a value (testbump)
+;;; stays.  Checked right after isel.
+(defun through-isel (text)
+  (after-passes text (list #'fill-cfg #'fill-use #'promote #'fill-use #'ssa #'fill-use
+                           #'fill-alias #'loadopt #'fill-use #'fill-alias #'coalesce
+                           #'fill-use #'fill-dom #'gvn #'fill-cfg #'simplcfg
+                           #'fill-use #'fill-dom #'gcm #'fill-use
+                           #'ifconvert #'fill-cfg #'fill-use #'fill-dom
+                           (lambda (fn) (funcall (target-abi1 *target*) fn))
+                           #'simpl #'fill-cfg #'fill-use
+                           (lambda (fn) (funcall (target-isel *target*) fn)))))
+
+(check "isel drops an unused thread read (control)"
+       (not (member :rthread (fn-ops (through-isel "function $f() {
+@s
+	%r =l thread
+	ret
+}")))))
+(check "isel keeps an unused result of a :writes-state op"
+       (member :test-bump (fn-ops (through-isel "function $f() {
+@s
+	%r =l testbump
+	ret
+}"))))
+
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))

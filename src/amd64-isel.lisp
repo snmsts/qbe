@@ -583,8 +583,10 @@
             (setf (ins-arg0 cur) (fixarg (ins-arg0 cur) sop :l fn 0 :l)))))))
 
 (defun sel (i fn)
-  ;; dead-code elimination: an unused pure result is dropped
+  ;; dead-code elimination: an unused pure result is dropped (a declared
+  ;; target op only if its :effect allows it -- target-ops.lisp)
   (when (and (tmp-p (ins-to i))
+             (target-op-removable-p (ins-op i))
              (not (reg-p (ins-to i)))
              (not (reg-p (ins-arg0 i))) (not (reg-p (ins-arg1 i)))
              (= 0 (tmp-nuse (ins-to i))))
