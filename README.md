@@ -121,8 +121,13 @@ Values and the argument count:
 - Values from the fourth on travel through the thread structure, as in
   SBCL's `:tls-based-mv-return`. The IL does that itself, through `thread`.
 
-This covers fixed arguments only. Tail calls, `&more` and non-local exits are
-not done yet. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
+Tail calls: `%r =l call lisp tail $f(...)` followed by `ret %r` reuses the
+frame. It writes the stack arguments into its own argument area, which is sized
+for the larger of incoming and outgoing. It re-pushes the return address and
+jumps, the way SBCL does.
+
+This covers fixed arguments only. `&more` and non-local exits are not done
+yet. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
 checks that the encoded bytes of every function in the e2e module match
 what `as` makes of the text emitter's output.
 `test/amd64-sbcl-e2e.lisp` enters compiled Lisp functions through an assembly
@@ -137,6 +142,8 @@ these:
 - three values returned and received, with an unrelated instruction between
   the call and `lispval`
 - the incoming argument count
+- tail calls: ten million mutual tail calls in constant stack, more and fewer
+  stack arguments out than in, through a register with `env`
 - CF for constant and run-time counts (one, several, zero)
 - a C call from Lisp code, with SysV stack alignment
 - a walk of the rbp chain through Lisp frames

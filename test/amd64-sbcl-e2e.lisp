@@ -237,6 +237,71 @@ export function l $call_lisp_il(l %fn, l %a0, l %a1, l %a2, l %nargs, l %thread,
   ret %r
 }
 
+# tail calls (qbcl #16): even/odd bounce ten million times, which would run
+# out of stack if each call kept a frame
+export lisp function l $even(l %n) {
+@start
+  jnz %n, @rec, @yes
+@yes
+  ret 1
+@rec
+  %m =l sub %n, 1
+  %r =l call lisp tail $odd(l %m)
+  ret %r
+}
+export lisp function l $odd(l %n) {
+@start
+  jnz %n, @rec, @no
+@no
+  ret 0
+@rec
+  %m =l sub %n, 1
+  %r =l call lisp tail $even(l %m)
+  ret %r
+}
+# more stack arguments going out than coming in (1 in, 5 out) ...
+export lisp function l $tail5(l %x) {
+@start
+  %r =l call lisp tail $sum5(l 1, l 2, l 3, l 4, l %x)
+  ret %r
+}
+# ... and fewer (5 in, 1 out), using the incoming stack arguments first
+export lisp function l $tail_from5(l %a, l %b, l %c, l %d, l %e) {
+@start
+  %s =l add %d, %e
+  %r =l call lisp tail $id(l %s)
+  ret %r
+}
+export lisp function l $call_from5(l %x) {
+@start
+  %r =l call lisp $tail_from5(l 1, l 2, l 3, l 4, l %x)
+  ret %r
+}
+# through a register, with the function object in RAX
+export lisp function l $tailreg(l %x) {
+@start
+  %f =l copy $adder
+  %r =l call lisp tail %f(env 100, l %x)
+  ret %r
+}
+# a million self tail calls, each passing two stack arguments
+export lisp function l $loop5(l %n, l %a, l %b, l %c, l %acc) {
+@start
+  jnz %n, @rec, @done
+@done
+  ret %acc
+@rec
+  %m =l sub %n, 1
+  %acc2 =l add %acc, %c
+  %r =l call lisp tail $loop5(l %m, l %a, l %b, l %c, l %acc2)
+  ret %r
+}
+export lisp function l $loop5_start(l %n) {
+@start
+  %r =l call lisp $loop5(l %n, l 1, l 2, l 3, l 0)
+  ret %r
+}
+
 # rsp from the IL (qbcl #18's first step): read it, and run a call on
 # another stack.  A function that writes rsp keeps an rbp frame and its
 # epilogue puts rsp back.
@@ -323,7 +388,8 @@ long other_stack[512] __attribute__((aligned(16)));
 long seen_frame;
 long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); return x * 2; }
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
-  tls(), tlsacross(), isnil(), three(), recv3(), argc(), dyncount();
+  tls(), tlsacross(), isnil(), three(), recv3(), argc(), dyncount(),
+  even(), odd(), tail5(), call_from5(), tailreg(), loop5_start();
 long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
 long thread_block[8];
 
@@ -399,6 +465,13 @@ static void run_all(void) {
   check_mv(\"run-time count, single\", call(dyncount, 2, 0, 0, 1), 2, 2, 0);
   check_mv(\"run-time count, multiple\", call(dyncount, 8, 0, 0, 1), 8, 8, 1);
   check_mv(\"run-time count, zero\", call(dyncount, 0, 0, 0, 1), 0, 0, 1);
+  /* tail calls: constant stack depth, more and fewer stack args, via a register */
+  check(\"tail calls: even(10000000)\", call(even, 10000000, 0, 0, 1), 1);
+  check(\"tail calls: odd(7)\", call(odd, 7, 0, 0, 1), 1);
+  check(\"tail call, 1 in 5 out\", call(tail5, 5, 0, 0, 1), 55);
+  check(\"tail call, 5 in 1 out\", call(call_from5, 10, 0, 0, 1), 14);
+  check(\"tail call through a register\", call(tailreg, 5, 0, 0, 1), 105);
+  check(\"a million tail calls with stack args\", call(loop5_start, 1000000, 0, 0, 1), 3000000);
   /* walk's frame -> deep(0) -> ... -> deep(6): 7 hops to call_lisp's frame */
   check(\"rbp chain\", call(deep, 6, 0, 0, 1), 7 + chain_extra);
 }

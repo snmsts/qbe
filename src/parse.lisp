@@ -444,15 +444,18 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
            (if (and (con-p r) (eq (con-kind r) :bits)) (con-value r)
                (error "qbe: constant expected, got ~s" r)))
          (lisp-call-p ()
-           ;; not upstream QBE: `call lisp $f(...)` uses SBCL's Lisp convention.
-           ;; The mark rides in the call's arg1 (a Lisp call never returns a
-           ;; struct, so arg1 is otherwise unused) until abi1 lowers the call.
-           (when (word= (lx-peek l) "lisp") (lx-pop l) t))
+           ;; not upstream QBE: `call lisp $f(...)` uses SBCL's Lisp convention,
+           ;; `call lisp tail $f(...)` (followed by `ret` of its result) is a tail
+           ;; call.  The mark (:lisp / :lisp-tail) rides in the call's arg1 (a
+           ;; Lisp call never returns a struct) until abi1 lowers the call.
+           (when (word= (lx-peek l) "lisp")
+             (lx-pop l)
+             (if (word= (lx-peek l) "tail") (progn (lx-pop l) :lisp-tail) :lisp)))
          (do-call (to k ty)
            (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
              (parse-arglist)               ; emits arg* ins
              (let ((cls (cond ((eq k :c) :l) ((assoc k *subword-par*) :w) (t k)))
-                   (arg1 (cond (lispp :lisp) ((eq k :c) ty))))
+                   (arg1 (cond (lispp lispp) ((eq k :c) ty))))
                (emit (make-instance 'ins :op :call :cls cls :to to
                                          :arg0 callee :arg1 arg1)))))
          (result-line (to)
@@ -483,7 +486,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                 (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
                   (parse-arglist)
                   (emit (make-instance 'ins :op :call :cls :w :arg0 callee
-                                            :arg1 (when lispp :lisp)))))
+                                            :arg1 lispp))))
                ((string= name "blit")
                 (let ((src (parse-ref)))
                   (expect l :comma)

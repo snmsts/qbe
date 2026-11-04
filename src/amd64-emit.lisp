@@ -396,6 +396,10 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
     ;; tells a CF-reading caller (SBCL's own code) single (0) or multiple (1)
     ;; values; leave and ret keep the flags.  RCX holds the count as a fixnum,
     ;; and r11 is free here, so CF = (RCX != fixnum 1) is `neg (rcx - 2)`.
+    (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
+      ;; a tail call (amd64-sbcl.lisp): the callee reuses this frame
+      (format s "~Cpushq 8(%rbp)~%~Cjmpq *%r11~%" #\Tab #\Tab)
+      (return-from be-emit-epilogue))
     (when (lisp-fn-p fn)
       (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
         (0 (format s "~Cleave~%~Cclc~%" #\Tab #\Tab))

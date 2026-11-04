@@ -46,6 +46,7 @@
     ((slot-ref-p r)   (format stream "S~d" (slot-ref-n r)))
     ((mem-p r)        (print-mem r stream))
     ((eq r :lisp)     (write-string "lisp" stream))   ; a not-yet-lowered `call lisp`
+    ((eq r :lisp-tail) (write-string "lisp tail" stream))
     (t (error "qbe: cannot print ref ~s" r))))
 
 (defun print-mem (m stream)

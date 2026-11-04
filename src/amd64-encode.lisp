@@ -625,6 +625,10 @@ not through enc-copy, which would pick the shorter movl."
 (defun enc-epilogue (e es &optional retref)
   (let ((fn (es-fn es)))
     ;; Lisp convention (be-emit-epilogue): no callee-saves; CF from the mask
+    (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
+      (enc-rm-mem e 6 (rbp-mem 8) 0 '(#xff))                     ; pushq 8(%rbp)
+      (maybe-rex e 0 0 0 1) (e8 e #xff) (e8 e (modrm 3 4 (logand (hwid +r11+) 7))) ; jmpq *%r11
+      (return-from enc-epilogue))
     (when (lisp-fn-p fn)
       (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
         (0 (e8 e #xc9) (e8 e #xf8))                               ; leave; clc

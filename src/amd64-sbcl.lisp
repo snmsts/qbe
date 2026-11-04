@@ -31,7 +31,8 @@
 ;;; retregs/argregs decoders which layout to read; SysV masks use bits 0-12.
 ;;;   bit 13      Lisp convention
 ;;;   bits 0-1    (return) number of value registers set: 1-3 (RDI, RSI, RDX)
-;;;   bits 4-5    (call) number of register arguments (0-3)
+;;;   bits 4-5    (call, tail) number of register arguments (0-3)
+;;;   bit 6       (return) a tail call: the block jumps to the callee in R11
 ;;;   bit 7       (call) the new frame pointer rides in +lisp-newfp-reg+
 ;;;   bits 8-9    (return) how CF is set: 0 clc, 1 stc, 2 from RCX at run time
 ;;;   bit 12      (call) RAX carries the function object (env)
@@ -45,27 +46,34 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 
 (defun lisp-mask-p (mask) (logbitp +lisp-call-bit+ mask))
 
-(defun lisp-mask (&key (nreg 0) env newfp (nvals 1) (cf 0))
+(defun lisp-mask (&key (nreg 0) env newfp (nvals 1) (cf 0) tail)
   (logior (ash 1 +lisp-call-bit+) (ash nreg 4) nvals (ash cf 8)
-          (if newfp (ash 1 7) 0) (if env (ash 1 12) 0)))
+          (if tail (ash 1 6) 0) (if newfp (ash 1 7) 0) (if env (ash 1 12) 0)))
+
+(defun lisp-mask-tail-p (mask) (and (lisp-mask-p mask) (logbitp 6 mask)))
 
 (defun lisp-mask-cf (mask) (logand (ash mask -8) 3))
 
 (defun sbcl-retregs (mask)
   "amd64_sbcl retregs.  A Lisp call may set all of RDI/RSI/RDX (values) and RCX
 (count); a Lisp return sets RCX and the value registers its mask names."
-  (if (lisp-mask-p mask)
-      (let ((regs (list +rcx+))
-            (n (if (logbitp 7 mask) 3 (logand mask 3))))
-        (dotimes (j n) (push (aref *lisp-arg-regs* j) regs))
-        (values regs (length regs) 0))
-      (amd64-retregs mask)))
+  (cond
+    ;; a tail call's "return": what is live at the jump is the callee's
+    ;; arguments -- liveness, spill and rega read a ret's live-out from here
+    ((lisp-mask-tail-p mask) (sbcl-argregs mask))
+    ((lisp-mask-p mask)
+     (let ((regs (list +rcx+))
+           (n (if (logbitp 7 mask) 3 (logand mask 3))))
+       (dotimes (j n) (push (aref *lisp-arg-regs* j) regs))
+       (values regs (length regs) 0)))
+    (t (amd64-retregs mask))))
 
 (defun sbcl-argregs (mask)
   (if (lisp-mask-p mask)
       (let ((regs (list +rcx+)))
         (dotimes (j (logand (ash mask -4) 3)) (push (aref *lisp-arg-regs* j) regs))
-        (when (logbitp 7 mask) (push +lisp-newfp-reg+ regs))
+        (when (or (logbitp 7 mask) (logbitp 6 mask))   ; newFP, or the tail target
+          (push +lisp-newfp-reg+ regs))
         (when (logbitp 12 mask) (push +rax+ regs))
         (values regs (length regs) 0))
       (amd64-argregs mask)))
@@ -248,3 +256,49 @@ Returns (values vec setvals setcount); setvals is ((index . value) ...)."
 ;;; the registers inside a function -- the C-to-Lisp entry does exactly that.  Lowering them to
 ;;; a copy out of R13 instead would put an rglob register into rega's register
 ;;; map, which it never holds.
+
+;;; ------------------------------------------------------------- tail calls
+;;; `%r =l call lisp tail F(args)` followed by `ret %r` (qbcl #16).  SBCL's frame
+;;; makes this simple: stack arguments live in the callee's frame below rbp, so
+;;; a tail call writes them into its OWN argument area, loads the register
+;;; arguments, and jumps with the return address re-pushed: `pushq 8(%rbp);
+;;; jmp *%r11`.  The callee's `popq 8(%rbp)` puts it back, and it returns
+;;; straight to our caller.  The argument area is sized for the larger of what
+;;; comes in and what goes out, so the outgoing stores never touch a spill slot;
+;;; incoming stack arguments were all loaded into temps on entry.
+;;; The block keeps a :ret0 terminator whose mask has the tail bit: liveness,
+;;; spill and rega read its live-out from retregs, which for that bit are the
+;;; argument registers; only the epilogue differs.
+
+(defun lisp-tail-call-p (vec b)
+  "Does block B end in `call lisp tail` whose result its ret returns?"
+  (let ((n (length vec)))
+    (and (> n 0)
+         (let ((c (aref vec (1- n))))
+           (and (eq (ins-op c) :call) (eq (ins-arg1 c) :lisp-tail)
+                (eq (blk-jmp-type b) :retl) (ins-to c)
+                (eq (blk-jmp-arg b) (ins-to c)))))))
+
+(defun sel-tail-lisp (b fn args call)
+  (let ((vals '()) (env nil))
+    (dolist (i args)
+      (case (ins-op i)
+        (:arg (unless (eq (ins-cls i) :l) (lisp-unsupported "non-l Lisp argument"))
+              (push (ins-arg0 i) vals))
+        (:arge (setf env (ins-arg0 i)))
+        (t (lisp-unsupported (format nil "argument op ~a" (ins-op i))))))
+    (setf vals (coerce (nreverse vals) 'vector))
+    (let* ((n (length vals)) (nreg (min n +lisp-nregargs+)) (nstk (- n nreg)))
+      (setf (fn-lispstk fn) (max (fn-lispstk fn) nstk))
+      ;; reverse program order (backward emission): stores, then registers
+      (emit :copy :l (rg +lisp-newfp-reg+) (ins-arg0 call) nil)   ; target in R11
+      (when env (emit :copy :l (rg +rax+) env nil))
+      (emit :copy :l (rg +rcx+) (getcon (* 2 n) fn) nil)
+      (loop for j from (1- nreg) downto 0
+            do (emit :copy :l (rg (aref *lisp-arg-regs* j)) (aref vals j) nil))
+      (loop for j from (1- nstk) downto 0
+            do (let ((a (newtmp "abi" :l fn)))
+                 (emit :storel :w nil (aref vals (+ nreg j)) a)
+                 (emit :add :l a (rg +rbp+) (getcon (- (+ 16 (* 8 j))) fn))))
+      (setf (blk-jmp-type b) :ret0
+            (blk-jmp-arg b) (make-call-ref (lisp-mask :nreg nreg :env env :tail t))))))
