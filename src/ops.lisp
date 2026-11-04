@@ -35,7 +35,11 @@
     ("loads" . :load)
     ("loadd" . :load)
     ("alloc1" . :alloc4)
-    ("alloc2" . :alloc4)))
+    ("alloc2" . :alloc4)
+    ;; not upstream QBE: amd64_sbcl's global registers (amd64-sbcl.lisp).
+    ;; Not :thread/:nil -- a keyword spelled NIL invites mistakes.
+    ("thread" . :rthread)
+    ("nil" . :rnil)))
 
 ;;; name string -> op keyword, for the generic-instruction parse path.
 ;;; (phi / call / blit are handled specially by the parser, not here.)
@@ -201,6 +205,9 @@
     (:arge (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:argv (:x :x :x :x) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
     (:call (:m :m :m :m) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl: read R13 (thread) / R12 (NIL); no arguments, pure
+    (:rthread (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:rnil    (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     ;; isel-internal flag-setting ops (result of a compare feeding a value).
     (:flagieq  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:flagine  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)

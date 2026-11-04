@@ -471,8 +471,9 @@
 refuse it elsewhere instead of lowering it as SysV."
   (unless (lisp-target-p)
     (when (or (lisp-fn-p fn)
-              (some (lambda (b) (some (lambda (i) (and (eq (ins-op i) :call)
-                                                       (eq (ins-arg1 i) :lisp)))
+              (some (lambda (b) (some (lambda (i) (or (and (eq (ins-op i) :call)
+                                                           (eq (ins-arg1 i) :lisp))
+                                                      (member (ins-op i) '(:rthread :rnil))))
                                       (blk-ins b)))
                     (fn-blocks fn)))
       (error "qbe: `lisp` calling convention needs the amd64_sbcl target (~a)"

@@ -128,6 +128,33 @@ export lisp function l $viareg(l %x) {
   ret %r
 }
 
+# thread / nil: R13 and R12, readable from the IL (qbcl #15)
+export lisp function l $tls(l %x) {
+@start
+  %t =l thread
+  %a =l add %t, 8
+  %v =l load %a
+  %b =l add %t, 16
+  storel %x, %b
+  %s =l add %v, %x
+  ret %s
+}
+export lisp function l $tlsacross(l %x) {
+@start
+  %t1 =l thread
+  %r =l call lisp $id(l %x)
+  %t2 =l thread
+  %d =l sub %t2, %t1
+  %s =l add %d, %r
+  ret %s
+}
+export lisp function l $isnil(l %x) {
+@start
+  %n =l nil
+  %e =l ceql %x, %n
+  ret %e
+}
+
 # a C call from Lisp code, and a walk of the rbp chain from C
 export lisp function l $deep(l %n) {
 @start
@@ -190,9 +217,10 @@ call_lisp:
 (defparameter *driver-c* "
 #include <stdio.h>
 extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
-extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep();
+extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
+  tls(), tlsacross(), isnil();
 long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
-char thread_block[64];
+long thread_block[8];
 
 /* Called from Lisp: count the rbp hops up to the frame call_lisp built. */
 long walk(void) {
@@ -235,6 +263,12 @@ int main(void) {
   check(\"live across call\", call_lisp(live, 7, 0, 0, 1), want);
   check(\"fib\", call_lisp(fib, 20, 0, 0, 1), 6765);
   check(\"env/register call\", call_lisp(viareg, 5, 0, 0, 1), 105);
+  thread_block[1] = 1000;
+  check(\"thread load\", call_lisp(tls, 5, 0, 0, 1), 1005);
+  check(\"thread store\", thread_block[2], 5);
+  check(\"thread across a call\", call_lisp(tlsacross, 9, 0, 0, 1), 9);
+  check(\"nil is R12\", call_lisp(isnil, 0x1234, 0, 0, 1), 1);
+  check(\"nil is not 7\", call_lisp(isnil, 7, 0, 0, 1), 0);
   /* walk's frame -> deep(0) -> ... -> deep(6): 7 hops to call_lisp's frame */
   check(\"rbp chain\", call_lisp(deep, 6, 0, 0, 1), 7);
   return fails;

@@ -209,6 +209,9 @@
       ((eq op :neg) (be-emit-neg i e))
       ((eq op :div) (be-emit-div i e))
       ((eq op :call) (be-emit-call i e))
+      ;; amd64_sbcl (amd64-sbcl.lisp): read the thread base / NIL register
+      ((eq op :rthread) (be-emitf "movq %%r13, %=" i e))
+      ((eq op :rnil) (be-emitf "movq %%r12, %=" i e))
       ((eq op :salloc)                    ; dynamic stack alloc: rsp -= size
        (be-emitf "subq %L0, %%rsp" i e)
        (when (ins-to i) (be-emitcopy (ins-to i) (rg +rsp+) :l e)))

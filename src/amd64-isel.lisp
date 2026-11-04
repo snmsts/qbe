@@ -439,7 +439,9 @@
 (defparameter *sel-passthrough*
   '(:copy :add :sub :neg :mul :and :or :xor :xtest
     :stosi :dtosi :swtof :sltof :exts :truncd :cast
-    :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc))
+    :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc
+    ;; not upstream: amd64_sbcl's register reads, emitted as a plain mov
+    :rthread :rnil))
 
 (defun emit-fix (ic fn)
   "Emit already-prepared instruction IC, then fix up both operands (the C

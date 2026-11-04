@@ -179,3 +179,9 @@ below rbp for a Lisp function instead of above it."
       (emit :storel :w nil (rg +rbp+) nf)
       (emit :add :l nf r (getcon (- x 16) fn))
       (emit :salloc :l r (getcon x fn) nil))))
+
+;;; `%t =l thread` / `%n =l nil` (ops :rthread / :rnil) stay ordinary pure ops
+;;; all the way: the mid-end shares and moves them, isel passes them through,
+;;; and only the emitter writes `movq %r13, dst` (be-emitins).  Lowering them to
+;;; a copy out of R13 instead would put an rglob register into rega's register
+;;; map, which it never holds.

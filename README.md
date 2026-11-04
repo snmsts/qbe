@@ -97,7 +97,8 @@ conservative GC keep working:
   callee's rbp.
 - rbp is always kept.
 - There are no callee-saved registers.
-- R12 and R13 are reserved.
+- R12 and R13 are reserved. The IL reads them as `%t =l thread` (R13, the
+  thread base) and `%n =l nil` (R12, NIL).
 
 So far this covers fixed arguments and a single return value (RDI, RCX = fixnum
 1, CF = 0). It produces assembly text only: the encoder refuses Lisp frames.
@@ -109,6 +110,7 @@ these:
 - values live across calls
 - recursion
 - calls through a register with `env`
+- thread-base loads and stores through `thread`, and comparisons against `nil`
 - a C call from Lisp code, with SysV stack alignment
 - a walk of the rbp chain through Lisp frames
 
