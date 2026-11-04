@@ -237,6 +237,22 @@ export function l $call_lisp_il(l %fn, l %a0, l %a1, l %a2, l %nargs, l %thread,
   ret %r
 }
 
+# rsp from the IL (qbcl #18's first step): read it, and run a call on
+# another stack.  A function that writes rsp keeps an rbp frame and its
+# epilogue puts rsp back.
+export function l $sp_now() {
+@start
+  %s =l getsp
+  ret %s
+}
+export function l $call_on_stack(l %fn, l %top, l %arg) {
+@start
+  setsp %top
+  %r =l call %fn(l %arg)
+  %r2 =l add %r, 1
+  ret %r2
+}
+
 # a C call from Lisp code, and a walk of the rbp chain from C
 export lisp function l $deep(l %n) {
 @start
@@ -301,6 +317,11 @@ call_lisp:
 extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
 extern long call_lisp_il(void *fn, long a0, long a1, long a2, long nargs,
                          long thread, long nilv);
+extern long sp_now(void);
+extern long call_on_stack(void *fn, void *top, long arg);
+long other_stack[512] __attribute__((aligned(16)));
+long seen_frame;
+long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); return x * 2; }
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), argc(), dyncount();
 long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
@@ -390,6 +411,21 @@ int main(void) {
   use_il = 1; cf_known = 0; chain_extra = 2; thread_block[2] = 0;
   printf(\"-- entry: IL (call_lisp_il)\\n\");
   run_all();
+  printf(\"-- rsp from the IL\\n\");
+  {
+    long here = (long)__builtin_frame_address(0);
+    long sp = sp_now();
+    int ok = sp < here && here - sp < 4096;
+    printf(\"%s getsp: %ld bytes below the C caller's frame\\n\", ok ? \"ok  \" : \"FAIL\", here - sp);
+    if (!ok) fails++;
+    volatile long canary = 99;
+    long r = call_on_stack((void *)on_other_stack, &other_stack[512], 20);
+    int on = seen_frame > (long)other_stack && seen_frame < (long)&other_stack[512];
+    ok = r == 41 && on && seen_frame % 16 == 0 && canary == 99;
+    printf(\"%s setsp: result %ld (want 41), callee %s the other stack, caller's stack %s\\n\",
+           ok ? \"ok  \" : \"FAIL\", r, on ? \"on\" : \"NOT on\", canary == 99 ? \"intact\" : \"BROKEN\");
+    if (!ok) fails++;
+  }
   return fails;
 }
 ")

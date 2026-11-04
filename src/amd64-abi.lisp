@@ -468,7 +468,7 @@
 
 (defparameter *lisp-only-ops*
   '(:rthread :rnil :lispval :lispcount :lispargc :lispsetval :lispsetcount
-    :rsetthread :rsetnil)
+    :rsetthread :rsetnil :rgetsp :rsetsp)
   "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
 
 (defun lisp-conv-check (fn)

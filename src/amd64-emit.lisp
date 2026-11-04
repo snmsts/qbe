@@ -214,6 +214,8 @@
       ((eq op :rnil) (be-emitf "movq %%r12, %=" i e))
       ((eq op :rsetthread) (be-emitf "movq %L0, %%r13" i e))
       ((eq op :rsetnil) (be-emitf "movq %L0, %%r12" i e))
+      ((eq op :rgetsp) (be-emitf "movq %%rsp, %=" i e))
+      ((eq op :rsetsp) (be-emitf "movq %L0, %%rsp" i e))
       ((eq op :salloc)                    ; dynamic stack alloc: rsp -= size
        (be-emitf "subq %L0, %%rsp" i e)
        (when (ins-to i) (be-emitcopy (ins-to i) (rg +rsp+) :l e)))

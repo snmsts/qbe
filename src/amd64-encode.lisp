@@ -484,6 +484,8 @@
       ((eq op :rnil) (enc-from-glob e (ins-to i) +r12+))
       ((eq op :rsetthread) (enc-to-glob e (ins-arg0 i) +r13+))
       ((eq op :rsetnil) (enc-to-glob e (ins-arg0 i) +r12+))
+      ((eq op :rgetsp) (enc-from-glob e (ins-to i) +rsp+))
+      ((eq op :rsetsp) (enc-to-glob e (ins-arg0 i) +rsp+))
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))
        (enc-fbin e i (ecase op (:add #x58) (:sub #x5c) (:mul #x59) (:div #x5e))
                  (member op '(:add :mul))))

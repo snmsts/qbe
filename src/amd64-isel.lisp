@@ -446,7 +446,7 @@
     :stosi :dtosi :swtof :sltof :exts :truncd :cast
     :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc
     ;; not upstream: amd64_sbcl's register reads, emitted as a plain mov
-    :rthread :rnil :rsetthread :rsetnil))
+    :rthread :rnil :rsetthread :rsetnil :rgetsp :rsetsp))
 
 (defun emit-fix (ic fn)
   "Emit already-prepared instruction IC, then fix up both operands (the C
@@ -776,6 +776,10 @@
 
 (defun amd64-isel (fn)
   "amd64 instruction selection (M3/B3 + slice d: addressing modes / fast locals)."
+  ;; amd64_sbcl's setsp moves rsp under the function's feet: like salloc, it
+  ;; needs the rbp frame and an epilogue that does not trust rsp
+  (when (some (lambda (b) (find :rsetsp (blk-ins b) :key #'ins-op)) (fn-blocks fn))
+    (setf (fn-dynalloc fn) t))
   (assign-fast-locals fn)
   (let ((ntmp (fn-ntmp fn)))
     (dolist (b (fn-blocks fn))

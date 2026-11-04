@@ -100,6 +100,9 @@ conservative GC keep working:
 - R12 and R13 are reserved. The IL reads them as `%t =l thread` (R13, the
   thread base) and `%n =l nil` (R12, NIL). It writes them with `setthread`
   and `setnil`, so that a SysV function can enter Lisp from C.
+- `%sp =l getsp` and `setsp %sp` read and write rsp, for stack switching and
+  stack scrubbing. A function that writes rsp keeps an rbp frame, the same way
+  one that uses `salloc` does.
 
 Values and the argument count:
 - A call's extra results are read with `%v =l lispval %r, 1|2` (RSI/RDX) and

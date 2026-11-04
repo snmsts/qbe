@@ -47,7 +47,9 @@
     ("lispsetval" . :lispsetval)
     ("lispsetcount" . :lispsetcount)
     ("setthread" . :rsetthread)
-    ("setnil" . :rsetnil)))
+    ("setnil" . :rsetnil)
+    ("getsp" . :rgetsp)
+    ("setsp" . :rsetsp)))
 
 ;;; name string -> op keyword, for the generic-instruction parse path.
 ;;; (phi / call / blit are handled specially by the parser, not here.)
@@ -233,6 +235,11 @@
     ;; returns.  Pinned: a write to a global register is a side effect.
     (:rsetthread   (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:rsetnil      (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl: `%sp =l getsp` / `setsp %sp` read and write RSP (stack
+    ;; switching, stack scrubbing, non-local exit entries -- qbcl #18).  A
+    ;; function that writes RSP keeps an rbp frame, like one that salloc's.
+    (:rgetsp       (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:rsetsp       (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; isel-internal flag-setting ops (result of a compare feeding a value).
     (:flagieq  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:flagine  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
