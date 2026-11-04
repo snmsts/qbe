@@ -486,6 +486,7 @@
       ((eq op :rsetnil) (enc-to-glob e (ins-arg0 i) +r12+))
       ((eq op :rgetsp) (enc-from-glob e (ins-to i) +rsp+))
       ((eq op :rsetsp) (enc-to-glob e (ins-arg0 i) +rsp+))
+      ((eq op :rgetfp) (enc-from-glob e (ins-to i) +rbp+))       ; qbcl #18
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))
        (enc-fbin e i (ecase op (:add #x58) (:sub #x5c) (:mul #x59) (:div #x5e))
                  (member op '(:add :mul))))
@@ -527,6 +528,7 @@
 ;;; callq sym -> E8 rel32 (field 0) + a PLT32 fixup; solder patches it, resolving
 ;;; internal symbols directly and externs through a stub.  Reg call = FF /2.
 (defun enc-call (e i)
+  (when (nlx-entry-call-p i) (return-from enc-call))   ; emits nothing (be-emit-call)
   (let ((a0 (ins-arg0 i)))
     ;; a Lisp call hands the callee its frame only now (be-emit-call)
     (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
@@ -607,10 +609,11 @@ not through enc-copy, which would pick the shorter movl."
 ;;; (short, 2 B) and grow to near only when the displacement overflows int8, so
 ;;; the result matches `as`'s jump relaxation byte-for-byte.
 (defstruct (item (:conc-name it-))
-  kind                 ; :bytes :label :align :jmp :jcc
+  kind                 ; :bytes :label :align :jmp :jcc :lea
   bytes fix            ; :bytes -> octet vector + local fixup plists
   id                   ; :label -> block id
-  target nib           ; :jmp/:jcc -> target block id (+ jcc opcode low nibble)
+  target nib           ; :jmp/:jcc/:lea -> target block id (+ jcc opcode low nibble,
+                       ;   or :lea's destination register number)
   (size 0) (off 0))
 
 (defun chunk-item (es thunk)
@@ -658,9 +661,10 @@ not through enc-copy, which would pick the shorter movl."
   (case (blk-jmp-type b)
     (:hlt  (values (list (make-item :kind :bytes :bytes #(#x0f #x0b))) t))
     (:ret0 (values (list (chunk-item es (lambda (e) (enc-epilogue e es (blk-jmp-arg b))))) t))
-    (:jmp  (if (eq (blk-s1 b) (blk-link b))
-               (values nil nil)
-               (values (list (make-item :kind :jmp :target (blk-id (blk-s1 b)))) t)))
+    ((:jmp :nlx)                        ; :nlx: s2 is only an analysis edge
+     (if (eq (blk-s1 b) (blk-link b))
+         (values nil nil)
+         (values (list (make-item :kind :jmp :target (blk-id (blk-s1 b)))) t)))
     (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) s1 s2 n)
          (unless c (error "enc: unhandled jump ~s" (blk-jmp-type b)))
          (if (eq (blk-link b) (blk-s2 b))
@@ -678,6 +682,7 @@ not through enc-copy, which would pick the shorter movl."
     (setf (it-size it) (ecase (it-kind it)
                          (:bytes (length (it-bytes it)))
                          ((:label :align) 0)
+                         (:lea 7)                     ; REX.W 8D modrm disp32
                          ((:jmp :jcc) 2))))          ; optimistic short
   (let ((labels (make-hash-table)))
     (dotimes (pass 100 (error "enc: jump relaxation did not converge"))
@@ -709,6 +714,10 @@ not through enc-copy, which would pick the shorter movl."
                     (push (list :offset (+ base (getf fx :offset)) :symbol (getf fx :symbol)
                                 :kind (getf fx :kind) :addend (getf fx :addend))
                           (enc-fixups e)))))
+        (:lea (let ((tgt (gethash (it-target it) labels)) (r (it-nib it)))
+                ;; leaq L(%rip), %r: a block's address (blkaddr, qbcl #18)
+                (e8 e (if (>= r 8) #x4c #x48)) (e8 e #x8d) (e8 e (modrm 0 (logand r 7) 5))
+                (e32 e (- tgt (+ (here e) 4)))))
         (:jmp (let ((tgt (gethash (it-target it) labels)))
                 (cond ((= (it-size it) 2) (e8 e #xeb) (e8 e (logand (- tgt (+ (here e) 1)) #xff)))
                       (t (e8 e #xe9) (e32 e (- tgt (+ (here e) 4)))))))
@@ -765,12 +774,29 @@ not through enc-copy, which would pick the shorter movl."
     ;; body, layout order.  A block gets a label when the prior block didn't fall
     ;; through into it or it has >1 preds; a loop header (some pred id >= its own)
     ;; additionally gets a `.p2align 4`.  (Mirrors be-emit-fn's label placement.)
-    (loop for b = (fn-start fn) then (blk-link b) while b do
-      (when (and (or lbl (> (length (blk-preds b)) 1))
+    (loop with entries = (nlx-targets fn)
+          for b = (fn-start fn) then (blk-link b) while b do
+      (when (and (or lbl (> (length (blk-preds b)) 1) (member b entries))
                  (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
         (push (make-item :kind :align) items))
       (push (make-item :kind :label :id (blk-id b)) items)
-      (push (chunk-item es (lambda (e) (dolist (i (blk-ins b)) (enc-ins e i)))) items)
+      ;; a blkaddr's lea names a label, so it is an item of its own, resolved
+      ;; with the jumps; the instructions around it are chunks as usual
+      (let ((run '()))
+        (flet ((flush ()
+                 (let ((ins (reverse run)))
+                   (push (chunk-item es (lambda (e) (dolist (i ins) (enc-ins e i)))) items))
+                 (setf run '())))
+          (dolist (i (blk-ins b))
+            (if (eq (ins-op i) :blkaddr)
+                (progn
+                  (unless (reg-p (ins-to i)) (error "enc: blkaddr into ~s" (ins-to i)))
+                  (flush)
+                  (push (make-item :kind :lea :target (blk-id (nlx-target b))
+                                   :nib (rhw (ins-to i)))
+                        items))
+                (push i run)))
+          (flush)))
       (multiple-value-bind (titems next-lbl) (plan-term b es)
         (dolist (it titems) (push it items))
         (setf lbl next-lbl)))

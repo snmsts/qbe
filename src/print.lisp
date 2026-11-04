@@ -76,6 +76,8 @@
           (when (cdr rest) (write-string ", " stream)))
   (write-char #\Newline stream))
 
+(defvar *print-blk* nil "The block print-fn is printing (for blkaddr).")
+
 (defun print-ins (i stream)
   (write-char #\Tab stream)
   (let ((to (ins-to i)))
@@ -85,6 +87,9 @@
     (write-string (op-name (ins-op i)) stream)
     (when (and (null to) (classchar-op-p (ins-op i)))
       (write-char (class-char (ins-cls i)) stream))
+    ;; amd64_sbcl (qbcl #18): blkaddr names its block's invisible second edge
+    (when (and (eq (ins-op i) :blkaddr) *print-blk*)
+      (format stream " @~a" (blk-name (blk-s2 *print-blk*))))
     (unless (null (ins-arg0 i))
       (write-char #\Space stream)
       (print-ref (ins-arg0 i) stream))
@@ -105,6 +110,11 @@
          (format stream ", :~a" (typ-name (fn-rettyp fn))))
        (write-char #\Newline stream))
       ((eq jt :hlt) (format stream "~chlt~%" #\Tab))
+      ;; amd64_sbcl (qbcl #18): after a blkaddr, control goes on to s1; the
+      ;; edge to s2 (the jump-in entry) is only for the analyses
+      ((eq jt :nlx)
+       (unless (eq (blk-s1 b) (blk-link b))
+         (format stream "~cjmp @~a~%" #\Tab (blk-name (blk-s1 b)))))
       ((eq jt :jmp)
        (unless (eq (blk-s1 b) (blk-link b))
          (format stream "~cjmp @~a~%" #\Tab (blk-name (blk-s1 b)))))
@@ -123,7 +133,7 @@
   (dolist (b (fn-blocks fn))
     (format stream "@~a~%" (blk-name b))
     (dolist (p (blk-phis b)) (print-phi p stream))
-    (dolist (i (blk-ins b)) (print-ins i stream))
+    (let ((*print-blk* b)) (dolist (i (blk-ins b)) (print-ins i stream)))
     (print-jmp b fn stream))
   (format stream "}~%"))
 

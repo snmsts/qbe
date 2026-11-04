@@ -318,6 +318,31 @@ export function l $call_on_stack(l %fn, l %top, l %arg) {
   ret %r2
 }
 
+# non-local exits (qbcl #18).  `blkaddr @L` gives the address of a jump-in
+# entry; C (do_nlx) jumps there with rbp = our frame and every register
+# filled with junk.  %y2 is defined after the last Lisp call and used only in
+# @entry: it survives only because the entry's invisible edge keeps it live
+# and the entry's clobber puts it in a slot.
+export lisp function l $catcher(l %x) {
+@start
+  %y1 =l call lisp $id(l %x)
+  %x2 =l add %x, 10
+  %y2 =l call lisp $id(l %x2)
+  %fp =l getfp
+  %pc =l blkaddr @entry
+  call $nlx_register(l %fp, l %pc)
+  %r =l call lisp $thrower(l %x)
+  ret %r
+@entry
+  %m =l mul %y1, 1000
+  %s =l add %m, %y2
+  ret %s
+}
+export lisp function l $thrower(l %x) {
+@start
+  %r =l call $do_nlx(l %x)
+  ret %r
+}
 # a C call from Lisp code, and a walk of the rbp chain from C
 export lisp function l $deep(l %n) {
 @start
@@ -374,6 +399,25 @@ call_lisp:
 	popq %rbx
 	popq %rbp
 	ret
+
+# void nlx_jump(long fp, void *pc): what an unwinder's final jump does
+	.globl nlx_jump
+nlx_jump:
+	movq %rsi, %r11
+	movq %rdi, %rbp
+	movabsq $0x5a5a5a5a5a5a5a5a, %rax
+	movq %rax, %rbx
+	movq %rax, %rcx
+	movq %rax, %rdx
+	movq %rax, %rsi
+	movq %rax, %rdi
+	movq %rax, %r8
+	movq %rax, %r9
+	movq %rax, %r10
+	movq %rax, %r14
+	movq %rax, %r15
+	jmpq *%r11
+
 	.section .note.GNU-stack,\"\",@progbits
 ")
 
@@ -389,7 +433,16 @@ long seen_frame;
 long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); return x * 2; }
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), argc(), dyncount(),
-  even(), odd(), tail5(), call_from5(), tailreg(), loop5_start();
+  even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
+  catcher();
+extern void nlx_jump(long fp, void *pc);
+static long nlx_fp, nlx_mode;
+static void *nlx_pc;
+void nlx_register(long fp, void *pc) { nlx_fp = fp; nlx_pc = pc; }
+long do_nlx(long x) {
+  if (nlx_mode == 1) nlx_jump(nlx_fp, nlx_pc);
+  return x;
+}
 long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
 long thread_block[8];
 
@@ -472,6 +525,12 @@ static void run_all(void) {
   check(\"tail call, 5 in 1 out\", call(call_from5, 10, 0, 0, 1), 14);
   check(\"tail call through a register\", call(tailreg, 5, 0, 0, 1), 105);
   check(\"a million tail calls with stack args\", call(loop5_start, 1000000, 0, 0, 1), 3000000);
+  /* non-local exits (qbcl #18) */
+  nlx_mode = 0;
+  check(\"nlx: no exit, normal return\", call(catcher, 5, 0, 0, 1), 5);
+  nlx_mode = 1;
+  check(\"nlx: jump into the entry, values kept\", call(catcher, 5, 0, 0, 1), 5 * 1000 + 15);
+  nlx_mode = 0;
   /* walk's frame -> deep(0) -> ... -> deep(6): 7 hops to call_lisp's frame */
   check(\"rbp chain\", call(deep, 6, 0, 0, 1), 7 + chain_extra);
 }

@@ -196,6 +196,22 @@
                   (t (error "bad spec %~a" d))))))))
     (write-char #\Newline s)))
 
+(defvar *emit-blk* nil "The block whose instructions are being emitted.")
+(defvar *emit-id0* 0 "The function's first block label number.")
+
+(defun nlx-target (b)
+  "The jump-in entry that block B's blkaddr names: its :nlx edge's s2."
+  (unless (eq (blk-jmp-type b) :nlx) (error "emit: blkaddr in a block not ending in :nlx"))
+  ;; nothing may run before the clobber: the jump in would skip no code, but
+  ;; any move placed ahead of it would read garbage registers
+  (let ((l (blk-s2 b)))
+    (unless (and (blk-ins l) (nlx-entry-call-p (first (blk-ins l))))
+      (error "emit: jump-in entry @~a does not start with its clobber" (blk-name l)))
+    l))
+
+(defun nlx-targets (fn)
+  (loop for b in (fn-blocks fn) when (eq (blk-jmp-type b) :nlx) collect (blk-s2 b)))
+
 (defun be-emitcopy (to arg0 cls e)
   (be-emitins (make-instance 'ins :op :copy :cls cls :to to :arg0 arg0 :arg1 nil) e))
 
@@ -217,6 +233,13 @@
       ((eq op :rsetnil) (be-emitf "movq %L0, %%r12" i e))
       ((eq op :rgetsp) (be-emitf "movq %%rsp, %=" i e))
       ((eq op :rsetsp) (be-emitf "movq %L0, %%rsp" i e))
+      ;; non-local exits (amd64-sbcl.lisp, qbcl #18)
+      ((eq op :rgetfp) (be-emitf "movq %%rbp, %=" i e))
+      ((eq op :blkaddr)
+       (unless (reg-p (ins-to i)) (error "emit: blkaddr into ~s" (ins-to i)))
+       (es-out e "~Cleaq ~abb~d(%rip), %~a~%" #\Tab (tg-asloc)
+               (+ *emit-id0* (blk-id (nlx-target *emit-blk*)))
+               (regtoa (reg-id (ins-to i)) +slong+)))
       ((eq op :salloc)                    ; dynamic stack alloc: rsp -= size
        (be-emitf "subq %L0, %%rsp" i e)
        (when (ins-to i) (be-emitcopy (ins-to i) (rg +rsp+) :l e)))
@@ -329,6 +352,7 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
            t))))))
 
 (defun be-emit-call (i e)
+  (when (nlx-entry-call-p i) (return-from be-emit-call))   ; emits nothing
   (let ((a0 (ins-arg0 i)))
     ;; Lisp call: only now hand the callee its frame (amd64-sbcl.lisp) -- the
     ;; allocator may have put rbp-relative reloads anywhere before this point.
@@ -427,9 +451,10 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
     (case (blk-jmp-type b)
       (:hlt (format s "~Cud2~%" #\Tab) t)
       (:ret0 (be-emit-epilogue e (blk-jmp-arg b)) t)
-      (:jmp (cond ((not (eq (blk-s1 b) (blk-link b)))
-                   (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
-                  (t nil)))
+      ;; :nlx (after a blkaddr) goes on to s1 only; s2 is the jump-in entry
+      ((:jmp :nlx) (cond ((not (eq (blk-s1 b) (blk-link b)))
+                          (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
+                         (t nil)))
       (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) (n 1))
            (unless c (error "emit: unhandled jump ~s" (blk-jmp-type b)))
            ;; amd64_winabi_emitfn additionally always takes the swapped form for
@@ -492,16 +517,16 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
             when (logbitp rc (fn-reg fn))
             do (format stream "~Cpushq %~a~%" #\Tab (regtoa rc +slong+))
                (incf (es-nclob e))))
-    (let ((lbl nil) (l (tg-asloc)))
+    (let ((lbl nil) (l (tg-asloc)) (entries (nlx-targets fn)) (*emit-id0* id0))
       (loop for b = (fn-start fn) then (blk-link b) while b do
-        (when (or lbl (> (length (blk-preds b)) 1))
+        (when (or lbl (> (length (blk-preds b)) 1) (member b entries))
           ;; amd64_winabi_emitfn has no loop-header alignment; only the SysV
           ;; emitter pads a block that a back edge reaches.
           (when (and (not (tg-windows))
                      (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
             (format stream ".p2align 4~%"))
           (format stream "~abb~d:~%" l (+ id0 (blk-id b))))
-        (dolist (i (blk-ins b)) (be-emitins i e))
+        (let ((*emit-blk* b)) (dolist (i (blk-ins b)) (be-emitins i e)))
         (setf lbl (be-emit-jmp b e id0))))
     ;; elf_emitfnfin -- ELF only: amd64_winabi_emitfn emits no symbol-size
     ;; footer at all, and the shared emitfn skips it when T.apple.

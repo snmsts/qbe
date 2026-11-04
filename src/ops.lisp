@@ -50,6 +50,7 @@
     ("setnil" . :rsetnil)
     ("getsp" . :rgetsp)
     ("setsp" . :rsetsp)
+    ("getfp" . :rgetfp)
     ;; not upstream QBE: the high half of a full product (qbcl #20)
     ("umulh" . :umulh)
     ("smulh" . :smulh)))
@@ -250,6 +251,12 @@
     (:umulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
     (:smulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
     (:rsetsp       (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl, non-local exits (qbcl #18): `%fp =l getfp` reads RBP, the
+    ;; frame an unwind block records; `%pc =l blkaddr @L` is L's address, L
+    ;; being a jump-in entry (amd64-sbcl.lisp).  Pinned: blkaddr closes its
+    ;; block, whose invisible second edge leads to L.
+    (:rgetfp       (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:blkaddr      (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; isel-internal flag-setting ops (result of a compare feeding a value).
     (:flagieq  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:flagine  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)

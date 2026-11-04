@@ -446,7 +446,7 @@
     :stosi :dtosi :swtof :sltof :exts :truncd :cast
     :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc
     ;; not upstream: amd64_sbcl's register reads, emitted as a plain mov
-    :rthread :rnil :rsetthread :rsetnil :rgetsp :rsetsp))
+    :rthread :rnil :rsetthread :rsetnil :rgetsp :rsetsp :rgetfp :blkaddr))
 
 (defun emit-fix (ic fn)
   "Emit already-prepared instruction IC, then fix up both operands (the C
@@ -795,6 +795,9 @@
   ;; amd64_sbcl's setsp moves rsp under the function's feet: like salloc, it
   ;; needs the rbp frame and an epilogue that does not trust rsp
   (when (some (lambda (b) (find :rsetsp (blk-ins b) :key #'ins-op)) (fn-blocks fn))
+    (setf (fn-dynalloc fn) t))
+  ;; getfp reads this function's rbp, so it needs one (a Lisp frame always has)
+  (when (some (lambda (b) (find :rgetfp (blk-ins b) :key #'ins-op)) (fn-blocks fn))
     (setf (fn-dynalloc fn) t))
   (assign-fast-locals fn)
   (let ((ntmp (fn-ntmp fn)))

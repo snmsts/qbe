@@ -357,7 +357,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
         (cons (make-hash-table :test 'equal))
         (ordered '())
         (cur nil) (cur-ins '()) (cur-phis '())
-        (param-ins '()))
+        (param-ins '()) (nlx-count 0))
     ;; con[0]=UNDEF, con[1]= the pre-seeded integer 0 (QBE parsefn seeds these);
     ;; con idx tracks interning order for rcmp.  Next new con gets idx 2.
     (setf (gethash '(:bits 0) cons) (make-con :kind :bits :value 0 :idx 1))
@@ -472,6 +472,16 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                     (push (make-instance 'phi :to to :cls k :args (nreverse args))
                           cur-phis)))
                  ((word= op "call") (do-call to k ty))
+                 ;; not upstream QBE (qbcl #18): `%pc =l blkaddr @L` closes
+                 ;; the block.  Its terminator :nlx goes on to a fresh block
+                 ;; (s1) and has an invisible second edge to L (s2), so every
+                 ;; pass sees what is live into L.  See amd64-sbcl.lisp.
+                 ((word= op "blkaddr")
+                  (let ((target (blk-for (cdr (expect l :lbl))))
+                        (next (blk-for (format nil "~a.nlx~d" (blk-name cur) (incf nlx-count)))))
+                    (emit (make-instance 'ins :op :blkaddr :cls k :to to))
+                    (setf (blk-jmp-type cur) :nlx (blk-s1 cur) next (blk-s2 cur) target)
+                    (begin-block (blk-name next))))
                  ((eq (car op) :word)
                   (let ((opk (writable-op (cdr op))))
                     (unless opk (error "qbe: unknown instruction ~s" op))

@@ -36,7 +36,9 @@
 ;;;   bit 7       (call) the new frame pointer rides in +lisp-newfp-reg+
 ;;;   bits 8-9    (return) how CF is set: 0 clc, 1 stc, 2 from RCX at run time
 ;;;   bit 12      (call) RAX carries the function object (env)
+;;;   bit 14      (call) the clobber at a jump-in entry: emits nothing (qbcl #18)
 (defconstant +lisp-call-bit+ 13)
+(defconstant +lisp-nlx-bit+ 14)
 (defconstant +lisp-newfp-reg+ +r11+
   "Register that carries the callee's frame pointer into the call instruction,
 which moves it to rbp only then: setting rbp any earlier would break the
@@ -52,12 +54,22 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 
 (defun lisp-mask-tail-p (mask) (and (lisp-mask-p mask) (logbitp 6 mask)))
 
+(defun lisp-mask-nlx-p (mask) (and (lisp-mask-p mask) (logbitp +lisp-nlx-bit+ mask)))
+
+(defun nlx-entry-call-p (i)
+  "Is I the pseudo-call that opens a jump-in entry (it emits no code)?"
+  (and (eq (ins-op i) :call) (call-ref-p (ins-arg1 i))
+       (lisp-mask-nlx-p (call-ref-val (ins-arg1 i)))))
+
 (defun lisp-mask-cf (mask) (logand (ash mask -8) 3))
 
 (defun sbcl-retregs (mask)
   "amd64_sbcl retregs.  A Lisp call may set all of RDI/RSI/RDX (values) and RCX
 (count); a Lisp return sets RCX and the value registers its mask names."
   (cond
+    ;; a jump-in entry's pseudo-call "defines" RDI only so that the copy after
+    ;; it -- what spill and rega key a call's clobbers off -- reads something
+    ((lisp-mask-nlx-p mask) (values (list +rdi+) 1 0))
     ;; a tail call's "return": what is live at the jump is the callee's
     ;; arguments -- liveness, spill and rega read a ret's live-out from here
     ((lisp-mask-tail-p mask) (sbcl-argregs mask))
@@ -69,14 +81,16 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
     (t (amd64-retregs mask))))
 
 (defun sbcl-argregs (mask)
-  (if (lisp-mask-p mask)
+  (cond
+    ((lisp-mask-nlx-p mask) (values nil 0 0))   ; reads no register at all
+    ((lisp-mask-p mask)
       (let ((regs (list +rcx+)))
         (dotimes (j (logand (ash mask -4) 3)) (push (aref *lisp-arg-regs* j) regs))
         (when (or (logbitp 7 mask) (logbitp 6 mask))   ; newFP, or the tail target
           (push +lisp-newfp-reg+ regs))
         (when (logbitp 12 mask) (push +rax+ regs))
-        (values regs (length regs) 0))
-      (amd64-argregs mask)))
+        (values regs (length regs) 0)))
+    (t (amd64-argregs mask))))
 
 ;;; Registers.  Every allocatable register is caller-save, for C calls too:
 ;;; then the values live across ANY call sit in the frame, where SBCL's
@@ -302,3 +316,44 @@ Returns (values vec setvals setcount); setvals is ((index . value) ...)."
                  (emit :add :l a (rg +rbp+) (getcon (- (+ 16 (* 8 j))) fn))))
       (setf (blk-jmp-type b) :ret0
             (blk-jmp-arg b) (make-call-ref (lisp-mask :nreg nreg :env env :tail t))))))
+
+;;; ------------------------------------------------------- non-local exits
+;;; qbcl #18, scheme A (qbcl docs/nlx-design.md).  `%pc =l blkaddr @L` gives
+;;; the address of L, a jump-in entry: an unwinder sets rbp to this function's
+;;; frame and jumps (or calls) there, with every register holding garbage and
+;;; rsp somewhere below the frame.
+;;;
+;;;  - The parser closes the block at blkaddr with a terminator :nlx whose s1
+;;;    is the code that follows and whose s2 is L.  Control never takes the s2
+;;;    edge, but liveness, SSA and dominance all see it, so the values L uses
+;;;    are exactly those live at the blkaddr -- C's setjmp semantics.
+;;;  - abi1 opens L with a pseudo-call that clobbers every register and emits
+;;;    nothing.  Spill then gives every value live into L a slot (a temp's slot
+;;;    is its own, and it is stored right after the definition), and L reloads
+;;;    them from there; no register is live into L.
+;;;  - L must be reached only through that edge: a normal predecessor would
+;;;    need moves on the edge, which the jump does not run.  The IL producer
+;;;    makes a dedicated entry block that then jumps wherever it likes.
+;;;  - Only `lisp` functions: their epilogue is `leave`, which does not trust
+;;;    rsp.  A SysV one pops its callee-saves relative to rsp.
+
+(defun lisp-nlx-entries (fn)
+  "abi1 for amd64_sbcl: check every jump-in entry and open it with the clobber."
+  (dolist (b (fn-blocks fn))
+    (when (eq (blk-jmp-type b) :nlx)
+      (let ((l (blk-s2 b)))
+        (unless (lisp-fn-p fn)
+          (error "qbe amd64_sbcl: blkaddr outside a `lisp` function (~a)" (fn-name fn)))
+        (unless (equal (blk-preds l) (list b))
+          (error "qbe amd64_sbcl: @~a is a blkaddr target, but is also reached ~
+                  another way (~a); give the entry a block of its own"
+                 (blk-name l) (fn-name fn)))
+        (unless (null (blk-phis l))
+          (error "qbe amd64_sbcl: blkaddr target @~a has phis" (blk-name l)))
+        (setf (blk-ins l)
+              (list* (make-instance 'ins :op :call :cls :l :to nil :arg0 nil
+                                        :arg1 (make-call-ref
+                                               (logior (lisp-mask :nvals 1)
+                                                       (ash 1 +lisp-nlx-bit+))))
+                     (make-instance 'ins :op :copy :cls :l :to nil :arg0 (rg +rdi+))
+                     (blk-ins l)))))))

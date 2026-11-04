@@ -468,7 +468,7 @@
 
 (defparameter *lisp-only-ops*
   '(:rthread :rnil :lispval :lispcount :lispargc :lispsetval :lispsetcount
-    :rsetthread :rsetnil :rgetsp :rsetsp)
+    :rsetthread :rsetnil :rgetsp :rsetsp :rgetfp :blkaddr)
   "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
 
 (defun lisp-conv-check (fn)
@@ -537,4 +537,6 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
                 (t (push i *emitted*)))))
           (when (eq b start)
             (dolist (ra *abi-ral*) (push ra *emitted*)))
-          (setf (blk-ins b) *emitted*))))))
+          (setf (blk-ins b) *emitted*))))
+    ;; 3. jump-in entries of non-local exits (amd64-sbcl.lisp, qbcl #18)
+    (when (lisp-target-p) (lisp-nlx-entries fn))))
