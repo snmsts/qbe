@@ -131,5 +131,26 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
 	ret
 }"))))
 
+;;; gcm removes an unused pinned op only if it may be dropped (canelim):
+;;; the state read goes, the state write stays.
+(defun through-gcm (text)
+  (after-passes text (list #'fill-cfg #'fill-use #'promote #'fill-use #'ssa #'fill-use
+                           #'fill-alias #'loadopt #'fill-use #'fill-alias #'coalesce
+                           #'fill-use #'fill-dom #'gvn #'fill-cfg #'simplcfg
+                           #'fill-use #'fill-dom #'gcm)))
+
+(check "gcm removes an unused :reads-state op (thread)"
+       (not (member :rthread (fn-ops (through-gcm "function $f() {
+@s
+	%r =l thread
+	ret
+}")))))
+(check "gcm keeps an unused :writes-state op (testbump)"
+       (member :test-bump (fn-ops (through-gcm "function $f() {
+@s
+	%r =l testbump
+	ret
+}"))))
+
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))

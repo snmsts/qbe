@@ -101,8 +101,12 @@
 (defun arg-op-p (op) (member op '(:arg :argsb :argub :argsh :arguh :argc :arge :argv)))
 
 (defun canelim (i)
-  "gcm.c canelim: pinned ins removable when unused (load/alloc/int-div)."
-  (or (isload-op (ins-op i)) (isalloc-op (ins-op i)) (isdivwl i)))
+  "gcm.c canelim: pinned ins removable when unused (load/alloc/int-div).
+Not upstream: also a declared target op whose :effect is :reads-state
+(target-ops.lisp) -- pinned to keep its place, but harmless to drop."
+  (or (isload-op (ins-op i)) (isalloc-op (ins-op i)) (isdivwl i)
+      (let ((d (target-op (ins-op i))))
+        (and d (eq (target-op-effect d) :reads-state)))))
 
 (defun copy-ins (i)
   (make-instance 'ins :op (ins-op i) :cls (ins-cls i) :to (ins-to i)
