@@ -67,13 +67,26 @@
   "Op keyword for an instruction mnemonic NAME, or NIL if not a known op."
   (values (gethash name *writable-op*)))
 
+;;; Ops whose keyword is not itself a mnemonic print the alias that names
+;;; them (:rthread -> "thread").  Without this a -d dump printed `rthread`,
+;;; which the parser does not accept.  Aliases of ops that have their own
+;;; mnemonic (loadw -> :loadsw prints "loadsw") are left alone.
+(defparameter *alias-print-names*
+  (let ((h (make-hash-table :test 'eq)))
+    (loop for (name . kw) in *op-aliases*
+          unless (gethash (string-downcase (symbol-name kw)) *writable-op*)
+            do (setf (gethash kw h) name))
+    h))
+
 (defun op-name (op-keyword)
   "The textual mnemonic printed for an op keyword (matches optab[].name).
-A declared target op prints its IL name (target-ops.lisp)."
+A declared target op prints its IL name (target-ops.lisp); an op known only
+by an alias prints that alias."
   (let ((d (target-op op-keyword)))     ; target-ops.lisp, loaded later
-    (if d
-        (target-op-il-name d)
-        (string-downcase (symbol-name op-keyword)))))
+    (cond
+      (d (target-op-il-name d))
+      ((gethash op-keyword *alias-print-names*))
+      (t (string-downcase (symbol-name op-keyword))))))
 
 ;;; Result-less ops that printfn suffixes with the class char (ktoc[cls]).
 ;;; Of these only :arg occurs pre-isel; the rest are backend-generated.
