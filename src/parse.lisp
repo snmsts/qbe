@@ -164,7 +164,7 @@
   (let ((l (make-lexer text))
         (mod (make-instance 'module)))
     (loop
-      (let ((export nil) (thread nil) tok)
+      (let ((export nil) (thread nil) (lisp nil) tok)
         ;; leading linkage
         (loop
           (setf tok (lx-pop-nn l))
@@ -177,6 +177,8 @@
                                           mod)))
             ((word= tok "export") (setf export t))
             ((word= tok "thread") (setf thread t))
+            ;; not upstream QBE: SBCL's Lisp calling convention (amd64_sbcl)
+            ((word= tok "lisp") (setf lisp t))
             ((word= tok "common"))
             ((word= tok "section")        ; section "name" ["flags"]
              (expect l :str)
@@ -185,7 +187,9 @@
         ;; top-level definition
         (cond
           ((word= tok "function")
-           (push (parse-fn l mod export) (module-funcs mod)))
+           (let ((f (parse-fn l mod export)))
+             (when lisp (setf (fn-conv f) :lisp))
+             (push f (module-funcs mod))))
           ((word= tok "type")  (parse-type l mod))
           ((word= tok "data")  (parse-data l mod export thread))
           ((word= tok "dbgfile") (expect l :str))
@@ -439,11 +443,16 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
          (con-int (r)                      ; RInt payload from a constant ref
            (if (and (con-p r) (eq (con-kind r) :bits)) (con-value r)
                (error "qbe: constant expected, got ~s" r)))
+         (lisp-call-p ()
+           ;; not upstream QBE: `call lisp $f(...)` uses SBCL's Lisp convention.
+           ;; The mark rides in the call's arg1 (a Lisp call never returns a
+           ;; struct, so arg1 is otherwise unused) until abi1 lowers the call.
+           (when (word= (lx-peek l) "lisp") (lx-pop l) t))
          (do-call (to k ty)
-           (let ((callee (parse-ref)))
+           (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
              (parse-arglist)               ; emits arg* ins
              (let ((cls (cond ((eq k :c) :l) ((assoc k *subword-par*) :w) (t k)))
-                   (arg1 (when (eq k :c) ty)))
+                   (arg1 (cond (lispp :lisp) ((eq k :c) ty))))
                (emit (make-instance 'ins :op :call :cls cls :to to
                                          :arg0 callee :arg1 arg1)))))
          (result-line (to)
@@ -471,9 +480,10 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
            (let ((name (cdr op)))
              (cond
                ((string= name "call")
-                (let ((callee (parse-ref)))
+                (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
                   (parse-arglist)
-                  (emit (make-instance 'ins :op :call :cls :w :arg0 callee))))
+                  (emit (make-instance 'ins :op :call :cls :w :arg0 callee
+                                            :arg1 (when lispp :lisp)))))
                ((string= name "blit")
                 (let ((src (parse-ref)))
                   (expect l :comma)

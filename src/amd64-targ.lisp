@@ -99,6 +99,33 @@
    :objfmt :coff)
   "The amd64 Windows target (QBE T_amd64_win).")
 
+;;; Not an upstream QBE target: amd64 SysV plus SBCL's Lisp calling convention
+;;; for `lisp` functions and calls (amd64-sbcl.lisp).  R12/R13 (NIL, thread)
+;;; are reserved, and every call clobbers every allocatable register.
+(defparameter *amd64-sbcl-target*
+  (make-target
+   :name "amd64_sbcl"
+   :apple nil
+   :asloc ".L"
+   :assym ""
+   :gpr0 +rax+   :ngpr +amd64-ngpr+
+   :fpr0 +xmm0+  :nfpr +amd64-nfpr+
+   :rglob *sbcl-rglob* :nrglob 4
+   :rsave *sbcl-rsave*  :nrsave *sbcl-nrsave*
+   :rclob *sbcl-rclob*
+   :rsave-mask *sbcl-rsave-mask*
+   :regs *amd64-regs*
+   :abi0 nil
+   :abi1 #'amd64-abi
+   :isel #'amd64-isel
+   :emitfn #'be-emit-fn
+   :emitfin nil
+   :retregs #'sbcl-retregs
+   :argregs #'sbcl-argregs
+   :memargs #'amd64-memargs
+   :cansel t)
+  "amd64 SysV + SBCL's Lisp calling convention (not upstream QBE).")
+
 ;;; Default the active target to amd64 SysV so passes invoked directly (the
 ;;; per-pass oracle tests: spill / rega / live, which don't go through
 ;;; be-emit-module) find a bound *target*.  be-emit-module rebinds it per call.

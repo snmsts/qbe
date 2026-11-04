@@ -46,6 +46,11 @@
    (retclass :initarg :retclass :initform :0  :accessor fn-retclass)
    (rettyp   :initarg :rettyp   :initform nil :accessor fn-rettyp) ; typ when retclass :c
    (vararg   :initarg :vararg   :initform nil :accessor fn-vararg)
+   ;; Calling convention: :sysv (the target's C ABI) or :lisp (SBCL's Lisp
+   ;; convention, `lisp function`, amd64_sbcl only -- see amd64-sbcl.lisp).
+   (conv     :initarg :conv     :initform :sysv :accessor fn-conv)
+   ;; :lisp only: number of incoming stack arguments (they live below rbp).
+   (lispstk  :initform 0 :accessor fn-lispstk)
    (blocks   :initform nil :accessor fn-blocks :documentation "Blocks in order.")
    (start    :initform nil :accessor fn-start)
    ;; temp registry: adjustable vector, id -> tmp (fill-pointer = ntmp).

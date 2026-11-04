@@ -63,6 +63,8 @@ case "$OS" in
     rega_metric
     # amd64-native: runs x86-64 code / diffs vs the host `as`
     for t in e2e corpus-e2e minic-e2e encode encode-corpus; do run "$t"; done
+    # amd64_sbcl (not upstream): SBCL's Lisp convention, entered natively
+    run amd64-sbcl-e2e
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`

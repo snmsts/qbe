@@ -466,6 +466,7 @@ nfp), QBE's Params, for selvastart."
 
 (defun rv64-abi (fn)
   "rv64/abi.c rv64_abi (abi1): lower params, returns, calls.  Rewrites FN."
+  (lisp-conv-check fn)
   (dolist (b (fn-blocks fn)) (setf (blk-visit b) 0))
   (let ((il (make-array 1 :initial-element nil))   ; shared Insl (stkblob) list
         (pstk 0) (pngp 0))

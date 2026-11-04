@@ -1,0 +1,266 @@
+;;;; amd64-sbcl-e2e.lisp --- the amd64_sbcl target's Lisp calling convention,
+;;;; run natively (not upstream QBE; see src/amd64-sbcl.lisp).
+;;;;
+;;;; usage:  ros -Q run -- --script test/amd64-sbcl-e2e.lisp
+;;;;
+;;;; `lisp` functions are compiled for amd64_sbcl and entered from C through
+;;;; `call_lisp`, an assembly stub that builds the frame the same way SBCL's
+;;;; call_into_lisp does: rbp = newFP, [newFP] = caller's rbp, args in
+;;;; RDI/RSI/RDX, fixnum count in RCX, function in RAX.  main() checks the
+;;;; results, the returned count (RCX = fixnum 1) and CF = 0, that R12/R13
+;;;; survive, and that the rbp chain through Lisp frames is walkable.
+(require :asdf)
+(push (truename (merge-pathnames "../" (directory-namestring *load-pathname*))) asdf:*central-registry*)
+(handler-bind ((warning #'muffle-warning))
+  (asdf:load-system "qbe-cl" :verbose nil))
+(defpackage #:qbe-sbcl-e2e (:use #:cl)) (in-package #:qbe-sbcl-e2e)
+
+(defparameter *lisp-module* "
+# identity, and plain register arguments
+export lisp function l $id(l %a) {
+@start
+  ret %a
+}
+export lisp function l $add3(l %a, l %b, l %c) {
+@start
+  %b2 =l mul %b, 2
+  %c3 =l mul %c, 3
+  %s =l add %a, %b2
+  %t =l add %s, %c3
+  ret %t
+}
+
+# stack arguments (4th and 5th) on both sides of a Lisp call
+export lisp function l $sum5(l %a, l %b, l %c, l %d, l %e) {
+@start
+  %b2 =l mul %b, 2
+  %c3 =l mul %c, 3
+  %d4 =l mul %d, 4
+  %e5 =l mul %e, 5
+  %s1 =l add %a, %b2
+  %s2 =l add %s1, %c3
+  %s3 =l add %s2, %d4
+  %s4 =l add %s3, %e5
+  ret %s4
+}
+export lisp function l $via5(l %x) {
+@start
+  %r =l call lisp $sum5(l 1, l 2, l 3, l 4, l %x)
+  %q =l add %r, %x
+  ret %q
+}
+
+# values live across a call: every register is clobbered by a Lisp call
+export lisp function l $clobber(l %x) {
+@start
+  %a =l add %x, 1
+  %b =l mul %a, 3
+  %c =l xor %b, 85
+  %d =l add %c, %a
+  %e =l mul %d, 7
+  %f =l sub %e, %b
+  %g =l or %f, 17
+  %h =l add %g, %c
+  %i =l mul %h, 5
+  %j =l add %i, %d
+  %k =l xor %j, %e
+  %l =l add %k, %f
+  %m =l add %l, %g
+  %n =l add %m, %h
+  ret %n
+}
+export lisp function l $live(l %x) {
+@start
+  %t1 =l add %x, 1
+  %t2 =l add %x, 2
+  %t3 =l add %x, 3
+  %t4 =l add %x, 4
+  %t5 =l add %x, 5
+  %t6 =l add %x, 6
+  %t7 =l add %x, 7
+  %t8 =l add %x, 8
+  %t9 =l add %x, 9
+  %t10 =l add %x, 10
+  %t11 =l add %x, 11
+  %t12 =l add %x, 12
+  %r =l call lisp $clobber(l %x)
+  %s1 =l add %r, %t1
+  %s2 =l add %s1, %t2
+  %s3 =l add %s2, %t3
+  %s4 =l add %s3, %t4
+  %s5 =l add %s4, %t5
+  %s6 =l add %s5, %t6
+  %s7 =l add %s6, %t7
+  %s8 =l add %s7, %t8
+  %s9 =l add %s8, %t9
+  %s10 =l add %s9, %t10
+  %s11 =l add %s10, %t11
+  %s12 =l add %s11, %t12
+  ret %s12
+}
+
+# recursion through Lisp calls
+export lisp function l $fib(l %n) {
+@start
+  %small =l csltl %n, 2
+  jnz %small, @base, @rec
+@base
+  ret %n
+@rec
+  %n1 =l sub %n, 1
+  %n2 =l sub %n, 2
+  %a =l call lisp $fib(l %n1)
+  %b =l call lisp $fib(l %n2)
+  %s =l add %a, %b
+  ret %s
+}
+
+# the function object rides in RAX (env); call through a register
+export lisp function l $adder(env %e, l %x) {
+@start
+  %r =l add %e, %x
+  ret %r
+}
+export lisp function l $viareg(l %x) {
+@start
+  %f =l copy $adder
+  %r =l call lisp %f(env 100, l %x)
+  ret %r
+}
+
+# a C call from Lisp code, and a walk of the rbp chain from C
+export lisp function l $deep(l %n) {
+@start
+  jnz %n, @rec, @bottom
+@bottom
+  %w =l call $walk()
+  ret %w
+@rec
+  %n1 =l sub %n, 1
+  %r =l call lisp $deep(l %n1)
+  ret %r
+}
+")
+
+(defparameter *driver-asm* "
+	.text
+	.globl call_lisp
+# long call_lisp(void *fn, long a0, long a1, long a2, long nargs)
+# Enters Lisp the way SBCL's call_into_lisp does.
+call_lisp:
+	pushq %rbp
+	movq %rsp, %rbp
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	subq $8, %rsp
+	movq $0x1234, %r12
+	leaq thread_block(%rip), %r13
+	movq %rdi, %rax
+	movq %rsi, %rdi
+	movq %rdx, %rsi
+	movq %rcx, %rdx
+	movq %r8, %rcx
+	shlq $1, %rcx
+	pushq %rbp              # becomes [newFP+8], the return-address slot
+	pushq %rbp              # [newFP]: our frame pointer
+	movq %rsp, %rbp
+	movq %rbp, lisp_entry_fp(%rip)
+	callq *%rax
+	setc %r8b
+	movzbq %r8b, %r8
+	movq %r8, last_cf(%rip)
+	movq %rcx, last_count(%rip)
+	movq %r12, last_r12(%rip)
+	movq %r13, last_r13(%rip)
+	movq %rdi, %rax
+	addq $8, %rsp
+	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	popq %rbp
+	ret
+	.section .note.GNU-stack,\"\",@progbits
+")
+
+(defparameter *driver-c* "
+#include <stdio.h>
+extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
+extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep();
+long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
+char thread_block[64];
+
+/* Called from Lisp: count the rbp hops up to the frame call_lisp built. */
+long walk(void) {
+  long *fp = __builtin_frame_address(0);
+  long hops = 0;
+  /* SysV: rsp was 16-aligned at the call, so after push rbp, rbp is too */
+  if ((long)fp % 16 != 0) return -2;
+  while ((long)fp != lisp_entry_fp) {
+    if (fp[1] == 0 || hops > 1000) return -1;    /* return address present */
+    fp = (long *)fp[0];
+    hops++;
+  }
+  return hops;
+}
+
+static long cl(long x) {           /* C model of $clobber */
+  long a = x + 1, b = a * 3, c = b ^ 85, d = c + a, e = d * 7, f = e - b;
+  long g = f | 17, h = g + c, i = h * 5, j = i + d, k = j ^ e;
+  long l = k + f, m = l + g, n = m + h;
+  return n;
+}
+
+static int fails;
+static void check(const char *name, long got, long want) {
+  int ok = got == want && last_count == 2 && last_cf == 0
+           && last_r12 == 0x1234 && last_r13 == (long)thread_block;
+  printf(\"%s %s => %ld (want %ld) rcx=%ld cf=%ld r12=%s r13=%s\\n\", ok ? \"ok  \" : \"FAIL\",
+         name, got, want, last_count, last_cf,
+         last_r12 == 0x1234 ? \"kept\" : \"LOST\",
+         last_r13 == (long)thread_block ? \"kept\" : \"LOST\");
+  if (!ok) fails++;
+}
+
+int main(void) {
+  check(\"id\", call_lisp(id, 42, 0, 0, 1), 42);
+  check(\"add3\", call_lisp(add3, 10, 20, 30, 3), 10 + 40 + 90);
+  check(\"stack args\", call_lisp(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
+  long want = cl(7);
+  for (int k = 1; k <= 12; k++) want += 7 + k;
+  check(\"live across call\", call_lisp(live, 7, 0, 0, 1), want);
+  check(\"fib\", call_lisp(fib, 20, 0, 0, 1), 6765);
+  check(\"env/register call\", call_lisp(viareg, 5, 0, 0, 1), 105);
+  /* walk's frame -> deep(0) -> ... -> deep(6): 7 hops to call_lisp's frame */
+  check(\"rbp chain\", call_lisp(deep, 6, 0, 0, 1), 7);
+  return fails;
+}
+")
+
+(defun write-file (path text)
+  (with-open-file (s path :direction :output :if-exists :supersede) (write-string text s))
+  path)
+
+(defun run ()
+  (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
+         (lisp-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-lisp.s") asm))
+         (drv-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-drv.s") *driver-asm*))
+         (drv-c (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-main.c") *driver-c*))
+         (exe (uiop:tmpize-pathname #p"/tmp/sbcl-e2e.out")))
+    (uiop:run-program (list "cc" "-O0" "-fno-omit-frame-pointer"
+                            (namestring lisp-s) (namestring drv-s) (namestring drv-c)
+                            "-o" (namestring exe))
+                      :output t :error-output t)
+    (multiple-value-bind (out err code)
+        (uiop:run-program (list (namestring exe)) :output :string :error-output :string
+                                                  :ignore-error-status t)
+      (declare (ignore err))
+      (write-string out)
+      (format t "~&amd64_sbcl e2e: ~:[FAIL (~d)~;all passed~*~]~%" (zerop code) code)
+      (uiop:quit (if (zerop code) 0 1)))))
+
+(run)

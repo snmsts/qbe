@@ -45,6 +45,7 @@
     ((call-ref-p r)   (format stream "~(~4,'0x~)" (call-ref-val r)))  ; %04x (lowercase)
     ((slot-ref-p r)   (format stream "S~d" (slot-ref-n r)))
     ((mem-p r)        (print-mem r stream))
+    ((eq r :lisp)     (write-string "lisp" stream))   ; a not-yet-lowered `call lisp`
     (t (error "qbe: cannot print ref ~s" r))))
 
 (defun print-mem (m stream)

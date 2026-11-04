@@ -78,6 +78,40 @@ register-machine-isms (reading the return address, expecting SIGSEGV, taking
 an extern C function's address, unprototyped calls, an i32/i64 prototype
 mismatch) that a checked-signature stack machine cannot express.
 
+There is also an **`amd64_sbcl` target** (`src/amd64-sbcl.lisp`, no upstream
+counterpart). It is `amd64_sysv` plus SBCL's x86-64 Lisp-to-Lisp calling
+convention, and it exists to let qbe-cl generate code for SBCL
+([qbcl](https://github.com/snmsts/qbcl)). It is opt-in per definition and per
+call site:
+- `lisp function l $f(...)` defines a function with the Lisp convention.
+- `call lisp $f(...)` calls one.
+- Unmarked functions and calls stay SysV.
+
+The other targets refuse the `lisp` mark rather than lower it as SysV.
+
+The convention is SBCL's, unchanged, so SBCL's C runtime, debugger and
+conservative GC keep working:
+- Arguments go in RDI/RSI/RDX, the fixnum count in RCX, and the function
+  object (`env`) in RAX.
+- The caller builds the callee's frame, and stack arguments live below the
+  callee's rbp.
+- rbp is always kept.
+- There are no callee-saved registers.
+- R12 and R13 are reserved.
+
+So far this covers fixed arguments and a single return value (RDI, RCX = fixnum
+1, CF = 0). It produces assembly text only: the encoder refuses Lisp frames.
+`test/amd64-sbcl-e2e.lisp` enters compiled Lisp functions through an assembly
+stub that builds the frame the way SBCL's `call_into_lisp` does, and checks
+these:
+- results, the returned count, CF, and that R12/R13 survive
+- stack arguments
+- values live across calls
+- recursion
+- calls through a register with `env`
+- a C call from Lisp code, with SysV stack alignment
+- a walk of the rbp chain through Lisp frames
+
 `amd64` and `arm64` each also have an **assembler-less machine-code encoder**
 (`src/{amd64,arm64}-encode.lisp`), producing bytes plus relocations rather than
 assembly text. Each is diffed against the host `as` over every corpus function

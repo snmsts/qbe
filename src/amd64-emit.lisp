@@ -146,6 +146,11 @@
   "RSlot -> byte offset off the frame pointer (emit.c slot)."
   (let ((s (slot-ref-n ref)) (fn (es-fn e)))
     (cond
+      ;; Lisp convention (amd64-sbcl.lisp): incoming stack arguments are below
+      ;; rbp (slot -(4+2j) -> -16-8j), and the locals below those.
+      ((lisp-fn-p fn)
+       (if (< s 0) (* -4 (- s))
+           (- (* -4 (- (fn-slot fn) s)) (lisp-argarea fn))))
       ((< s 0) (if (= (es-fp e) +rsp+)
                    (+ (* 4 (- s)) -8 (es-fsz e) (* (es-nclob e) 8))
                    (* 4 (- s))))
@@ -317,6 +322,10 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
 
 (defun be-emit-call (i e)
   (let ((a0 (ins-arg0 i)))
+    ;; Lisp call: only now hand the callee its frame (amd64-sbcl.lisp) -- the
+    ;; allocator may have put rbp-relative reloads anywhere before this point.
+    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+      (es-out e "~Cmovq %~a, %rbp~%" #\Tab (regtoa +lisp-newfp-reg+ +slong+)))
     (cond
       ((con-p a0)
        ;; A call needs no indirection on COFF: the linker resolves a direct
@@ -357,6 +366,12 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
 ;;; inside the frame, Win64's spill target is the caller's shadow space.
 (defun be-framesz (e)
   "amd64/emit.c sysv_framesz / winabi_framesz: stack bytes to reserve."
+  (when (lisp-fn-p (es-fn e))
+    ;; slot 2 + incoming stack args + locals, 16-aligned so rsp stays aligned
+    ;; (rbp is 16-aligned on entry: newFP = the caller's aligned rsp - 16)
+    (return-from be-framesz
+      (setf (es-fsz e) (logand (+ (lisp-argarea (es-fn e)) (* 4 (fn-slot (es-fn e))) 15)
+                               -16))))
   (let* ((fn (es-fn e)) (o 0) (f (fn-slot fn)) (rclob (tg-rclob)))
     (unless (es-leaf e)
       (loop for rc across rclob do (setf o (logxor o (ash (fn-reg fn) (- rc)))))
@@ -369,6 +384,11 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
 
 (defun be-emit-epilogue (e)
   (let ((s (es-stream e)) (fn (es-fn e)) (rclob (tg-rclob)))
+    ;; Lisp convention: no callee-saves; `leave` also undoes any salloc.  CF=0
+    ;; tells a CF-reading caller (SBCL's own code) "single value".
+    (when (lisp-fn-p fn)
+      (format s "~Cleave~%~Cclc~%~Cret~%" #\Tab #\Tab #\Tab)
+      (return-from be-emit-epilogue))
     ;; a dynalloc function moved rsp; restore it to the fixed frame before leave
     (when (fn-dynalloc fn)
       (format s "~Cmovq %rbp, %rsp~%~Csubq $~d, %rsp~%" #\Tab #\Tab
@@ -424,12 +444,21 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
       (loop for rid in (list +rcx+ +rdx+ +r8+ +r9+)
             for off from #x8 by 8
             do (format stream "~Cmovq %~a, 0x~x(%rsp)~%" #\Tab (regtoa rid +slong+) off)))
-    (if (or (not leaf) (fn-vararg fn) (fn-dynalloc fn))
-        (progn (setf (es-fp e) +rbp+)
-               (format stream "~Cpushq %rbp~%~Cmovq %rsp, %rbp~%" #\Tab #\Tab))
-        (setf (es-fp e) +rsp+))
+    (cond
+      ;; Lisp convention: the caller already set rbp to our frame and stored
+      ;; its own rbp at [rbp]; move the return address `call` pushed into the
+      ;; slot above it, then put rsp below the frame.
+      ((lisp-fn-p fn)
+       (setf (es-fp e) +rbp+)
+       (format stream "~Cpopq 8(%rbp)~%" #\Tab))
+      ((or (not leaf) (fn-vararg fn) (fn-dynalloc fn))
+       (setf (es-fp e) +rbp+)
+       (format stream "~Cpushq %rbp~%~Cmovq %rsp, %rbp~%" #\Tab #\Tab))
+      (t (setf (es-fp e) +rsp+)))
     (be-framesz e)
-    (when (> (es-fsz e) 0) (format stream "~Csubq $~d, %rsp~%" #\Tab (es-fsz e)))
+    (cond ((lisp-fn-p fn)
+           (format stream "~Cleaq -~d(%rbp), %rsp~%" #\Tab (es-fsz e)))
+          ((> (es-fsz e) 0) (format stream "~Csubq $~d, %rsp~%" #\Tab (es-fsz e))))
     ;; SysV variadic: save the argument registers into the frame's register-save
     ;; area (amd64/emit.c: RDI..R9 at -176(%rbp), XMM0..7 above them)
     (when (and (fn-vararg fn) (not (tg-windows)))
@@ -440,10 +469,11 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
         (dotimes (n 8)
           (format stream "~Cmovaps %xmm~d, ~d(%rbp)~%" #\Tab n o)
           (incf o 16))))
-    (loop for rc across (tg-rclob)
-          when (logbitp rc (fn-reg fn))
-          do (format stream "~Cpushq %~a~%" #\Tab (regtoa rc +slong+))
-             (incf (es-nclob e)))
+    (unless (lisp-fn-p fn)                ; the Lisp convention saves nothing
+      (loop for rc across (tg-rclob)
+            when (logbitp rc (fn-reg fn))
+            do (format stream "~Cpushq %~a~%" #\Tab (regtoa rc +slong+))
+               (incf (es-nclob e))))
     (let ((lbl nil) (l (tg-asloc)))
       (loop for b = (fn-start fn) then (blk-link b) while b do
         (when (or lbl (> (length (blk-preds b)) 1))

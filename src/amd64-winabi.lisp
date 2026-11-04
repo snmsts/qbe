@@ -490,6 +490,7 @@ parameters.  Returns the RegisterUsage, which lower_vastart needs."
 See the header comment of winabi.c for how the Microsoft convention differs
 from SysV; the short version is four shared-counter argument registers and
 by-pointer aggregates."
+  (lisp-conv-check fn)
   (let ((*win-extra-alloc* nil))
     (let ((param-usage (win-lower-func-parameters fn)))
       ;; The start block goes last so the other blocks' allocas can be added to

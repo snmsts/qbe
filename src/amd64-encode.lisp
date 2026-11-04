@@ -689,6 +689,16 @@
 
 (defun enc-fn (fn)
   "Encode a backend-pipelined FN to (values code-bytes symbols fixups)."
+  ;; The encoder's prologue/epilogue are SysV-only (they read *rclob* directly);
+  ;; the Lisp frame of amd64-sbcl.lisp is assembly-text only for now.
+  (when (or (lisp-fn-p fn)
+            (some (lambda (b)
+                    (some (lambda (i) (and (eq (ins-op i) :call) (call-ref-p (ins-arg1 i))
+                                           (lisp-mask-p (call-ref-val (ins-arg1 i)))))
+                          (blk-ins b)))
+                  (fn-blocks fn)))
+    (error "qbe encode: the Lisp convention (~a) is not supported by the encoder yet"
+           (fn-name fn)))
   (let* ((leaf (notany (lambda (b) (some (lambda (i) (eq (ins-op i) :call)) (blk-ins b)))
                        (fn-blocks fn)))
          (es (make-es :fn fn :leaf leaf))

@@ -264,9 +264,17 @@ the run's first index (rega.c dopm)."
         (block dispatch
           (case (ins-op i)
             (:call
-             (let ((rs (logior (ra-idmask (tg-argregs (call-ref-val (ins-arg1 i)))) (tg-rglob))))
+             (let* ((argr (tg-argregs (call-ref-val (ins-arg1 i))))
+                    (rs (logior (ra-idmask argr) (tg-rglob))))
                (loop for rid across (tg-rsave)
-                     unless (logbitp rid rs) do (ra-rfree cur rid))))
+                     unless (logbitp rid rs) do (ra-rfree cur rid))
+               ;; Not in rega.c.  An argument register normally got reserved by
+               ;; dopm at the copy after the call, which reserves every caller-
+               ;; save register that is NOT a return register.  One that is both
+               ;; (the Lisp convention's RDI and RCX, amd64-sbcl.lisp) was not,
+               ;; and the argument copies before the call need to find it here.
+               (dolist (rid argr)
+                 (when (= (ra-rfind cur rid) -1) (ra-move rid nil cur)))))
             (:copy
              (when (ra-regcpy i)
                (pop *emitted*)                ; curi++

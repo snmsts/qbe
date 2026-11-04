@@ -25,6 +25,7 @@
                              (:file "ifopt")
                              (:file "amd64")
                              (:file "amd64-abi")
+                             (:file "amd64-sbcl")
                              (:file "amd64-isel")
                              (:file "backend")
                              (:file "spill")
