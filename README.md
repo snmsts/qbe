@@ -98,7 +98,8 @@ conservative GC keep working:
 - rbp is always kept.
 - There are no callee-saved registers.
 - R12 and R13 are reserved. The IL reads them as `%t =l thread` (R13, the
-  thread base) and `%n =l nil` (R12, NIL).
+  thread base) and `%n =l nil` (R12, NIL). It writes them with `setthread`
+  and `setnil`, so that a SysV function can enter Lisp from C.
 
 Values and the argument count:
 - A call's extra results are read with `%v =l lispval %r, 1|2` (RSI/RDX) and

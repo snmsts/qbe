@@ -45,7 +45,9 @@
     ("lispcount" . :lispcount)
     ("lispargc" . :lispargc)
     ("lispsetval" . :lispsetval)
-    ("lispsetcount" . :lispsetcount)))
+    ("lispsetcount" . :lispsetcount)
+    ("setthread" . :rsetthread)
+    ("setnil" . :rsetnil)))
 
 ;;; name string -> op keyword, for the generic-instruction parse path.
 ;;; (phi / call / blit are handled specially by the parser, not here.)
@@ -211,9 +213,11 @@
     (:arge (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:argv (:x :x :x :x) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
     (:call (:m :m :m :m) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
-    ;; amd64_sbcl: read R13 (thread) / R12 (NIL); no arguments, pure
-    (:rthread (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
-    (:rnil    (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
+    ;; amd64_sbcl: read R13 (thread) / R12 (NIL).  Pinned, not pure: setthread
+    ;; / setnil can change the registers within a function, so two reads are
+    ;; not interchangeable and must keep their place.
+    (:rthread (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:rnil    (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; amd64_sbcl: `%v =l lispval %call, N` / `%n =l lispcount %call` read a
     ;; Lisp call's extra results; `%n =l lispargc` the incoming count;
     ;; `lispsetval N, %v` / `lispsetcount %n` set a Lisp return's.  Pinned:
@@ -223,6 +227,12 @@
     (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetcount (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl: `setthread %t` / `setnil %n` write R13 / R12.  For entering
+    ;; Lisp from C (call_into_lisp): a SysV function reads the caller's values
+    ;; with thread/nil, sets Lisp's, and puts the caller's back before it
+    ;; returns.  Pinned: a write to a global register is a side effect.
+    (:rsetthread   (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:rsetnil      (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; isel-internal flag-setting ops (result of a compare feeding a value).
     (:flagieq  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:flagine  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)

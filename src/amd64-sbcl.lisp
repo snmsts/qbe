@@ -241,8 +241,10 @@ Returns (values vec setvals setcount); setvals is ((index . value) ...)."
       (emit :add :l nf r (getcon (- x 16) fn))
       (emit :salloc :l r (getcon x fn) nil))))
 
-;;; `%t =l thread` / `%n =l nil` (ops :rthread / :rnil) stay ordinary pure ops
-;;; all the way: the mid-end shares and moves them, isel passes them through,
-;;; and only the emitter writes `movq %r13, dst` (be-emitins).  Lowering them to
+;;; `%t =l thread` / `%n =l nil` (ops :rthread / :rnil) stay ordinary ops all
+;;; the way: isel passes them through and only the emitter writes `movq %r13,
+;;; dst` (be-emitins).  They are pinned rather than pure, because `setthread` /
+;;; `setnil` (:rsetthread / :rsetnil, emitted as `movq src, %r13`) can change
+;;; the registers inside a function -- the C-to-Lisp entry does exactly that.  Lowering them to
 ;;; a copy out of R13 instead would put an rglob register into rega's register
 ;;; map, which it never holds.

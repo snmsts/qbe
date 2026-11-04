@@ -189,6 +189,54 @@ export lisp function l $dyncount(l %n) {
   ret %n
 }
 
+# Entering Lisp from C, written in IL instead of assembly (qbcl #25): a SysV
+# function that sets R13/R12 for Lisp, calls with the Lisp convention, and
+# puts the caller's R13/R12 back.  The count is a run-time value, so there is
+# one call per count.  It records what the assembly stub records (but not CF,
+# which the IL cannot read).
+export function l $call_lisp_il(l %fn, l %a0, l %a1, l %a2, l %nargs, l %thread, l %nilv) {
+@start
+  %oth =l thread
+  %onil =l nil
+  setthread %thread
+  setnil %nilv
+  %is0 =l ceql %nargs, 0
+  jnz %is0, @c0, @n1
+@n1
+  %is1 =l ceql %nargs, 1
+  jnz %is1, @c1, @n2
+@n2
+  %is2 =l ceql %nargs, 2
+  jnz %is2, @c2, @c3
+@c0
+  %r0 =l call lisp %fn(env %fn)
+  %k0 =l lispcount %r0
+  jmp @done
+@c1
+  %r1 =l call lisp %fn(env %fn, l %a0)
+  %k1 =l lispcount %r1
+  jmp @done
+@c2
+  %r2 =l call lisp %fn(env %fn, l %a0, l %a1)
+  %k2 =l lispcount %r2
+  jmp @done
+@c3
+  %r3 =l call lisp %fn(env %fn, l %a0, l %a1, l %a2)
+  %k3 =l lispcount %r3
+  jmp @done
+@done
+  %r =l phi @c0 %r0, @c1 %r1, @c2 %r2, @c3 %r3
+  %k =l phi @c0 %k0, @c1 %k1, @c2 %k2, @c3 %k3
+  storel %k, $last_count
+  %t13 =l thread
+  %t12 =l nil
+  storel %t13, $last_r13
+  storel %t12, $last_r12
+  setthread %oth
+  setnil %onil
+  ret %r
+}
+
 # a C call from Lisp code, and a walk of the rbp chain from C
 export lisp function l $deep(l %n) {
 @start
@@ -251,10 +299,22 @@ call_lisp:
 (defparameter *driver-c* "
 #include <stdio.h>
 extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
+extern long call_lisp_il(void *fn, long a0, long a1, long a2, long nargs,
+                         long thread, long nilv);
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), argc(), dyncount();
 long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
 long thread_block[8];
+
+/* The entry under test: the assembly stub, or the IL one (qbcl #25). */
+static int use_il, cf_known = 1;
+static long chain_extra;
+static long call(void *fn, long a0, long a1, long a2, long nargs) {
+  if (!use_il) return call_lisp(fn, a0, a1, a2, nargs);
+  /* the IL entry is a normal SysV frame below us: deep's chain ends at ours */
+  lisp_entry_fp = (long)__builtin_frame_address(0);
+  return call_lisp_il(fn, a0, a1, a2, nargs, (long)thread_block, 0x1234);
+}
 
 /* Called from Lisp: count the rbp hops up to the frame call_lisp built. */
 long walk(void) {
@@ -279,7 +339,7 @@ static long cl(long x) {           /* C model of $clobber */
 
 static int fails;
 static void check(const char *name, long got, long want) {
-  int ok = got == want && last_count == 2 && last_cf == 0
+  int ok = got == want && last_count == 2 && (!cf_known || last_cf == 0)
            && last_r12 == 0x1234 && last_r13 == (long)thread_block;
   printf(\"%s %s => %ld (want %ld) rcx=%ld cf=%ld r12=%s r13=%s\\n\", ok ? \"ok  \" : \"FAIL\",
          name, got, want, last_count, last_cf,
@@ -290,36 +350,46 @@ static void check(const char *name, long got, long want) {
 
 /* a call whose returned count / CF are the point */
 static void check_mv(const char *name, long got, long want, long count, long cf) {
-  int ok = got == want && last_count == count && last_cf == cf;
+  int ok = got == want && last_count == count && (!cf_known || last_cf == cf);
   printf(\"%s %s => %ld (want %ld) rcx=%ld (want %ld) cf=%ld (want %ld)\\n\",
          ok ? \"ok  \" : \"FAIL\", name, got, want, last_count, count, last_cf, cf);
   if (!ok) fails++;
 }
 
-int main(void) {
-  check(\"id\", call_lisp(id, 42, 0, 0, 1), 42);
-  check(\"add3\", call_lisp(add3, 10, 20, 30, 3), 10 + 40 + 90);
-  check(\"stack args\", call_lisp(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
+static void run_all(void) {
+  check(\"id\", call(id, 42, 0, 0, 1), 42);
+  check(\"add3\", call(add3, 10, 20, 30, 3), 10 + 40 + 90);
+  check(\"stack args\", call(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
   long want = cl(7);
   for (int k = 1; k <= 12; k++) want += 7 + k;
-  check(\"live across call\", call_lisp(live, 7, 0, 0, 1), want);
-  check(\"fib\", call_lisp(fib, 20, 0, 0, 1), 6765);
-  check(\"env/register call\", call_lisp(viareg, 5, 0, 0, 1), 105);
+  check(\"live across call\", call(live, 7, 0, 0, 1), want);
+  check(\"fib\", call(fib, 20, 0, 0, 1), 6765);
+  check(\"env/register call\", call(viareg, 5, 0, 0, 1), 105);
   thread_block[1] = 1000;
-  check(\"thread load\", call_lisp(tls, 5, 0, 0, 1), 1005);
+  check(\"thread load\", call(tls, 5, 0, 0, 1), 1005);
   check(\"thread store\", thread_block[2], 5);
-  check(\"thread across a call\", call_lisp(tlsacross, 9, 0, 0, 1), 9);
-  check(\"nil is R12\", call_lisp(isnil, 0x1234, 0, 0, 1), 1);
-  check(\"nil is not 7\", call_lisp(isnil, 7, 0, 0, 1), 0);
+  check(\"thread across a call\", call(tlsacross, 9, 0, 0, 1), 9);
+  check(\"nil is R12\", call(isnil, 0x1234, 0, 0, 1), 1);
+  check(\"nil is not 7\", call(isnil, 7, 0, 0, 1), 0);
   /* three(10) returns 10, 11, 12 with count 3 (fixnum 6) and CF = 1 */
-  check_mv(\"3 values returned\", call_lisp(three, 10, 0, 0, 1), 10, 6, 1);
-  check(\"3 values received\", call_lisp(recv3, 10, 0, 0, 1), 10 + 11 + 12 + 6 + 10000);
-  check_mv(\"argument count\", call_lisp(argc, 1, 2, 3, 3), 6, 2, 0);
-  check_mv(\"run-time count, single\", call_lisp(dyncount, 2, 0, 0, 1), 2, 2, 0);
-  check_mv(\"run-time count, multiple\", call_lisp(dyncount, 8, 0, 0, 1), 8, 8, 1);
-  check_mv(\"run-time count, zero\", call_lisp(dyncount, 0, 0, 0, 1), 0, 0, 1);
+  check_mv(\"3 values returned\", call(three, 10, 0, 0, 1), 10, 6, 1);
+  check(\"3 values received\", call(recv3, 10, 0, 0, 1), 10 + 11 + 12 + 6 + 10000);
+  check_mv(\"argument count\", call(argc, 1, 2, 3, 3), 6, 2, 0);
+  check_mv(\"run-time count, single\", call(dyncount, 2, 0, 0, 1), 2, 2, 0);
+  check_mv(\"run-time count, multiple\", call(dyncount, 8, 0, 0, 1), 8, 8, 1);
+  check_mv(\"run-time count, zero\", call(dyncount, 0, 0, 0, 1), 0, 0, 1);
   /* walk's frame -> deep(0) -> ... -> deep(6): 7 hops to call_lisp's frame */
-  check(\"rbp chain\", call_lisp(deep, 6, 0, 0, 1), 7);
+  check(\"rbp chain\", call(deep, 6, 0, 0, 1), 7 + chain_extra);
+}
+
+int main(void) {
+  printf(\"-- entry: assembly stub\\n\");
+  run_all();
+  /* through the IL entry: CF is not recorded, and the walk ends at call()'s
+     own frame, two hops past deep(6): deep(6) -> call_lisp_il -> call() */
+  use_il = 1; cf_known = 0; chain_extra = 2; thread_block[2] = 0;
+  printf(\"-- entry: IL (call_lisp_il)\\n\");
+  run_all();
   return fails;
 }
 ")
