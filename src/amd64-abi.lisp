@@ -467,8 +467,8 @@
                 (emit :add :l r0 ap (if isint z c4))))))))))
 
 (defparameter *lisp-only-ops*
-  '(:rthread :rnil :lispval :lispcount :lispargc :lispsetval :lispsetcount
-    :rsetthread :rsetnil :rgetsp :rsetsp :blkaddr)
+  '(:lispval :lispcount :lispargc :lispsetval :lispsetcount
+    :rgetsp :rsetsp :blkaddr)
   "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
 
 (defun lisp-conv-check (fn)

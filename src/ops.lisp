@@ -36,18 +36,12 @@
     ("loadd" . :load)
     ("alloc1" . :alloc4)
     ("alloc2" . :alloc4)
-    ;; not upstream QBE: amd64_sbcl's global registers (amd64-sbcl.lisp).
-    ;; Not :thread/:nil -- a keyword spelled NIL invites mistakes.
-    ("thread" . :rthread)
-    ("nil" . :rnil)
     ;; amd64_sbcl: Lisp multiple values and argument count (amd64-sbcl.lisp)
     ("lispval" . :lispval)
     ("lispcount" . :lispcount)
     ("lispargc" . :lispargc)
     ("lispsetval" . :lispsetval)
     ("lispsetcount" . :lispsetcount)
-    ("setthread" . :rsetthread)
-    ("setnil" . :rsetnil)
     ("getsp" . :rgetsp)
     ("setsp" . :rsetsp)
     ;; not upstream QBE: the high half of a full product (qbcl #20)
@@ -238,11 +232,8 @@ by an alias prints that alias."
     (:arge (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:argv (:x :x :x :x) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
     (:call (:m :m :m :m) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
-    ;; amd64_sbcl: read R13 (thread) / R12 (NIL).  Pinned, not pure: setthread
-    ;; / setnil can change the registers within a function, so two reads are
-    ;; not interchangeable and must keep their place.
-    (:rthread (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
-    (:rnil    (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; (amd64_sbcl's thread/nil/setthread/setnil/getsp/setsp/getfp are
+    ;; declared target ops: amd64-sbcl-ops.lisp.)
     ;; amd64_sbcl: `%v =l lispval %call, N` / `%n =l lispcount %call` read a
     ;; Lisp call's extra results; `%n =l lispargc` the incoming count;
     ;; `lispsetval N, %v` / `lispsetcount %n` set a Lisp return's.  Pinned:
@@ -252,12 +243,6 @@ by an alias prints that alias."
     (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetcount (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
-    ;; amd64_sbcl: `setthread %t` / `setnil %n` write R13 / R12.  For entering
-    ;; Lisp from C (call_into_lisp): a SysV function reads the caller's values
-    ;; with thread/nil, sets Lisp's, and puts the caller's back before it
-    ;; returns.  Pinned: a write to a global register is a side effect.
-    (:rsetthread   (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
-    (:rsetnil      (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; amd64_sbcl: `%sp =l getsp` / `setsp %sp` read and write RSP (stack
     ;; switching, stack scrubbing, non-local exit entries -- qbcl #18).  A
     ;; function that writes RSP keeps an rbp frame, like one that salloc's.

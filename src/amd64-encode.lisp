@@ -480,11 +480,7 @@
       ((eq op :nop))
       ((target-op op) (funcall (target-op-encode (target-op op)) e i)) ; target-ops.lisp
       ((eq op :call) (enc-call e i))
-      ;; amd64_sbcl (amd64-sbcl.lisp): the global registers R13 (thread), R12 (NIL)
-      ((eq op :rthread) (enc-from-glob e (ins-to i) +r13+))
-      ((eq op :rnil) (enc-from-glob e (ins-to i) +r12+))
-      ((eq op :rsetthread) (enc-to-glob e (ins-arg0 i) +r13+))
-      ((eq op :rsetnil) (enc-to-glob e (ins-arg0 i) +r12+))
+      ;; amd64_sbcl (amd64-sbcl.lisp): RSP
       ((eq op :rgetsp) (enc-from-glob e (ins-to i) +rsp+))
       ((eq op :rsetsp) (enc-to-glob e (ins-arg0 i) +rsp+))
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))

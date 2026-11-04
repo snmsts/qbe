@@ -229,11 +229,7 @@
       ((eq op :neg) (be-emit-neg i e))
       ((eq op :div) (be-emit-div i e))
       ((eq op :call) (be-emit-call i e))
-      ;; amd64_sbcl (amd64-sbcl.lisp): read the thread base / NIL register
-      ((eq op :rthread) (be-emitf "movq %%r13, %=" i e))
-      ((eq op :rnil) (be-emitf "movq %%r12, %=" i e))
-      ((eq op :rsetthread) (be-emitf "movq %L0, %%r13" i e))
-      ((eq op :rsetnil) (be-emitf "movq %L0, %%r12" i e))
+      ;; amd64_sbcl (amd64-sbcl.lisp): read / write RSP
       ((eq op :rgetsp) (be-emitf "movq %%rsp, %=" i e))
       ((eq op :rsetsp) (be-emitf "movq %L0, %%rsp" i e))
       ;; non-local exits (amd64-sbcl.lisp, qbcl #18)

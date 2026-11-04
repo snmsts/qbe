@@ -17,3 +17,31 @@
   :needs-frame t
   :emit "movq %%rbp, %="
   :encode (lambda (e i) (enc-from-glob e (ins-to i) +rbp+)))
+
+;;; `%t =l thread` / `%n =l nil` read R13 (the thread base) / R12 (NIL), the
+;;; global registers of the Lisp convention.  Pinned, not pure: setthread /
+;;; setnil can change the registers within a function, so two reads are not
+;;; interchangeable and must keep their place (amd64-sbcl.lisp).
+(define-target-op :rthread
+  :il-name "thread" :targets ("amd64_sbcl") :result :l :args () :effect :reads-state
+  :emit "movq %%r13, %="
+  :encode (lambda (e i) (enc-from-glob e (ins-to i) +r13+)))
+
+(define-target-op :rnil
+  :il-name "nil" :targets ("amd64_sbcl") :result :l :args () :effect :reads-state
+  :emit "movq %%r12, %="
+  :encode (lambda (e i) (enc-from-glob e (ins-to i) +r12+)))
+
+;;; `setthread %t` / `setnil %n` write R13 / R12.  For entering Lisp from C
+;;; (call_into_lisp): a SysV function reads the caller's values with
+;;; thread/nil, sets Lisp's, and puts the caller's back before it returns.
+;;; A constant is encoded the way `as` encodes it (enc-to-glob).
+(define-target-op :rsetthread
+  :il-name "setthread" :targets ("amd64_sbcl") :result nil :args (:l) :effect :writes-state
+  :emit "movq %L0, %%r13"
+  :encode (lambda (e i) (enc-to-glob e (ins-arg0 i) +r13+)))
+
+(define-target-op :rsetnil
+  :il-name "setnil" :targets ("amd64_sbcl") :result nil :args (:l) :effect :writes-state
+  :emit "movq %L0, %%r12"
+  :encode (lambda (e i) (enc-to-glob e (ins-arg0 i) +r12+)))
