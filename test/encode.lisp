@@ -189,7 +189,12 @@ export function w $sa(:pt %p) { @s %a =w loadw %p ret %a }"
           ;; sub where the result reg is the subtrahend -> neg + add (no clobber)
           "rsubl"  "export function l $rsubl(l %x) { @s %r =l sub 100, %x ret %r }"
           ;; shift by 1 -> the short D1 /digit form
-          "shl1"   "export function w $shl1(w %a) { @s %r =w shl %a, 1 ret %r }")))
+          "shl1"   "export function w $shl1(w %a) { @s %r =w shl %a, 1 ret %r }"
+          ;; a load/store address that is a constant past 32 bits goes through
+          ;; a register (Km is Kl in fixarg); it used to stay a disp32 operand
+          ;; that `as` rejects for non-RAX and the encoder truncated
+          "absld"  "export function l $absld() { @s %x =l load 790268803352 ret %x }"
+          "absst"  "export function w $absst(l %v) { @s storel %v, 790268803352 ret 0 }")))
   (dolist (kv cases)
     (unless (oracle-check (car kv) (cdr kv)) (setf ok nil)))
   (format t "~&~%~a  (~d cases)~%" (if ok "=== ALL PASS ===" "=== SOME FAIL ===")

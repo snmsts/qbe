@@ -97,6 +97,11 @@
   "Fix operand R (arg ARGN, class K) of an OP instruction, emitting any load it
    needs, and return the ref to use (amd64/isel.c fixarg).  Branch order mirrors
    the C so mutually-exclusive cases resolve identically."
+  ;; Km is #defined to Kl in QBE (parse.c), as arm64/rv64 fixarg already note.
+  ;; Without this, [C] missed a load/store address that is a constant past 32
+  ;; bits: it stayed a disp32 memory operand, which `as` rejects (non-RAX) or
+  ;; turns into movabs (RAX), and which the encoder silently truncated.
+  (when (eq k :m) (setf k :l))
   (let ((s (rslot r)))
     (cond
       ((null r) r)
