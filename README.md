@@ -126,8 +126,16 @@ frame. It writes the stack arguments into its own argument area, which is sized
 for the larger of incoming and outgoing. It re-pushes the return address and
 jumps, the way SBCL does.
 
-This covers fixed arguments only. `&more` and non-local exits are not done
-yet. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
+Non-local exits (qbcl #18): `%pc =l blkaddr @L` is the address of `L`, an
+entry an unwinder jumps or calls into with rbp set to the frame, and `%fp =l
+getfp` reads rbp for the unwind block. `blkaddr` ends its block with an edge to
+`L` that control never takes but the analyses see, and `L` starts by clobbering
+every register, so everything `L` uses is reloaded from the frame. `L` must be
+reached only that way, and only in `lisp` functions. A cleanup entry that the
+unwinder calls ends in `nlxreturn`, a bare `ret`. The unwinder itself is not
+part of qbe-cl.
+
+This covers fixed arguments only; `&more` is not done yet. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
 checks that the encoded bytes of every function in the e2e module match
 what `as` makes of the text emitter's output.
 `test/amd64-sbcl-e2e.lisp` enters compiled Lisp functions through an assembly
@@ -145,6 +153,8 @@ these:
 - tail calls: ten million mutual tail calls in constant stack, more and fewer
   stack arguments out than in, through a register with `env`
 - CF for constant and run-time counts (one, several, zero)
+- jumping into a function's entry with junk in every register, and calling a
+  cleanup entry that reads the unwind block above its return address
 - a C call from Lisp code, with SysV stack alignment
 - a walk of the rbp chain through Lisp frames
 
