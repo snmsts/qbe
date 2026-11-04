@@ -50,7 +50,6 @@
     ("setnil" . :rsetnil)
     ("getsp" . :rgetsp)
     ("setsp" . :rsetsp)
-    ("getfp" . :rgetfp)
     ;; not upstream QBE: the high half of a full product (qbcl #20)
     ("umulh" . :umulh)
     ("smulh" . :smulh)))
@@ -69,8 +68,12 @@
   (values (gethash name *writable-op*)))
 
 (defun op-name (op-keyword)
-  "The textual mnemonic printed for an op keyword (matches optab[].name)."
-  (string-downcase (symbol-name op-keyword)))
+  "The textual mnemonic printed for an op keyword (matches optab[].name).
+A declared target op prints its IL name (target-ops.lisp)."
+  (let ((d (target-op op-keyword)))     ; target-ops.lisp, loaded later
+    (if d
+        (target-op-il-name d)
+        (string-downcase (symbol-name op-keyword)))))
 
 ;;; Result-less ops that printfn suffixes with the class char (ktoc[cls]).
 ;;; Of these only :arg occurs pre-isel; the rest are backend-generated.
@@ -251,11 +254,10 @@
     (:umulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
     (:smulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
     (:rsetsp       (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
-    ;; amd64_sbcl, non-local exits (qbcl #18): `%fp =l getfp` reads RBP, the
-    ;; frame an unwind block records; `%pc =l blkaddr @L` is L's address, L
-    ;; being a jump-in entry (amd64-sbcl.lisp).  Pinned: blkaddr closes its
-    ;; block, whose invisible second edge leads to L.
-    (:rgetfp       (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl, non-local exits (qbcl #18): `%pc =l blkaddr @L` is L's
+    ;; address, L being a jump-in entry (amd64-sbcl.lisp).  Pinned: blkaddr
+    ;; closes its block, whose invisible second edge leads to L.  (getfp is a
+    ;; declared target op: amd64-sbcl-ops.lisp.)
     (:blkaddr      (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; isel-internal flag-setting ops (result of a compare feeding a value).
     (:flagieq  (:x :x :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)

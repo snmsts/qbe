@@ -468,7 +468,7 @@
 
 (defparameter *lisp-only-ops*
   '(:rthread :rnil :lispval :lispcount :lispargc :lispsetval :lispsetcount
-    :rsetthread :rsetnil :rgetsp :rsetsp :rgetfp :blkaddr)
+    :rsetthread :rsetnil :rgetsp :rsetsp :blkaddr)
   "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
 
 (defun lisp-conv-check (fn)
@@ -478,7 +478,8 @@ refuse it elsewhere instead of lowering it as SysV."
     (when (or (lisp-fn-p fn)
               (some (lambda (b) (some (lambda (i) (or (and (eq (ins-op i) :call)
                                                            (member (ins-arg1 i) '(:lisp :lisp-tail)))
-                                                      (member (ins-op i) *lisp-only-ops*)))
+                                                      (member (ins-op i) *lisp-only-ops*)
+                                                      (not (target-op-allowed-p (ins-op i)))))
                                       (blk-ins b)))
                     (fn-blocks fn)))
       (error "qbe: `lisp` calling convention needs the amd64_sbcl target (~a)"

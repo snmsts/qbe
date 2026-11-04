@@ -220,6 +220,9 @@
   (let ((op (ins-op i)))
     (cond
       ((eq op :nop))
+      ((target-op op)                    ; declared target ops (target-ops.lisp)
+       (let ((emit (target-op-emit (target-op op))))
+         (if (stringp emit) (be-emitf emit i e) (funcall emit i e))))
       ((eq op :copy) (be-emit-copyins i e))
       ((eq op :mul) (be-emit-mul i e))
       ((eq op :sub) (be-emit-sub i e))
@@ -234,7 +237,6 @@
       ((eq op :rgetsp) (be-emitf "movq %%rsp, %=" i e))
       ((eq op :rsetsp) (be-emitf "movq %L0, %%rsp" i e))
       ;; non-local exits (amd64-sbcl.lisp, qbcl #18)
-      ((eq op :rgetfp) (be-emitf "movq %%rbp, %=" i e))
       ((eq op :blkaddr)
        (unless (reg-p (ins-to i)) (error "emit: blkaddr into ~s" (ins-to i)))
        (es-out e "~Cleaq ~abb~d(%rip), %~a~%" #\Tab (tg-asloc)

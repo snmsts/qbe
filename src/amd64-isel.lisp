@@ -446,7 +446,7 @@
     :stosi :dtosi :swtof :sltof :exts :truncd :cast
     :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc
     ;; not upstream: amd64_sbcl's register reads, emitted as a plain mov
-    :rthread :rnil :rsetthread :rsetnil :rgetsp :rsetsp :rgetfp :blkaddr))
+    :rthread :rnil :rsetthread :rsetnil :rgetsp :rsetsp :blkaddr))
 
 (defun emit-fix (ic fn)
   "Emit already-prepared instruction IC, then fix up both operands (the C
@@ -593,6 +593,7 @@
     (cond
       ((eq op :nop))
       ((member op *sel-passthrough*) (sel-emit i fn))
+      ((target-op op) (sel-emit i fn))   ; declared target ops (target-ops.lisp)
       ((member op '(:div :rem :udiv :urem))
        (if (= (cls-base k) 1) (sel-emit i fn) (sel-divrem i fn)))
       ((member op '(:umulh :smulh)) (sel-mulh i fn))
@@ -796,8 +797,12 @@
   ;; needs the rbp frame and an epilogue that does not trust rsp
   (when (some (lambda (b) (find :rsetsp (blk-ins b) :key #'ins-op)) (fn-blocks fn))
     (setf (fn-dynalloc fn) t))
-  ;; getfp reads this function's rbp, so it needs one (a Lisp frame always has)
-  (when (some (lambda (b) (find :rgetfp (blk-ins b) :key #'ins-op)) (fn-blocks fn))
+  ;; declared target ops that need an rbp frame (getfp reads this function's
+  ;; rbp; a Lisp frame always has one)
+  (when (some (lambda (b) (some (lambda (i) (let ((d (target-op (ins-op i))))
+                                              (and d (target-op-needs-frame d))))
+                                (blk-ins b)))
+              (fn-blocks fn))
     (setf (fn-dynalloc fn) t))
   (assign-fast-locals fn)
   (let ((ntmp (fn-ntmp fn)))
