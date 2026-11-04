@@ -536,6 +536,9 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                 (expect l :comma)
                 (setf (blk-s2 cur) (blk-for (cdr (expect l :lbl)))))
                ((string= name "hlt") (setf (blk-jmp-type cur) :hlt))
+               ;; not upstream QBE (qbcl #18): a bare `ret` with no epilogue,
+               ;; ending cleanup code that an unwinder `call`ed into
+               ((string= name "nlxreturn") (setf (blk-jmp-type cur) :nlxret))
                (t (error "qbe: unknown terminator ~s" op))))))
       ;; ---- header ----
       (unless (eq (car (lx-peek l)) :glo)
@@ -575,7 +578,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
             (:word
              (let ((name (cdr tok)))
                (cond
-                 ((member name '("ret" "jmp" "jnz" "hlt") :test #'string=)
+                 ((member name '("ret" "jmp" "jnz" "hlt" "nlxreturn") :test #'string=)
                   (terminator tok))
                  (t (resultless-line tok)))))
             (t (error "qbe: label, instruction or jump expected, got ~s" tok)))))

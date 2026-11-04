@@ -115,6 +115,7 @@
       ((eq jt :nlx)
        (unless (eq (blk-s1 b) (blk-link b))
          (format stream "~cjmp @~a~%" #\Tab (blk-name (blk-s1 b)))))
+      ((eq jt :nlxret) (format stream "~cnlxreturn~%" #\Tab))
       ((eq jt :jmp)
        (unless (eq (blk-s1 b) (blk-link b))
          (format stream "~cjmp @~a~%" #\Tab (blk-name (blk-s1 b)))))

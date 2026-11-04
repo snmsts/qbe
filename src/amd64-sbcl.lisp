@@ -336,6 +336,10 @@ Returns (values vec setvals setcount); setvals is ((index . value) ...)."
 ;;;    makes a dedicated entry block that then jumps wherever it likes.
 ;;;  - Only `lisp` functions: their epilogue is `leave`, which does not trust
 ;;;    rsp.  A SysV one pops its callee-saves relative to rsp.
+;;;
+;;; A cleanup entry (unwind-protect) is called rather than jumped to, and ends
+;;; in `nlxreturn`, a bare `ret` back into the unwinder.  rsp must then be
+;;; where it was on entry, which it is unless L itself moved it (salloc).
 
 (defun lisp-nlx-entries (fn)
   "abi1 for amd64_sbcl: check every jump-in entry and open it with the clobber."
