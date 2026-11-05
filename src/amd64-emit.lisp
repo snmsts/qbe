@@ -275,6 +275,15 @@
       (be-emitf (omap-match :mul (ins-cls i)) i e)))
 
 (defun be-emit-sub (i e)
+  ;; a float sub with to = arg1: as be-emit-div, through xmm15 (the neg+add
+  ;; below needs a stashed sign mask for floats)
+  (when (and (/= (cls-base* (ins-cls i)) 0)
+             (ref= (ins-to i) (ins-arg1 i)) (not (ref= (ins-arg0 i) (ins-to i))))
+    (setf (ins-arg1 i) (rg (+ +xmm0+ 15)))
+    (be-emitf "mov%k %=, %1" i e)
+    (be-emitf "mov%k %0, %=" i e)
+    (setf (ins-arg0 i) (ins-to i))
+    (return-from be-emit-sub (be-emitf (omap-match :sub (ins-cls i)) i e)))
   (if (and (ref= (ins-to i) (ins-arg1 i)) (not (ref= (ins-arg0 i) (ins-to i))))
       (progn (be-emitins (make-instance 'ins :op :neg :cls (ins-cls i)
                                         :to (ins-to i) :arg0 (ins-to i)) e)

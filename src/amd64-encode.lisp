@@ -208,8 +208,16 @@
         (t (error "enc: TODO fcopy ~s <- ~s" to a0))))))
 
 (defun enc-fbin (e i op commutative)
-  "addss/subss/mulss/divss and the sd forms: copy arg0->to, then op %arg1,%to."
+  "addss/subss/mulss/divss and the sd forms: copy arg0->to, then op %arg1,%to.
+For sub/div with to = arg1 (and arg0 another register) the copy would
+overwrite arg1 first: arg1 goes to xmm15 before it, as be-emit-div does
+(the emitter's text was right and these bytes computed arg0 op arg0; found by
+qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
   (when (and commutative (ref= (ins-arg1 i) (ins-to i))) (rotatef (ins-arg0 i) (ins-arg1 i)))
+  (when (and (not commutative) (ref= (ins-arg1 i) (ins-to i)) (not (ref= (ins-arg0 i) (ins-to i))))
+    (let ((x15 (rg (+ +xmm0+ 15))))
+      (enc-fcopy e x15 (ins-to i) (ins-cls i))
+      (setf (ins-arg1 i) x15)))
   (enc-fcopy e (ins-to i) (ins-arg0 i) (ins-cls i))
   (sse-op e (fpfx (ins-cls i)) op (ins-to i) (ins-arg1 i)))
 

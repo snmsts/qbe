@@ -151,6 +151,13 @@
           "fsubs" "export function s $fsubs(s %x, s %y) { @s %z =s sub %x, %y ret %z }"
           "fmuld" "export function d $fmuld(d %x, d %y) { @s %z =d mul %x, %y ret %z }"
           "fdivs" "export function s $fdivs(s %x, s %y) { @s %z =s div %x, %y ret %z }"
+          ;; sub/div whose result takes the second operand's register (here
+          ;; xmm0, the return register): the encoder copied arg0 over arg1
+          ;; first (qbcl P3: (/ x y) computed x/x); it now goes through xmm15
+          "fdivrd" "export function d $fdivrd(d %x, d %y) { @s %z =d div %y, %x ret %z }"
+          "fsubrd" "export function d $fsubrd(d %x, d %y) { @s %z =d sub %y, %x ret %z }"
+          "fdivrs" "export function s $fdivrs(s %x, s %y) { @s %z =s div %y, %x ret %z }"
+          "fsubrs" "export function s $fsubrs(s %x, s %y) { @s %z =s sub %y, %x ret %z }"
           "i2d"   "export function d $i2d(w %x) { @s %z =d swtof %x ret %z }"
           "l2s"   "export function s $l2s(l %x) { @s %z =s sltof %x ret %z }"
           "d2i"   "export function w $d2i(d %x) { @s %z =w dtosi %x ret %z }"
