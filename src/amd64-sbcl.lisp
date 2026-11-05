@@ -98,9 +98,12 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
   (cond
     ((asmcall-mask-p mask)
      (if (asmcall-cc mask) (values (list +rax+) 1 0) (values (list +rdi+) 1 0)))
-    ;; a jump-in entry's pseudo-call "defines" RDI only so that the copy after
-    ;; it -- what spill and rega key a call's clobbers off -- reads something
-    ((lisp-mask-nlx-p mask) (values (list +rdi+) 1 0))
+    ;; a jump-in entry's pseudo-call defines what the unwinder passes
+    ;; (*lisp-nlx-entry-regs*); the copies after it read them (`nlxstart`,
+    ;; `nlxcount`), or a dummy copy does -- spill and rega key a call's
+    ;; clobbers off the copy after it
+    ((lisp-mask-nlx-p mask) (values (copy-list *lisp-nlx-entry-regs*)
+                                    (length *lisp-nlx-entry-regs*) 0))
     ;; a tail call's "return": what is live at the jump is the callee's
     ;; arguments -- liveness, spill and rega read a ret's live-out from here
     ((lisp-mask-tail-p mask) (sbcl-argregs mask))
@@ -375,8 +378,22 @@ Returns (values vec setvals setcount); setvals is ((index . value) ...)."
 ;;; in `nlxreturn`, a bare `ret` back into the unwinder.  rsp must then be
 ;;; where it was on entry, which it is unless L itself moved it (salloc).
 
+;;; What an unwinder passes to a jump-in entry, in the order of the IL's
+;;; readers: SBCL x86-64's unwind and throw jump in with the start of the
+;;; values in RBX and their count in RCX ("nlx-entry expects start in RBX and
+;;; count in RCX", assem-rtns.lisp:358; the entry VOPs, nlx.lisp:109-231).
+;;; A target description item, not a literal in the code below: another
+;;; target names its own registers here (qbcl docs/portability-audit.md,
+;;; pattern 1; nlx-design.md decision 4).
+(defparameter *lisp-nlx-entry-regs* (list +rbx+ +rcx+)
+  "Registers holding (start count) when an unwinder enters a jump-in entry.")
+(defparameter *lisp-nlx-entry-ops* '(:nlxstart :nlxcount)
+  "The IL ops reading *lisp-nlx-entry-regs*, position for position.")
+
 (defun lisp-nlx-entries (fn)
-  "abi1 for amd64_sbcl: check every jump-in entry and open it with the clobber."
+  "abi1 for amd64_sbcl: check every jump-in entry and open it with the clobber.
+`nlxstart`/`nlxcount` at the head of the entry become copies out of the
+registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
   (dolist (b (fn-blocks fn))
     (when (eq (blk-jmp-type b) :nlx)
       (let ((l (blk-s2 b)))
@@ -388,10 +405,24 @@ Returns (values vec setvals setcount); setvals is ((index . value) ...)."
                  (blk-name l) (fn-name fn)))
         (unless (null (blk-phis l))
           (error "qbe amd64_sbcl: blkaddr target @~a has phis" (blk-name l)))
-        (setf (blk-ins l)
-              (list* (make-instance 'ins :op :call :cls :l :to nil :arg0 nil
-                                        :arg1 (make-call-ref
-                                               (logior (lisp-mask :nvals 1)
-                                                       (ash 1 +lisp-nlx-bit+))))
-                     (make-instance 'ins :op :copy :cls :l :to nil :arg0 (rg +rdi+))
-                     (blk-ins l)))))))
+        (let* ((ins (blk-ins l))
+               (readers (loop while (and ins (member (ins-op (first ins)) *lisp-nlx-entry-ops*))
+                              collect (pop ins))))
+          (dolist (i ins)
+            (when (member (ins-op i) *lisp-nlx-entry-ops*)
+              (error "qbe amd64_sbcl: `~(~a~)` must open its jump-in entry @~a (~a)"
+                     (ins-op i) (blk-name l) (fn-name fn))))
+          (setf (blk-ins l)
+                (list* (make-instance 'ins :op :call :cls :l :to nil :arg0 nil
+                                          :arg1 (make-call-ref
+                                                 (logior (lisp-mask :nvals 1)
+                                                         (ash 1 +lisp-nlx-bit+))))
+                       (append
+                        (or (loop for r in readers
+                                  collect (make-instance
+                                           'ins :op :copy :cls :l :to (ins-to r)
+                                           :arg0 (rg (nth (position (ins-op r) *lisp-nlx-entry-ops*)
+                                                          *lisp-nlx-entry-regs*))))
+                            (list (make-instance 'ins :op :copy :cls :l :to nil
+                                                      :arg0 (rg (first *lisp-nlx-entry-regs*)))))
+                        ins))))))))

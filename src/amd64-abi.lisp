@@ -468,7 +468,7 @@
 
 (defparameter *lisp-only-ops*
   '(:lispval :lispcount :lispargc :lispsetval :lispsetcount
-    :blkaddr)
+    :blkaddr :nlxstart :nlxcount)
   "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
 
 (defun target-op-check (fn)

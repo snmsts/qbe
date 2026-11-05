@@ -42,6 +42,9 @@
     ("lispargc" . :lispargc)
     ("lispsetval" . :lispsetval)
     ("lispsetcount" . :lispsetcount)
+    ;; amd64_sbcl: what an unwinder hands a jump-in entry (qbcl #18 decision 4)
+    ("nlxstart" . :nlxstart)
+    ("nlxcount" . :nlxcount)
     ;; (umulh/smulh, the high half of a full product (qbcl #20), are declared
     ;; target ops now: amd64-ops.lisp)
     ))
@@ -241,6 +244,12 @@ by an alias prints that alias."
     (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetcount (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl: `%s =l nlxstart` / `%n =l nlxcount` at the head of a jump-in
+    ;; entry read what the unwinder passed (SBCL: start of the values in RBX,
+    ;; their count in RCX).  Pinned: abi1 turns them into copies right after
+    ;; the entry's pseudo-call (amd64-sbcl.lisp lisp-nlx-entries).
+    (:nlxstart     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:nlxcount     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; (umulh/smulh: declared target ops, amd64-ops.lisp)
     ;; amd64_sbcl, non-local exits (qbcl #18): `%pc =l blkaddr @L` is L's
     ;; address, L being a jump-in entry (amd64-sbcl.lisp).  Pinned: blkaddr

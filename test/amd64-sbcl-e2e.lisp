@@ -366,6 +366,26 @@ export lisp function l $thrower(l %x) {
   %r =l call $do_nlx(l %x)
   ret %r
 }
+# what the unwinder passes (qbcl #18 decision 4): SBCL's unwind jumps in with
+# the start of the values in RBX and their count in RCX; the entry reads them
+# with nlxstart / nlxcount, the first instructions of the entry
+export lisp function l $catcher_mv(l %x) {
+@start
+  %y1 =l call lisp $id(l %x)
+  %fp =l getfp
+  %pc =l blkaddr @entry
+  call $nlx_register(l %fp, l %pc)
+  %r =l call lisp $thrower(l %x)
+  ret %r
+@entry
+  %st =l nlxstart
+  %ct =l nlxcount
+  %m =l mul %y1, 1000
+  %a =l add %m, %st
+  %c =l mul %ct, 100
+  %s =l add %a, %c
+  ret %s
+}
 # a cleanup entry: called with rbp = our frame and the unwind block pushed
 # just above the return address, it reads that block, records what it saw
 # (through a Lisp call with stack arguments, which must leave rsp where it
@@ -466,6 +486,27 @@ nlx_jump:
 	movq %rax, %r15
 	jmpq *%r11
 
+# void nlx_jump_mv(long fp, void *pc, long start, long count): the same, with
+# start in rbx and count in rcx (SBCL's unwind, assem-rtns.lisp:358)
+	.globl nlx_jump_mv
+nlx_jump_mv:
+	movq %rsi, %r11
+	movq %rdi, %rbp
+	movq %rdx, %r8
+	movq %rcx, %r9
+	movabsq $0x5a5a5a5a5a5a5a5a, %rax
+	movq %rax, %rdx
+	movq %rax, %rsi
+	movq %rax, %rdi
+	movq %rax, %r10
+	movq %rax, %r14
+	movq %rax, %r15
+	movq %r8, %rbx
+	movq %r9, %rcx
+	movq %rax, %r8
+	movq %rax, %r9
+	jmpq *%r11
+
 # void nlx_call(long fp, void *pc, long block): an unwinder calling a cleanup
 # (qbcl docs/nlx-design.md, call_with_fp): block sits just above the return
 # address.  The cleanup is Lisp code, so it keeps no register of ours.
@@ -512,8 +553,9 @@ long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); ret
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(), dyncount(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
-  catcher(), protect();
+  catcher(), catcher_mv(), protect();
 extern void nlx_jump(long fp, void *pc);
+extern void nlx_jump_mv(long fp, void *pc, long start, long count);
 extern void nlx_call(long fp, void *pc, long block);
 static long nlx_fp, nlx_mode, nlx_calls;
 static void *nlx_pc;
@@ -521,6 +563,7 @@ long cleanup_seen;
 void nlx_register(long fp, void *pc) { nlx_fp = fp; nlx_pc = pc; }
 long do_nlx(long x) {
   if (nlx_mode == 1) nlx_jump(nlx_fp, nlx_pc);
+  if (nlx_mode == 3) nlx_jump_mv(nlx_fp, nlx_pc, 7, 4);
   if (nlx_mode == 2) { nlx_call(nlx_fp, nlx_pc, 0xb10c); nlx_calls++; return 5; }
   return x;
 }
@@ -615,6 +658,8 @@ static void run_all(void) {
   check(\"nlx: no exit, normal return\", call(catcher, 5, 0, 0, 1), 5);
   nlx_mode = 1;
   check(\"nlx: jump into the entry, values kept\", call(catcher, 5, 0, 0, 1), 5 * 1000 + 15);
+  nlx_mode = 3;
+  check(\"nlx: entry reads start (rbx) and count (rcx)\", call(catcher_mv, 5, 0, 0, 1), 5 * 1000 + 7 + 400);
   nlx_mode = 2; cleanup_seen = 0; nlx_calls = 0;
   check(\"nlx: cleanup called, returns, caller goes on\", call(protect, 3, 0, 0, 1), 6);
   check(\"nlx: cleanup saw its value and the block\", cleanup_seen, 21 + 0xb10c);
