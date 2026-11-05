@@ -152,5 +152,33 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
 	ret
 }"))))
 
+;;; 3. a declared op or terminator on a target that does not accept it is
+;;;    refused in abi1 with an error naming it (it used to say "`lisp` calling
+;;;    convention needs the amd64_sbcl target", which is about something else).
+(defun emit-error (text emitter)
+  "The error message EMITTER signals for TEXT, or NIL if it compiles."
+  (handler-case (progn (funcall emitter (parse-string text)) nil)
+    (error (c) (princ-to-string c))))
+
+(defun sysv (m) (be-emit-module m *amd64-sysv-target*))
+(defun sbcl (m) (be-emit-module m *amd64-sbcl-target*))
+(defun arm64 (m) (a64-be-emit-module m *arm64-elf-target*))
+(defun rv64 (m) (rv64-emit-module m *rv64-target*))
+
+(dolist (case `(("thread" "export function l $f() {~%@s~%	%r =l thread~%	ret %r~%}~%" sysv sbcl)
+                ("getfp" "export function l $f() {~%@s~%	%r =l getfp~%	ret %r~%}~%" sysv sbcl)
+                ("setsp" "export function $f(l %x) {~%@s~%	setsp %x~%	ret~%}~%" arm64 sbcl)
+                ("nlxreturn" "export lisp function $f() {~%@s~%	nlxreturn~%}~%" sysv sbcl)
+                ("umulh" "export function l $f(l %a, l %b) {~%@s~%	%r =l umulh %a, %b~%	ret %r~%}~%" arm64 sysv)
+                ("smulh" "export function l $f(l %a, l %b) {~%@s~%	%r =l smulh %a, %b~%	ret %r~%}~%" rv64 sbcl)))
+  (destructuring-bind (name fmt refused accepted) case
+    (let ((text (format nil fmt)))
+      (let ((msg (emit-error text (symbol-function refused))))
+        (check (format nil "~a refused on ~(~a~), naming it: ~a" name refused msg)
+               (and msg (search (format nil "`~a` is not available on target" name) msg))))
+      (let ((msg (emit-error text (symbol-function accepted))))
+        (check (format nil "~a accepted on ~(~a~) (control): ~a" name accepted msg)
+               (null msg))))))
+
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))
