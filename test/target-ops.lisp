@@ -180,5 +180,40 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
         (check (format nil "~a accepted on ~(~a~) (control): ~a" name accepted msg)
                (null msg))))))
 
+;;; 4. :list-args: the IL writes `name (a, b)` (qbcl #27's error traps write
+;;;    their values as a list, so a longer list later needs no producer change).
+(define-target-op :test-list2
+  :il-name "testlist2" :targets ("amd64_sbcl") :result nil :args (:l :l) :list-args t
+  :effect :writes-state
+  :emit (lambda (i e) (declare (ignore i e)) (error "test op"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "test op")))
+(define-target-op :test-list0
+  :il-name "testlist0" :targets ("amd64_sbcl") :result nil :args () :list-args t
+  :effect :writes-state
+  :emit (lambda (i e) (declare (ignore i e)) (error "test op"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "test op")))
+
+(defun list-module (body)
+  (format nil "export lisp function $f(l %x, l %y) {~%@s~%~a~%	hlt~%}~%" body))
+
+(let* ((d1 (handler-case (printed (list-module "	testlist2 (%x, %y)
+	testlist0 ()"))
+             (error (c) (format nil "parse error: ~a" c)))))
+  (check (format nil "a list op prints as a list: ~a" d1)
+         (and (search (format nil "~Ctestlist2 (%x, %y)~%" #\Tab) d1)
+              (search (format nil "~Ctestlist0 ()~%" #\Tab) d1)))
+  (let ((fn (first (module-funcs (parse-string (list-module "	testlist2 (%x, %y)"))))))
+    (check "a list op's values land in its two operands"
+           (some (lambda (i) (and (eq (ins-op i) :test-list2)
+                                  (tmp-p (ins-arg0 i)) (tmp-p (ins-arg1 i))))
+                 (blk-ins (fn-start fn))))))
+(let ((msg (handler-case (progn (parse-string (list-module "	testlist2 (%x, %y, %x)")) nil)
+             (error (c) (princ-to-string c)))))
+  (check (format nil "three values are refused with a clear error: ~a" msg)
+         (and msg (search "testlist2 takes at most 2 values (3 given)" msg))))
+(let ((msg (handler-case (progn (parse-string (list-module "	testlist2 %x, %y")) nil)
+             (error (c) (princ-to-string c)))))
+  (check (format nil "a list op without parentheses is refused: ~a" msg) msg))
+
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))

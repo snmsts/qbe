@@ -38,6 +38,10 @@
   result        ; nil, a result class (:l), or a list of classes ((:w :l))
   args          ; list of argument classes, at most two: :w :l, or :same
                 ; (the instruction's own class)
+  list-args     ; t if the IL writes the arguments as a list, `name (a, b)`.
+                ; For ops whose argument count is open-ended (qbcl #27's error
+                ; traps): producers write lists from the start, and qbe-cl
+                ; accepts at most two until instructions carry longer lists.
   effect        ; one of *target-op-effects*
   commutes      ; t if the two arguments may be swapped (gvn)
   needs-frame   ; t if the function must keep an rbp frame (fn-dynalloc)
@@ -83,7 +87,8 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                      'vector)))
       (values (row (first args)) (row (second args))))))
 
-(defun register-target-op (op &key il-name targets result args (effect :writes-state)
+(defun register-target-op (op &key il-name targets result args list-args
+                                   (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
                                    isel emit encode)
   "Declare the target op OP (a keyword).  See define-target-op."
@@ -111,7 +116,8 @@ setthread (:l :e :e :e) (:x :e :e :e)."
   (setf (gethash il-name *writable-op*) op
         (gethash op *target-ops*)
         (make-target-op :op op :il-name il-name :targets targets :result result
-                        :args args :effect effect :commutes (and commutes t)
+                        :args args :list-args (and list-args t)
+                        :effect effect :commutes (and commutes t)
                         :needs-frame needs-frame :fixed-regs fixed-regs
                         :clobbers clobbers :lower lower :isel isel
                         :emit emit :encode encode))
@@ -119,7 +125,8 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 
 (defmacro define-target-op (op &body options)
   "Declare a target op.  OPTIONS: :il-name \"getfp\", :targets (\"amd64_sbcl\"),
-:result :l, (:w :l) or nil, :args () (:l) or (:same :same), :effect (see
+:result :l, (:w :l) or nil, :args () (:l) or (:same :same), :list-args t (the IL
+writes `name (a, b)`), :effect (see
 *target-op-effects*), :commutes, :needs-frame, :emit (format string or
 function), :encode (function).  An op whose operands live in fixed registers
 gives :fixed-regs ((:arg0 . +rax+) (:result . +rdx+)), :clobbers (+rax+) and
@@ -133,6 +140,11 @@ registration."
                        ,@(loop for (k v) on options by #'cddr
                                collect k
                                collect (if (member k '(:emit :encode :isel)) v `',v))))
+
+(defun target-op-list-args-p (op)
+  "True if OP is a declared target op whose IL writes its arguments as a list."
+  (let ((d (target-op op)))
+    (and d (target-op-list-args d))))
 
 (defun target-op-writes-memory-p (op)
   "True if OP is a declared target op that writes memory (:mem-write or

@@ -431,6 +431,21 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                           (t (emit (make-instance 'ins :op :arg :cls k :arg0 r)))))))))
              (if (eq (car (lx-peek l)) :rparen) (return) (expect l :comma)))
            (expect l :rparen))
+         (parse-list-args (opk)             ; not upstream: `name (a, b)` (target-ops.lisp)
+           (expect l :lparen)
+           (let ((acc '()))
+             (loop
+               (when (eq (car (lx-peek l)) :rparen) (return))
+               (push (parse-ref) acc)
+               (if (eq (car (lx-peek l)) :rparen) (return) (expect l :comma)))
+             (expect l :rparen)
+             (setf acc (nreverse acc))
+             (when (> (length acc) 2)
+               (error "qbe: ~a takes at most 2 values (~d given); longer lists wait for qbcl #27 option (c)"
+                      (op-name opk) (length acc)))
+             (values (first acc) (second acc))))
+         (op-args (opk)                     ; the arguments of a plain op
+           (if (target-op-list-args-p opk) (parse-list-args opk) (parse-args)))
          (parse-args ()                    ; generic comma-separated refs -> 2
            (let ((acc '()))
              (loop
@@ -485,7 +500,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                  ((eq (car op) :word)
                   (let ((opk (writable-op (cdr op))))
                     (unless opk (error "qbe: unknown instruction ~s" op))
-                    (multiple-value-bind (a0 a1) (parse-args)
+                    (multiple-value-bind (a0 a1) (op-args opk)
                       (emit (make-instance 'ins :op opk :cls k :to to
                                                 :arg0 a0 :arg1 a1)))))
                  (t (error "qbe: instruction expected, got ~s" op))))))
@@ -515,7 +530,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                (t
                 (let ((opk (writable-op name)))
                   (unless opk (error "qbe: unknown instruction ~s" op))
-                  (multiple-value-bind (a0 a1) (parse-args)
+                  (multiple-value-bind (a0 a1) (op-args opk)
                     (emit (make-instance 'ins :op opk :cls :w :arg0 a0 :arg1 a1))))))))
          (terminator (op)
            (let ((name (cdr op)))

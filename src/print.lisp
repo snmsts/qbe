@@ -90,12 +90,21 @@
     ;; amd64_sbcl (qbcl #18): blkaddr names its block's invisible second edge
     (when (and (eq (ins-op i) :blkaddr) *print-blk*)
       (format stream " @~a" (blk-name (blk-s2 *print-blk*))))
-    (unless (null (ins-arg0 i))
-      (write-char #\Space stream)
-      (print-ref (ins-arg0 i) stream))
-    (unless (null (ins-arg1 i))
-      (write-string ", " stream)
-      (print-ref (ins-arg1 i) stream))
+    (cond
+      ((target-op-list-args-p (ins-op i))   ; not upstream: `name (a, b)` (target-ops.lisp)
+       (write-string " (" stream)
+       (unless (null (ins-arg0 i)) (print-ref (ins-arg0 i) stream))
+       (unless (null (ins-arg1 i))
+         (write-string ", " stream)
+         (print-ref (ins-arg1 i) stream))
+       (write-char #\) stream))
+      (t
+       (unless (null (ins-arg0 i))
+         (write-char #\Space stream)
+         (print-ref (ins-arg0 i) stream))
+       (unless (null (ins-arg1 i))
+         (write-string ", " stream)
+         (print-ref (ins-arg1 i) stream))))
     (write-char #\Newline stream)))
 
 (defun print-jmp (b fn stream)
