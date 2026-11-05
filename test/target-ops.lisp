@@ -152,6 +152,45 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
 	ret
 }"))))
 
+;;; rega drops an instruction whose result is dead (rega.c, upstream).  A
+;;; declared op whose :effect forbids dropping must survive the whole backend
+;;; pipeline with its (unused) result given some register; a dropped state read
+;;; stays the control.
+(defun through-backend (text)
+  (let ((*target* *amd64-sbcl-target*))
+    (setf *tmp-counter* 0)
+    (let ((fn (first (module-funcs (parse-string text)))))
+      (be-backend-pipeline fn)
+      fn)))
+
+(defun fn-ins-of (fn op)
+  (loop for b in (fn-blocks fn) append (remove op (blk-ins b) :key #'ins-op :test-not #'eq)))
+
+(let ((fn (through-backend "function $f() {
+@s
+	%r =l testbump
+	ret
+}")))
+  (check "rega keeps an unused result of a :writes-state op"
+         (fn-ins-of fn :test-bump))
+  (check "rega gives the kept op's dead result a register"
+         (every (lambda (i) (reg-p (ins-to i))) (fn-ins-of fn :test-bump))))
+;;; with values live across it, the register given to the dead result must not
+;;; be one holding a live value
+(let ((fn (through-backend "function l $f(l %a, l %b) {
+@s
+	%r =l testbump
+	%s =l add %a, %b
+	ret %s
+}")))
+  (check "rega keeps the op with live values around it" (fn-ins-of fn :test-bump))
+  (let ((bump (first (fn-ins-of fn :test-bump)))
+        (add (first (fn-ins-of fn :add))))
+    (check "the dead result's register is not one holding a live value"
+           (and bump add (reg-p (ins-to bump))
+                (not (member (ins-to bump) (list (ins-arg0 add) (ins-arg1 add))
+                             :test #'ref=))))))
+
 ;;; 3. a declared op or terminator on a target that does not accept it is
 ;;;    refused in abi1 with an error naming it (it used to say "`lisp` calling
 ;;;    convention needs the amd64_sbcl target", which is about something else).

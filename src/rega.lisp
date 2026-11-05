@@ -337,9 +337,18 @@ rf (or -1 if none / kept), or :dropped if the instruction is dead and dropped."
           (if (and (< r +tmp0+) (logbitp r (tg-rglob)))
               -1                                  ; rglob def: keep
               (let ((rf (ra-rfree cur r)))
-                (if (= rf -1)
-                    (progn (assert (not (reg-p to))) (pop *emitted*) :dropped)
-                    (progn (setf (ins-to i) (tid-ref rf *ra-fn*)) rf))))))))
+                (cond
+                  ((/= rf -1) (setf (ins-to i) (tid-ref rf *ra-fn*)) rf)
+                  ;; Not in rega.c: the result is dead, but a declared target
+                  ;; op whose :effect forbids dropping must stay (qbcl #29).
+                  ;; Give its result a register that holds nothing live after
+                  ;; the instruction -- allocate as for a live def, then free.
+                  ((and (>= r +tmp0+) (not (target-op-removable-p (ins-op i))))
+                   (ra-ralloc cur r)
+                   (let ((rk (ra-rfree cur r)))
+                     (setf (ins-to i) (tid-ref rk *ra-fn*))
+                     rk))
+                  (t (assert (not (reg-p to))) (pop *emitted*) :dropped))))))))
 
 ;;; -------------------------------------------------------------------- rega
 (defun ra-prio2> (t1 t2)
