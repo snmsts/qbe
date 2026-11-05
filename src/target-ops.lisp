@@ -46,6 +46,10 @@
   clobbers      ; registers the machine instruction overwrites, besides the result
   lower         ; the isel-internal op that replaces this one when operands
                 ; are pinned; it takes the arguments that are not pinned
+  isel          ; (lambda (ins fn)) selecting the op itself, for shapes the
+                ; generic paths do not cover (a scratch register that must not
+                ; share a register with the operands, ...).  It calls emiti /
+                ; emit like the hand-written sel-* functions do.
   emit          ; format string for be-emitf, or (lambda (ins emitter))
   encode)       ; (lambda (enc ins)) writing the bytes
 
@@ -81,7 +85,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 
 (defun register-target-op (op &key il-name targets result args (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
-                                   emit encode)
+                                   isel emit encode)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
@@ -109,7 +113,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
         (make-target-op :op op :il-name il-name :targets targets :result result
                         :args args :effect effect :commutes (and commutes t)
                         :needs-frame needs-frame :fixed-regs fixed-regs
-                        :clobbers clobbers :lower lower
+                        :clobbers clobbers :lower lower :isel isel
                         :emit emit :encode encode))
   op)
 
@@ -120,13 +124,15 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 function), :encode (function).  An op whose operands live in fixed registers
 gives :fixed-regs ((:arg0 . +rax+) (:result . +rdx+)), :clobbers (+rax+) and
 :lower, the isel-internal op isel puts in its place (then no :emit/:encode).
-Every option is data (unevaluated) except :emit and :encode, which are code;
+An op whose selection needs more than that gives :isel, a function of the
+instruction and the function that emits what isel should produce.
+Every option is data (unevaluated) except :emit, :encode and :isel, which are code;
 register names in :fixed-regs and :clobbers are constants, read at
 registration."
   `(register-target-op ,op
                        ,@(loop for (k v) on options by #'cddr
                                collect k
-                               collect (if (member k '(:emit :encode)) v `',v))))
+                               collect (if (member k '(:emit :encode :isel)) v `',v))))
 
 (defun target-op-writes-memory-p (op)
   "True if OP is a declared target op that writes memory (:mem-write or

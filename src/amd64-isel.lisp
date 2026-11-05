@@ -505,10 +505,14 @@
 ;; that are not pinned (a constant goes through a fresh temp first), the result
 ;; register gets a dummy definition first so the allocator keeps it free (when
 ;; no operand lives there), and pinned operands are copied in.  umulh/smulh
-;; (amd64-ops.lisp, qbcl #20) are the shape this was written for.
+;; (amd64-ops.lisp, qbcl #20) are the shape this was written for.  An op
+;; that declares :isel selects itself (qbcl's storegc, #12).
 (defun sel-target-op (i fn d)
-  (if (null (target-op-fixed-regs d))
-      (sel-emit i fn)
+  (cond
+    ((target-op-isel d) (funcall (target-op-isel d) i fn))
+    ((null (target-op-fixed-regs d))
+      (sel-emit i fn))
+    (t
       (let* ((k (ins-cls i))
              (fixed (target-op-fixed-regs d))
              (rres (cdr (assoc :result fixed)))
@@ -530,7 +534,7 @@
               when (and a r)
                 do (emit :copy k (rg r) a nil)
                    (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn)))
-        (dolist (m cmoves) (emit :copy k (car m) (cdr m) nil)))))
+        (dolist (m cmoves) (emit :copy k (car m) (cdr m) nil))))))
 
 ;; variable shift amounts must be in CL (RCX) (amd64/isel.c sel Osar/Oshr/Oshl).
 (defun sel-shift (i fn)
