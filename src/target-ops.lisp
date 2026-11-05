@@ -51,14 +51,19 @@
 
 (defun target-op-argcls (result args)
   "optab argcls0/argcls1 vectors (indexed :w :l :s :d) for a declaration.
-Only the two shapes declared so far are derived; they reproduce the rows that
-were written by hand before (a result of class l with no argument, or one
-argument of class l with no result)."
+Only the shapes declared so far are derived.  The first two reproduce the rows
+that were written by hand before (a result of class l with no argument, or one
+argument of class l with no result); the third is neither (no result, no
+argument)."
   (cond
     ((and (eq result :l) (null args))
      (values (vector :e :x :e :e) (vector :e :x :e :e)))
     ((and (null result) (equal args '(:l)))
      (values (vector :l :e :e :e) (vector :x :e :e :e)))
+    ;; no result, no argument (qbcl's pa_begin/pa_end): a result-less ins is
+    ;; parsed with class w, which takes no argument
+    ((and (null result) (null args))
+     (values (vector :x :e :e :e) (vector :x :e :e :e)))
     (t (error "qbe: target op shape not supported yet (result ~s, args ~s)" result args))))
 
 (defun register-target-op (op &key il-name targets result args (effect :writes-state)
