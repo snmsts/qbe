@@ -522,6 +522,14 @@
 ;;; internal symbols directly and externs through a stub.  Reg call = FF /2.
 (defun enc-call (e i)
   (when (nlx-entry-call-p i) (return-from enc-call))   ; emits nothing (be-emit-call)
+  (when (asmcall-p i)                    ; call *disp32(%r12) [; setcc %al; movzbl %al,%eax]
+    (let ((cc (asmcall-cc (call-ref-val (ins-arg1 i)))))
+      (e8 e #x41) (e8 e #xff) (e8 e (modrm 2 2 4)) (e8 e #x24)
+      (e32 e (ldb (byte 32 0) (con-value (ins-arg0 i))))
+      (when cc
+        (e8 e #x0f) (e8 e (+ #x90 cc)) (e8 e #xc0)
+        (e8 e #x0f) (e8 e #xb6) (e8 e #xc0)))
+    (return-from enc-call))
   (let ((a0 (ins-arg0 i)))
     ;; a Lisp call hands the callee its frame only now (be-emit-call)
     (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))

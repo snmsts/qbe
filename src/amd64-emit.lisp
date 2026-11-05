@@ -348,6 +348,14 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
 
 (defun be-emit-call (i e)
   (when (nlx-entry-call-p i) (return-from be-emit-call))   ; emits nothing
+  (when (asmcall-p i)                    ; SBCL assembly routine (amd64-sbcl.lisp)
+    (let ((cc (asmcall-cc (call-ref-val (ins-arg1 i)))))
+      (es-out e "~Ccallq *~d(%r12)~%" #\Tab (con-value (ins-arg0 i)))
+      (when cc
+        (es-out e "~Cset~a %al~%~Cmovzbl %al, %eax~%" #\Tab
+                (aref #("o" "no" "b" "ae" "e" "ne" "be" "a" "s" "ns" "p" "np" "l" "ge" "le" "g") cc)
+                #\Tab)))
+    (return-from be-emit-call))
   (let ((a0 (ins-arg0 i)))
     ;; Lisp call: only now hand the callee its frame (amd64-sbcl.lisp) -- the
     ;; allocator may have put rbp-relative reloads anywhere before this point.

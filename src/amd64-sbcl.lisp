@@ -63,10 +63,41 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 
 (defun lisp-mask-cf (mask) (logand (ash mask -8) 3))
 
+;;; An SBCL assembly-routine call (qbcl #23, generic arithmetic): a plain
+;;; `call *DISP(%r12)` through the routine's NIL-relative indirection cell, as
+;;; SBCL's VOPs do (assembly/x86-64/support.lisp invoke-asm-routine).  Unlike a
+;;; Lisp call it leaves rbp alone and sets no RCX: the routine runs on the
+;;; caller's frame and builds its own if it calls Lisp.  The arguments are in
+;;; the Lisp argument registers (:lisp-reg 0/1 = RDI/RSI); the result comes
+;;; back in RDI, or, for a routine that answers in the flags (:conditional),
+;;; is turned into 0/1 in RAX by a setcc right after the call.  The routine may
+;;; call Lisp, so the call clobbers every register, like any call here.
+;;;   bit 15      (call) assembly-routine call; bit 13 stays clear
+;;;   bits 4-5    number of register arguments (RDI, RSI)
+;;;   bits 16-20  0: result in RDI; else the x86 condition code + 1 for setcc
+;;;   arg0        the NIL-relative displacement, a constant
+(defconstant +lisp-asmcall-bit+ 15)
+
+(defun asmcall-mask (nargs &optional cc)
+  (logior (ash 1 +lisp-asmcall-bit+) (ash nargs 4)
+          (if cc (ash (1+ cc) 16) 0)))
+
+(defun asmcall-mask-p (mask) (logbitp +lisp-asmcall-bit+ mask))
+
+(defun asmcall-cc (mask)
+  "The x86 condition code (0-15) the call's setcc reads, or NIL for a value in RDI."
+  (let ((c (ldb (byte 5 16) mask))) (if (zerop c) nil (1- c))))
+
+(defun asmcall-p (i)
+  (and (eq (ins-op i) :call) (call-ref-p (ins-arg1 i))
+       (asmcall-mask-p (call-ref-val (ins-arg1 i)))))
+
 (defun sbcl-retregs (mask)
   "amd64_sbcl retregs.  A Lisp call may set all of RDI/RSI/RDX (values) and RCX
 (count); a Lisp return sets RCX and the value registers its mask names."
   (cond
+    ((asmcall-mask-p mask)
+     (if (asmcall-cc mask) (values (list +rax+) 1 0) (values (list +rdi+) 1 0)))
     ;; a jump-in entry's pseudo-call "defines" RDI only so that the copy after
     ;; it -- what spill and rega key a call's clobbers off -- reads something
     ((lisp-mask-nlx-p mask) (values (list +rdi+) 1 0))
@@ -82,6 +113,9 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 
 (defun sbcl-argregs (mask)
   (cond
+    ((asmcall-mask-p mask)
+     (let ((regs (subseq (list +rdi+ +rsi+) 0 (logand (ash mask -4) 3))))
+       (values regs (length regs) 0)))
     ((lisp-mask-nlx-p mask) (values nil 0 0))   ; reads no register at all
     ((lisp-mask-p mask)
       (let ((regs (list +rcx+)))
