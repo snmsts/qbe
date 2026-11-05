@@ -450,8 +450,11 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
       ((:jmp :nlx) (cond ((not (eq (blk-s1 b) (blk-link b)))
                           (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
                          (t nil)))
-      (:nlxret (format s "~Cret~%" #\Tab) t)
       (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) (n 1))
+           (let ((d (target-jump (blk-jmp-type b)))) ; declared (target-ops.lisp)
+             (when d
+               (format s "~C~a~%" #\Tab (target-jump-emit d))
+               (return-from be-emit-jmp t)))
            (unless c (error "emit: unhandled jump ~s" (blk-jmp-type b)))
            ;; amd64_winabi_emitfn additionally always takes the swapped form for
            ;; a float comparison (`|| c >= NCmpI`): the negated float condition

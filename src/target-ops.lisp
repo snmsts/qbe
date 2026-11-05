@@ -113,6 +113,61 @@ register)."
   (let ((d (target-op op)))
     (or (null d) (and (member (target-op-effect d) '(:pure :reads-state)) t))))
 
+;;; ---- terminators -----------------------------------------------------------
+;;;
+;;; `define-target-jump` declares a target terminator with no successor (a
+;;; block ending in it goes nowhere in the CFG), fixed machine code, and no
+;;; argument.  parse, print, the text emitter and the encoder look it up here.
+;;; nlxreturn is one (amd64-sbcl-ops.lisp).
+
+(defstruct target-jump
+  jt            ; the blk-jmp-type keyword
+  il-name       ; the mnemonic parse accepts and print writes
+  targets       ; target names that accept it
+  emit          ; the text line(s) after the tab, e.g. "ret"
+  bytes)        ; the machine code, a vector of octets
+
+(defvar *target-jumps* (make-hash-table :test 'eq)
+  "jmp-type keyword -> target-jump.")
+(defvar *target-jump-names* (make-hash-table :test 'equal)
+  "il-name -> target-jump.")
+
+(defun target-jump (jt)
+  "The declaration of the terminator JT if it is a declared target jump."
+  (and (keywordp jt) (values (gethash jt *target-jumps*))))
+
+(defun target-jump-named (name)
+  "The declared target jump whose mnemonic is NAME, or NIL."
+  (values (gethash name *target-jump-names*)))
+
+(defun register-target-jump (jt &key il-name targets emit bytes)
+  "Declare the successor-less target terminator JT (a keyword)."
+  (unless (and (stringp il-name) targets (stringp emit) (vectorp bytes))
+    (error "qbe: target jump ~s needs :il-name, :targets, :emit and :bytes" jt))
+  (when (member il-name '("ret" "jmp" "jnz" "hlt") :test #'string=)
+    (error "qbe: target jump ~s: ~s is a core terminator" jt il-name))
+  (let ((old (gethash il-name *target-jump-names*)))
+    (when (and old (not (eq (target-jump-jt old) jt)))
+      (error "qbe: target jump ~s: ~s already names ~s" jt il-name (target-jump-jt old))))
+  (let ((d (make-target-jump :jt jt :il-name il-name :targets targets :emit emit
+                             :bytes (coerce bytes '(simple-array (unsigned-byte 8) (*))))))
+    (setf (gethash jt *target-jumps*) d
+          (gethash il-name *target-jump-names*) d))
+  jt)
+
+(defmacro define-target-jump (jt &body options)
+  "Declare a successor-less target terminator.  OPTIONS (all data): :il-name
+\"nlxreturn\", :targets (\"amd64_sbcl\"), :emit \"ret\" (the text after the tab),
+:bytes #(#xc3) (the machine code)."
+  `(register-target-jump ,jt ,@(loop for (k v) on options by #'cddr collect k collect `',v)))
+
+(defun target-jump-allowed-p (jt)
+  "True unless JT is a declared target jump the current target does not accept."
+  (let ((d (target-jump jt)))
+    (or (null d)
+        (and (boundp '*target*)
+             (member (target-name *target*) (target-jump-targets d) :test #'string=)))))
+
 (defun target-op-allowed-p (op)
   "True unless OP is a declared target op the current target does not accept."
   (let ((d (target-op op)))

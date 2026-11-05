@@ -59,3 +59,13 @@
   :needs-frame t
   :emit "movq %L0, %%rsp"
   :encode (lambda (e i) (enc-to-glob e (ins-arg0 i) +rsp+)))
+
+;;; `nlxreturn` (qbcl #18) ends cleanup code that an unwinder `call`ed into: a
+;;; bare `ret` with no epilogue, back into the unwinder.  rsp must be where it
+;;; was on entry (amd64-sbcl.lisp, the jump-in entries).  A cleanup entry is a
+;;; blkaddr target, and blkaddr exists only in `lisp` functions, so the
+;;; terminator is amd64_sbcl's alone.
+(define-target-jump :nlxret
+  :il-name "nlxreturn" :targets ("amd64_sbcl")
+  :emit "ret"
+  :bytes #(#xc3))

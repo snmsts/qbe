@@ -481,7 +481,8 @@ refuse it elsewhere instead of lowering it as SysV."
                                                       (member (ins-op i) *lisp-only-ops*)
                                                       (not (target-op-allowed-p (ins-op i)))))
                                       (blk-ins b)))
-                    (fn-blocks fn)))
+                    (fn-blocks fn))
+              (some (lambda (b) (not (target-jump-allowed-p (blk-jmp-type b)))) (fn-blocks fn)))
       (error "qbe: `lisp` calling convention needs the amd64_sbcl target (~a)"
              (fn-name fn)))))
 

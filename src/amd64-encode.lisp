@@ -658,8 +658,11 @@ not through enc-copy, which would pick the shorter movl."
      (if (eq (blk-s1 b) (blk-link b))
          (values nil nil)
          (values (list (make-item :kind :jmp :target (blk-id (blk-s1 b)))) t)))
-    (:nlxret (values (list (make-item :kind :bytes :bytes #(#xc3))) t))   ; ret
     (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) s1 s2 n)
+         (let ((d (target-jump (blk-jmp-type b)))) ; declared (target-ops.lisp)
+           (when d
+             (return-from plan-term
+               (values (list (make-item :kind :bytes :bytes (target-jump-bytes d))) t))))
          (unless c (error "enc: unhandled jump ~s" (blk-jmp-type b)))
          (if (eq (blk-link b) (blk-s2 b))
              (setf s1 (blk-s2 b) s2 (blk-s1 b) n 0)     ; rotatef: fallthrough is s2
