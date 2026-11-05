@@ -35,10 +35,17 @@
   op            ; internal keyword (the optab key)
   il-name       ; the mnemonic parse accepts and print writes
   targets       ; target names (target-name) that accept the op
-  result        ; nil, or the result class (:l)
-  args          ; list of argument classes, at most one (:l)
+  result        ; nil, a result class (:l), or a list of classes ((:w :l))
+  args          ; list of argument classes, at most two: :w :l, or :same
+                ; (the instruction's own class)
   effect        ; one of *target-op-effects*
+  commutes      ; t if the two arguments may be swapped (gvn)
   needs-frame   ; t if the function must keep an rbp frame (fn-dynalloc)
+  fixed-regs    ; alist ((:arg0 . reg) (:arg1 . reg) (:result . reg)), the
+                ; registers isel pins operands to (amd64 register numbers)
+  clobbers      ; registers the machine instruction overwrites, besides the result
+  lower         ; the isel-internal op that replaces this one when operands
+                ; are pinned; it takes the arguments that are not pinned
   emit          ; format string for be-emitf, or (lambda (ins emitter))
   encode)       ; (lambda (enc ins)) writing the bytes
 
@@ -51,49 +58,71 @@
 
 (defun target-op-argcls (result args)
   "optab argcls0/argcls1 vectors (indexed :w :l :s :d) for a declaration.
-Only the shapes declared so far are derived.  The first two reproduce the rows
-that were written by hand before (a result of class l with no argument, or one
-argument of class l with no result); the third is neither (no result, no
-argument)."
-  (cond
-    ((and (eq result :l) (null args))
-     (values (vector :e :x :e :e) (vector :e :x :e :e)))
-    ((and (null result) (equal args '(:l)))
-     (values (vector :l :e :e :e) (vector :x :e :e :e)))
-    ;; no result, no argument (qbcl's pa_begin/pa_end): a result-less ins is
-    ;; parsed with class w, which takes no argument
-    ((and (null result) (null args))
-     (values (vector :x :e :e :e) (vector :x :e :e :e)))
-    (t (error "qbe: target op shape not supported yet (result ~s, args ~s)" result args))))
+The instruction classes allowed are RESULT's (a class or a list of them); an
+op without a result is parsed with class w.  For an allowed class an argument
+of class :same takes that class, a fixed class stays fixed, and a missing
+argument is :x; every other class is :e.  This reproduces the hand-written
+rows, e.g. umulh (:w :l :e :e) (:w :l :e :e), thread (:e :x :e :e) (:e :x :e :e),
+setthread (:l :e :e :e) (:x :e :e :e)."
+  (when (> (length args) 2)
+    (error "qbe: target op with ~d arguments (at most 2)" (length args)))
+  (let ((allowed (cond ((null result) '(:w)) ((listp result) result) (t (list result)))))
+    (dolist (a args)
+      (unless (member a '(:w :l :same))
+        (error "qbe: target op argument class ~s not supported yet" a)))
+    (flet ((row (a)
+             (coerce (loop for k in '(:w :l :s :d)
+                           collect (cond ((not (member k allowed)) :e)
+                                         ((null a) :x)
+                                         ((eq a :same) k)
+                                         (t a)))
+                     'vector)))
+      (values (row (first args)) (row (second args))))))
 
 (defun register-target-op (op &key il-name targets result args (effect :writes-state)
-                                   needs-frame emit encode)
+                                   commutes needs-frame fixed-regs clobbers lower
+                                   emit encode)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
-  (unless (and (stringp il-name) targets emit encode)
-    (error "qbe: target op ~s needs :il-name, :targets, :emit and :encode" op))
+  (unless (and (stringp il-name) targets (or lower (and emit encode)))
+    (error "qbe: target op ~s needs :il-name, :targets, and :emit and :encode (or :lower)" op))
+  (flet ((regnum (r) (if (symbolp r) (symbol-value r) r)))
+    (setf fixed-regs (mapcar (lambda (p) (cons (car p) (regnum (cdr p)))) fixed-regs)
+          clobbers (mapcar #'regnum clobbers)))
+  (dolist (p fixed-regs)
+    (unless (member (car p) '(:arg0 :arg1 :result))
+      (error "qbe: target op ~s: unknown fixed-regs key ~s" op (car p))))
+  (when (and fixed-regs (not lower))
+    (error "qbe: target op ~s: :fixed-regs needs :lower (the op isel emits)" op))
   (let ((old (gethash il-name *writable-op*)))
     (when (and old (not (eq old op)))
       (error "qbe: target op ~s: ~s already names ~s" op il-name old)))
   (multiple-value-bind (a0 a1) (target-op-argcls result args)
     (setf (gethash op *optab*)
           (%make-opdesc :argcls0 a0 :argcls1 a1
-                        :canfold nil :hasid nil :idval 0 :commutes nil :assoc nil
+                        :canfold nil :hasid nil :idval 0 :commutes (and commutes t) :assoc nil
                         :idemp nil :cmpeqwl nil :cmplgtewl nil :eqval 0
                         :pinned (not (eq effect :pure)))))
   (setf (gethash il-name *writable-op*) op
         (gethash op *target-ops*)
         (make-target-op :op op :il-name il-name :targets targets :result result
-                        :args args :effect effect :needs-frame needs-frame
+                        :args args :effect effect :commutes (and commutes t)
+                        :needs-frame needs-frame :fixed-regs fixed-regs
+                        :clobbers clobbers :lower lower
                         :emit emit :encode encode))
   op)
 
 (defmacro define-target-op (op &body options)
   "Declare a target op.  OPTIONS: :il-name \"getfp\", :targets (\"amd64_sbcl\"),
-:result :l or nil, :args () or (:l), :effect (see *target-op-effects*),
-:needs-frame, :emit (format string or function), :encode (function).
-Every option is data (unevaluated) except :emit and :encode, which are code."
+:result :l, (:w :l) or nil, :args () (:l) or (:same :same), :effect (see
+*target-op-effects*), :commutes, :needs-frame, :emit (format string or
+function), :encode (function).  An op whose operands live in fixed registers
+gives :fixed-regs ((:arg0 . +rax+) (:result . +rdx+)), :clobbers (+rax+) and
+:lower, the isel-internal op isel puts in its place (then no :emit/:encode).
+Every option is data (unevaluated) except :emit and :encode, which are code;
+register names in :fixed-regs and :clobbers are constants, read at
+registration."
   `(register-target-op ,op
                        ,@(loop for (k v) on options by #'cddr
                                collect k

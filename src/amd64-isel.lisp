@@ -498,20 +498,39 @@
     (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
     (when dcon (emit :copy k dvr divisor nil))))
 
-;; not upstream: umulh/smulh (qbcl #20).  The one-operand mul/imul takes RAX and
-;; leaves the full product in RDX:RAX; the high half is RDX.  Shaped like
-;; sel-divrem: RDX gets a dummy definition first so the allocator keeps it free,
-;; RAX is marked clobbered after, and a constant multiplier goes to a register.
-(defun sel-mulh (i fn)
-  (let* ((k (ins-cls i)) (m (ins-arg1 i)) (mcon (con-p m))
-         (mr (if mcon (newtmp "isel" k fn) m)))
-    (emit :copy k (ins-to i) (rg 3) nil)             ; result: RDX
-    (emit :copy k nil (rg 1) nil)                    ; RAX clobbered
-    (emit (if (eq (ins-op i) :umulh) :xumul :xsmul) k nil mr nil)
-    (emit :copy k (rg 3) (getcon 0 fn) nil)          ; reserve RDX
-    (emit :copy k (rg 1) (ins-arg0 i) nil)
-    (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
-    (when mcon (emit :copy k mr m nil))))
+;; not upstream: a declared target op (target-ops.lisp).  Without pinned
+;; operands it is selected as it is.  With :fixed-regs it is lowered to its
+;; :lower op the way sel-divrem lowers div: the result is copied out of its
+;; register, the :clobbers are marked after, the lowered op takes the operands
+;; that are not pinned (a constant goes through a fresh temp first), the result
+;; register gets a dummy definition first so the allocator keeps it free (when
+;; no operand lives there), and pinned operands are copied in.  umulh/smulh
+;; (amd64-ops.lisp, qbcl #20) are the shape this was written for.
+(defun sel-target-op (i fn d)
+  (if (null (target-op-fixed-regs d))
+      (sel-emit i fn)
+      (let* ((k (ins-cls i))
+             (fixed (target-op-fixed-regs d))
+             (rres (cdr (assoc :result fixed)))
+             (rargs (list (cdr (assoc :arg0 fixed)) (cdr (assoc :arg1 fixed))))
+             (args (list (ins-arg0 i) (ins-arg1 i)))
+             (free '()) (cmoves '()))
+        (loop for a in args for r in rargs
+              when (and a (null r))
+                do (if (con-p a)
+                       (let ((tm (newtmp "isel" k fn))) (push tm free) (push (cons tm a) cmoves))
+                       (push a free)))
+        (setf free (nreverse free) cmoves (nreverse cmoves))
+        (when rres (emit :copy k (ins-to i) (rg rres) nil))
+        (dolist (c (target-op-clobbers d))
+          (unless (eql c rres) (emit :copy k nil (rg c) nil)))
+        (emit (target-op-lower d) k (if rres nil (ins-to i)) (first free) (second free))
+        (when (and rres (not (member rres rargs))) (emit :copy k (rg rres) (getcon 0 fn) nil))
+        (loop for a in args for r in rargs
+              when (and a r)
+                do (emit :copy k (rg r) a nil)
+                   (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn)))
+        (dolist (m cmoves) (emit :copy k (car m) (cdr m) nil)))))
 
 ;; variable shift amounts must be in CL (RCX) (amd64/isel.c sel Osar/Oshr/Oshl).
 (defun sel-shift (i fn)
@@ -596,10 +615,9 @@
     (cond
       ((eq op :nop))
       ((member op *sel-passthrough*) (sel-emit i fn))
-      ((target-op op) (sel-emit i fn))   ; declared target ops (target-ops.lisp)
+      ((target-op op) (sel-target-op i fn (target-op op)))   ; target-ops.lisp
       ((member op '(:div :rem :udiv :urem))
        (if (= (cls-base k) 1) (sel-emit i fn) (sel-divrem i fn)))
-      ((member op '(:umulh :smulh)) (sel-mulh i fn))
       ((member op '(:sar :shr :shl))
        (if (con-p (ins-arg1 i)) (sel-emit i fn) (sel-shift i fn)))
       ((iscmp op)

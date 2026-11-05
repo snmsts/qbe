@@ -42,9 +42,9 @@
     ("lispargc" . :lispargc)
     ("lispsetval" . :lispsetval)
     ("lispsetcount" . :lispsetcount)
-    ;; not upstream QBE: the high half of a full product (qbcl #20)
-    ("umulh" . :umulh)
-    ("smulh" . :smulh)))
+    ;; (umulh/smulh, the high half of a full product (qbcl #20), are declared
+    ;; target ops now: amd64-ops.lisp)
+    ))
 
 ;;; name string -> op keyword, for the generic-instruction parse path.
 ;;; (phi / call / blit are handled specially by the parser, not here.)
@@ -241,10 +241,7 @@ by an alias prints that alias."
     (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetcount (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
-    ;; not upstream QBE: `%h =l umulh %a, %b` / `smulh`: the high half of the
-    ;; unsigned / signed full product (qbcl #20).  Pure; amd64 only so far.
-    (:umulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
-    (:smulh        (:w :l :e :e) (:w :l :e :e) 0 0 0 1 0 0 0 0 0 0)
+    ;; (umulh/smulh: declared target ops, amd64-ops.lisp)
     ;; amd64_sbcl, non-local exits (qbcl #18): `%pc =l blkaddr @L` is L's
     ;; address, L being a jump-in entry (amd64-sbcl.lisp).  Pinned: blkaddr
     ;; closes its block, whose invisible second edge leads to L.  (getfp is a
