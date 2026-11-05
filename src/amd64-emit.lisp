@@ -376,7 +376,13 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
          (es-out e "@plt"))
        (write-char #\Newline (es-stream e)))
       ((reg-p a0) (be-emitf "callq *%L0" i e))
-      (t (error "emit: invalid call argument")))))
+      (t (error "emit: invalid call argument")))
+    ;; Lisp call: a callee returning multiple values (CF set) has left RSP
+    ;; below the values it put on the stack and RBX at RSP-before-the-frame;
+    ;; reset RSP there, as SBCL's single-value callers do (default-unknown-
+    ;; values, x86-64/call.lisp).  Without it each such call leaks stack.
+    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+      (es-out e "~Ccmovcq %rbx, %rsp~%" #\Tab))))
 
 (defun be-emit-swap (i e)
   (if (= (cls-base* (ins-cls i)) 0)
@@ -430,8 +436,11 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
     (when (lisp-fn-p fn)
       (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
         (0 (format s "~Cleave~%~Cclc~%" #\Tab #\Tab))
-        (1 (format s "~Cleave~%~Cstc~%" #\Tab #\Tab))
-        (2 (format s "~Cleaq -2(%rcx), %r11~%~Cnegq %r11~%~Cleave~%" #\Tab #\Tab #\Tab)))
+        ;; multiple values: RBX = RSP before our frame (rbp+16), which a
+        ;; caller resets RSP to when CF is set (SBCL's convention:
+        ;; return-multiple sets it, assembly/x86-64/assem-rtns.lisp)
+        (1 (format s "~Cleaq 16(%rbp), %rbx~%~Cleave~%~Cstc~%" #\Tab #\Tab #\Tab))
+        (2 (format s "~Cleaq 16(%rbp), %rbx~%~Cleaq -2(%rcx), %r11~%~Cnegq %r11~%~Cleave~%" #\Tab #\Tab #\Tab #\Tab)))
       (format s "~Cret~%" #\Tab)
       (return-from be-emit-epilogue))
     ;; a dynalloc function moved rsp; restore it to the fixed frame before leave

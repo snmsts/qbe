@@ -544,7 +544,12 @@
       ((reg-p a0)
        (maybe-rex e 0 0 0 (ash (rhw a0) -3))
        (e8 e #xff) (e8 e (modrm 3 2 (rhw a0))))
-      (t (error "enc: invalid call argument ~s" a0)))))
+      (t (error "enc: invalid call argument ~s" a0)))
+    ;; cmovcq %rbx, %rsp after a Lisp call (be-emit-call): REX.W 0F 42 /r
+    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+      (let ((reg (hwid +rsp+)) (rm (hwid +rbx+)))
+        (maybe-rex e 1 (ash reg -3) 0 (ash rm -3))
+        (e8 e #x0f) (e8 e #x42) (e8 e (modrm 3 (logand reg 7) (logand rm 7)))))))
 
 ;;; ---- register-number-level prims for frame code --------------------------
 (defun hwid (id) (aref *reg-hw* id))
@@ -636,8 +641,10 @@ not through enc-copy, which would pick the shorter movl."
     (when (lisp-fn-p fn)
       (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
         (0 (e8 e #xc9) (e8 e #xf8))                               ; leave; clc
-        (1 (e8 e #xc9) (e8 e #xf9))                               ; leave; stc
-        (2 (enc-rm-mem e (hwid +r11+) (make-mem :base (rg +rcx+)
+        (1 (enc-rm-mem e (hwid +rbx+) (rbp-mem 16) 1 '(#x8d))      ; leaq 16(%rbp), %rbx
+           (e8 e #xc9) (e8 e #xf9))                               ; leave; stc
+        (2 (enc-rm-mem e (hwid +rbx+) (rbp-mem 16) 1 '(#x8d))      ; leaq 16(%rbp), %rbx
+           (enc-rm-mem e (hwid +r11+) (make-mem :base (rg +rcx+)
                                                 :offset (make-con :kind :bits :value -2))
                        1 '(#x8d))                                 ; leaq -2(%rcx), %r11
            (maybe-rex e 1 0 0 1) (e8 e #xf7) (e8 e (modrm 3 3 (logand (hwid +r11+) 7))) ; negq %r11

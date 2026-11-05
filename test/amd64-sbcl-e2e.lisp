@@ -178,6 +178,28 @@ export lisp function l $recv3(l %x) {
   %s4 =l add %s3, %x2
   ret %s4
 }
+# a Lisp call whose callee returns multiple values (CF set) resets rsp to
+# RBX, the rsp before the callee's frame (`cmovcq %rbx, %rsp`).  $three's
+# values are all in registers, so its rsp is already right and this checks
+# that the reset to its RBX keeps it so (sp_now reads the same after 1 and
+# 1000 calls).  A callee that leaves values on the stack (SBCL's
+# return-multiple, 4+ values) is exercised from qbcl's spike (q_mv_loop).
+export lisp function l $mvloop(l %n) {
+@start
+  %s0 =l call $sp_now()
+  jmp @loop
+@loop
+  %i =l phi @start %n, @body %i1
+  jnz %i, @body, @done
+@body
+  %v =l call lisp $three(l %i)
+  %i1 =l sub %i, 1
+  jmp @loop
+@done
+  %s1 =l call $sp_now()
+  %d =l sub %s0, %s1
+  ret %d
+}
 export lisp function l $argc(l %a) {
 @start
   %n =l lispargc
@@ -412,6 +434,7 @@ call_lisp:
 	setc %r8b
 	movzbq %r8b, %r8
 	movq %r8, last_cf(%rip)
+	movq %rbx, last_rbx(%rip)
 	movq %rcx, last_count(%rip)
 	movq %r12, last_r12(%rip)
 	movq %r13, last_r13(%rip)
@@ -487,7 +510,7 @@ long other_stack[512] __attribute__((aligned(16)));
 long seen_frame;
 long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); return x * 2; }
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
-  tls(), tlsacross(), isnil(), three(), recv3(), argc(), dyncount(),
+  tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(), dyncount(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
   catcher(), protect();
 extern void nlx_jump(long fp, void *pc);
@@ -501,7 +524,7 @@ long do_nlx(long x) {
   if (nlx_mode == 2) { nlx_call(nlx_fp, nlx_pc, 0xb10c); nlx_calls++; return 5; }
   return x;
 }
-long last_cf, last_count, last_r12, last_r13, lisp_entry_fp;
+long last_cf, last_count, last_r12, last_r13, lisp_entry_fp, last_rbx;
 long thread_block[8];
 
 /* The entry under test: the assembly stub, or the IL one (qbcl #25). */
@@ -548,9 +571,12 @@ static void check(const char *name, long got, long want) {
 
 /* a call whose returned count / CF are the point */
 static void check_mv(const char *name, long got, long want, long count, long cf) {
-  int ok = got == want && last_count == count && (!cf_known || last_cf == cf);
-  printf(\"%s %s => %ld (want %ld) rcx=%ld (want %ld) cf=%ld (want %ld)\\n\",
-         ok ? \"ok  \" : \"FAIL\", name, got, want, last_count, count, last_cf, cf);
+  /* with CF set, RBX = the rsp before the callee's frame (newFP + 16) */
+  int rbx_ok = !cf_known || cf == 0 || last_rbx == lisp_entry_fp + 16;
+  int ok = got == want && last_count == count && (!cf_known || last_cf == cf) && rbx_ok;
+  printf(\"%s %s => %ld (want %ld) rcx=%ld (want %ld) cf=%ld (want %ld) rbx=%s\\n\",
+         ok ? \"ok  \" : \"FAIL\", name, got, want, last_count, count, last_cf, cf,
+         rbx_ok ? \"ok\" : \"WRONG\");
   if (!ok) fails++;
 }
 
@@ -572,6 +598,7 @@ static void run_all(void) {
   /* three(10) returns 10, 11, 12 with count 3 (fixnum 6) and CF = 1 */
   check_mv(\"3 values returned\", call(three, 10, 0, 0, 1), 10, 6, 1);
   check(\"3 values received\", call(recv3, 10, 0, 0, 1), 10 + 11 + 12 + 6 + 10000);
+  check(\"multiple-value calls keep rsp\", call(mvloop, 1000, 0, 0, 1), call(mvloop, 1, 0, 0, 1));
   check_mv(\"argument count\", call(argc, 1, 2, 3, 3), 6, 2, 0);
   check_mv(\"run-time count, single\", call(dyncount, 2, 0, 0, 1), 2, 2, 0);
   check_mv(\"run-time count, multiple\", call(dyncount, 8, 0, 0, 1), 8, 8, 1);
