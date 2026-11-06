@@ -147,6 +147,22 @@
 }")))
   (check "arithmetic on an alias is a derived pointer" (and (stringp r) (search "cast to an object" r)) r))
 
+(let ((r (mid "export lisp function o $f(o %x, l %n) {
+@s
+  jmp @l
+@l
+  %i =l phi @s 0, @l %i1
+  %o =o cast %i
+  %r =o call lisp $g(o %o)
+  %i1 =l add %i, 2
+  %c =w csltl %i1, %n
+  jnz %c, @l, @d
+@d
+  ret %x
+}")))
+  (check "an immediate cast to o may be used after the cast (only the untagged address may not)"
+         (not (stringp r)) r))
+
 ;;; ------------------------------------------------------------ keepalive
 (let* ((fn (mid "export lisp function l $f(o %v) {
 @s
