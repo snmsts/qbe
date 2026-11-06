@@ -58,6 +58,12 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 ;;; *lisp-nlx-entry-regs* (qbcl docs/portability-audit.md, pattern 1).
 (defparameter *lisp-mv-regs* (list +rbx+ +rcx+)
   "Registers holding (start count) after an unknown-values Lisp call.")
+;;; Where the prologue of a `&more` function (`moreargs`, qbcl #17) leaves the
+;;; context: the address of the first argument past the fixed ones; the i-th
+;;; is at [ctx - 8i].  RBX, as SBCL's own COPY-MORE-ARG uses it as a scratch;
+;;; a target description item (docs/portability-audit.md, pattern 1).
+(defparameter *lisp-more-ctx-reg* +rbx+
+  "Register holding a `&more` function's context after its prologue.")
 (defconstant +lisp-nregargs+ 3)
 
 (defun lisp-mask-p (mask) (logbitp +lisp-call-bit+ mask))
@@ -204,10 +210,21 @@ Negative slot numbers are the incoming-argument slots; be-slot maps them
 below rbp for a Lisp function instead of above it."
   (make-slot-ref (- (+ 4 (* 2 j)))))
 
-(defun sel-par-lisp (fn pars argcs)
+(defun sel-par-lisp (fn pars argcs &optional mores)
   "Lower a Lisp function's parameters: RDI/RSI/RDX, then stack slots; env = RAX.
-ARGCS are the function's `lispargc` instructions: copies out of RCX."
-  (let ((nreg 0) (nstk 0) (env nil))
+ARGCS are the function's `lispargc` instructions: copies out of RCX.  MORES are
+its `moreargs N` instructions (qbcl #17): copies out of *lisp-more-ctx-reg*,
+which the prologue sets (be-lisp-more-prologue); the incoming argument area
+then covers all N fixed arguments, so the prologue only ever moves arguments
+down."
+  (let ((nreg 0) (nstk 0) (env nil) (nmore nil))
+    (dolist (i mores)
+      (let ((k (ins-arg0 i)))
+        (unless (and (con-p k) (eq (con-kind k) :bits) (<= 0 (con-value k) 1000000))
+          (lisp-unsupported "moreargs without a constant count"))
+        (when (and nmore (/= nmore (con-value k)))
+          (lisp-unsupported "two moreargs with different counts"))
+        (setf nmore (con-value k))))
     (dolist (i pars)
       (case (ins-op i)
         (:par
@@ -221,10 +238,13 @@ ARGCS are the function's `lispargc` instructions: copies out of RCX."
         (t (lisp-unsupported (format nil "parameter op ~a" (ins-op i))))))
     (when env (emit :copy :l env (rg +rax+) nil))
     (dolist (i argcs) (emit :copy :l (ins-to i) (rg +rcx+) nil))
-    (setf (fn-lispstk fn) nstk)
+    (dolist (i mores) (emit :copy :l (ins-to i) (rg *lisp-more-ctx-reg*) nil))
+    (setf (fn-lispstk fn) (if nmore (max nstk (- nmore +lisp-nregargs+)) nstk)
+          (fn-lispmore fn) nmore)
     ;; fn-reg = the registers live on entry, i.e. the ones read above
     (setf (fn-reg fn)
-          (let ((m (logior (if env (ash 1 +rax+) 0) (if argcs (ash 1 +rcx+) 0))))
+          (let ((m (logior (if env (ash 1 +rax+) 0) (if argcs (ash 1 +rcx+) 0)
+                           (if mores (ash 1 *lisp-more-ctx-reg*) 0))))
             (dotimes (j nreg m) (setf m (logior m (ash 1 (aref *lisp-arg-regs* j)))))))
     0))
 
@@ -488,3 +508,113 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
                             (list (make-instance 'ins :op :copy :cls :l :to nil
                                                       :arg0 (rg (first *lisp-nlx-entry-regs*)))))
                         ins))))))))
+
+;;; ------------------------------------------------- `&more` prologue (qbcl #17)
+;;; A `lisp` function with `moreargs N` takes any number of arguments past its
+;;; N fixed ones.  The caller put arguments 3.. in our frame below rbp
+;;; ([rbp-16-8j], see the frame comment at the top), where they may overlap
+;;; the slots of our own frame.  Right after the frame is set up, and before
+;;; any slot is touched, the prologue does what SBCL's COPY-MORE-ARG
+;;; (compiler/x86-64/call.lisp) does: it moves the arguments past the N-th
+;;; to a region just below the fixed frame, argument N+i at [ctx-8i] with
+;;; ctx = rbp-fsz-8, and lowers rsp below them (16-aligned) for good.  The
+;;; region lives until the frame is left; rsp is lowered BEFORE anything is
+;;; written below it (a signal may use the stack below rsp).
+;;;
+;;; The incoming argument area covers all N fixed arguments (sel-par-lisp),
+;;; so fsz >= 8(N-2) and every argument moves down or stays: the copy runs
+;;; from the last argument to the first, so no source is overwritten before
+;;; it is read.  Stack arguments go first, register ones (when N < 3) last.
+;;;
+;;; In: RCX = argument count (fixnum), RDI/RSI/RDX, the stack arguments.
+;;; Out: *lisp-more-ctx-reg* (RBX) = ctx; RCX, RAX and the argument registers
+;;; unchanged.  Scratch: R8-R11 (no Lisp argument lives there on entry).
+;;; The count of extra arguments is the IL's business: max(argc - N, 0).
+
+(defun lisp-more-istart (n) (max 0 (- +lisp-nregargs+ n)))
+
+(defun lisp-more-prologue-text (fsz n)
+  "The `&more` prologue as assembler text (see above)."
+  (unless (= *lisp-more-ctx-reg* +rbx+)
+    (error "qbe amd64_sbcl: the &more prologue is written for RBX"))
+  (with-output-to-string (s)
+    (flet ((i (fmt &rest args) (format s "~C~?~%" #\Tab fmt args)))
+      (i "leaq ~d(%rbp), %rbx" (- (+ fsz 8)))
+      (i "movq %rcx, %r8")
+      (i "subq $~d, %r8" (* 2 n))
+      (i "jle 3f")
+      (i "leaq 8(%rbx), %rsp")
+      (i "movq %r8, %r9")
+      (i "shlq $2, %r9")
+      (i "subq %r9, %rsp")
+      (i "andq $-16, %rsp")
+      (i "movq %r8, %r10")
+      (i "shrq $1, %r10")
+      (format s "1:~%")
+      (i "decq %r10")
+      (i "cmpq $~d, %r10" (lisp-more-istart n))
+      (i "jl 2f")
+      (i "movq %r10, %r11")
+      (i "negq %r11")
+      (i "movq ~d(%rbp,%r11,8), %r9" (- 8 (* 8 n)))
+      (i "movq %r9, (%rbx,%r11,8)")
+      (i "jmp 1b")
+      (format s "2:~%")
+      (loop for a from n below +lisp-nregargs+
+            for k = (- a n)
+            do (i "cmpq $~d, %rcx" (* 2 (1+ a)))
+               (i "jl 3f")
+               (if (zerop k)
+                   (i "movq %~a, (%rbx)" (regtoa (aref *lisp-arg-regs* a) +slong+))
+                   (i "movq %~a, ~d(%rbx)" (regtoa (aref *lisp-arg-regs* a) +slong+) (* -8 k))))
+      (format s "3:~%"))))
+
+(defun lisp-more-prologue-bytes (fsz n)
+  "The same as LISP-MORE-PROLOGUE-TEXT, as the bytes `as` makes of it."
+  (let ((out '()) (fix '()) (labels '()))
+    (labels ((b (&rest bytes) (dolist (x bytes) (push (logand x #xff) out)))
+             (here () (length out))
+             (d32 (v) (dotimes (k 4) (b (ldb (byte 8 (* 8 k)) v))))
+             (s8p (v) (<= -128 v 127))
+             (jcc (op lbl) (push (cons (here) lbl) fix) (b op 0))
+             (lab (lbl) (push (cons lbl (here)) labels)))
+      (let ((disp (- (+ fsz 8))))                       ; leaq disp(%rbp), %rbx
+        (if (s8p disp) (b #x48 #x8d #x5d disp) (progn (b #x48 #x8d #x9d) (d32 disp))))
+      (b #x49 #x89 #xc8)                                ; movq %rcx, %r8
+      (if (s8p (* 2 n))                                 ; subq $2n, %r8
+          (b #x49 #x83 #xe8 (* 2 n))
+          (progn (b #x49 #x81 #xe8) (d32 (* 2 n))))
+      (jcc #x7e 3)                                      ; jle 3f
+      (b #x48 #x8d #x63 #x08)                           ; leaq 8(%rbx), %rsp
+      (b #x4d #x89 #xc1)                                ; movq %r8, %r9
+      (b #x49 #xc1 #xe1 #x02)                           ; shlq $2, %r9
+      (b #x4c #x29 #xcc)                                ; subq %r9, %rsp
+      (b #x48 #x83 #xe4 #xf0)                           ; andq $-16, %rsp
+      (b #x4d #x89 #xc2)                                ; movq %r8, %r10
+      (b #x49 #xd1 #xea)                                ; shrq $1, %r10
+      (lab 1)
+      (b #x49 #xff #xca)                                ; decq %r10
+      (b #x49 #x83 #xfa (lisp-more-istart n))           ; cmpq $istart, %r10
+      (jcc #x7c 2)                                      ; jl 2f
+      (b #x4d #x89 #xd3)                                ; movq %r10, %r11
+      (b #x49 #xf7 #xdb)                                ; negq %r11
+      (let ((disp (- 8 (* 8 n))))                       ; movq disp(%rbp,%r11,8), %r9
+        (if (s8p disp) (b #x4e #x8b #x4c #xdd disp) (progn (b #x4e #x8b #x8c #xdd) (d32 disp))))
+      (b #x4e #x89 #x0c #xdb)                           ; movq %r9, (%rbx,%r11,8)
+      (b #xeb (- (cdr (assoc 1 labels)) (+ (here) 2)))  ; jmp 1b
+      (lab 2)
+      (loop for a from n below +lisp-nregargs+
+            for k = (- a n)
+            for hw = (hwid (aref *lisp-arg-regs* a))
+            do (b #x48 #x83 #xf9 (* 2 (1+ a)))          ; cmpq $2(a+1), %rcx
+               (jcc #x7c 3)                             ; jl 3f
+               (if (zerop k)                            ; movq %reg, -8k(%rbx)
+                   (b #x48 #x89 (logior (ash hw 3) 3))
+                   (b #x48 #x89 (logior #x40 (ash hw 3) 3) (* -8 k))))
+      (lab 3)
+      (let ((v (coerce (nreverse out) 'vector)))
+        (loop for (pos . lbl) in fix
+              for rel = (- (cdr (assoc lbl labels)) (+ pos 2))
+              do (unless (s8p rel) (error "qbe amd64_sbcl: &more prologue branch too far"))
+                 (setf (aref v (1+ pos)) (logand rel #xff)))
+        v))))

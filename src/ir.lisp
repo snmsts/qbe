@@ -51,6 +51,9 @@
    (conv     :initarg :conv     :initform :sysv :accessor fn-conv)
    ;; :lisp only: number of incoming stack arguments (they live below rbp).
    (lispstk  :initform 0 :accessor fn-lispstk)
+   ;; :lisp only: N when the function has `moreargs N` (qbcl #17): the
+   ;; prologue moves the arguments past the N-th below the frame.
+   (lispmore :initform nil :accessor fn-lispmore)
    (blocks   :initform nil :accessor fn-blocks :documentation "Blocks in order.")
    (start    :initform nil :accessor fn-start)
    ;; temp registry: adjustable vector, id -> tmp (fill-pointer = ntmp).

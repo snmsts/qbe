@@ -807,6 +807,8 @@ not through enc-copy, which would pick the shorter movl."
     (when (lisp-fn-p fn)                                  ; Lisp frame (be-emit-fn)
       (enc-rm-mem e 0 (rbp-mem 8) 0 '(#x8f))              ; popq 8(%rbp)
       (enc-rm-mem e (hwid +rsp+) (rbp-mem (- (es-fsz es))) 1 '(#x8d))  ; leaq -fsz(%rbp), %rsp
+      (when (fn-lispmore fn)                              ; `&more` (qbcl #17)
+        (loop for x across (lisp-more-prologue-bytes (es-fsz es) (fn-lispmore fn)) do (e8 e x)))
       (return-from enc-prologue))
     (when (= (es-fp es) +rbp+)
       (enc-push e (hwid +rbp+))                           ; pushq %rbp

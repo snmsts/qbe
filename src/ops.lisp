@@ -57,6 +57,8 @@
     ;; amd64_sbcl: what an unwinder hands a jump-in entry (qbcl #18 decision 4)
     ("nlxstart" . :nlxstart)
     ("nlxcount" . :nlxcount)
+    ;; amd64_sbcl: a `&more` function's extra arguments (qbcl #17)
+    ("moreargs" . :moreargs)
     ;; (umulh/smulh, the high half of a full product (qbcl #20), are declared
     ;; target ops now: amd64-ops.lisp)
     ))
@@ -278,6 +280,12 @@ by an alias prints that alias."
     ;; the entry's pseudo-call (amd64-sbcl.lisp lisp-nlx-entries).
     (:nlxstart     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:nlxcount     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl (qbcl #17): `%ctx =l moreargs N` in the start block of a
+    ;; `lisp` function with N fixed arguments.  The prologue moves the
+    ;; arguments past the N-th out of the frame (as SBCL's COPY-MORE-ARG) to
+    ;; a region below it and leaves %ctx pointing at the first of them; the
+    ;; i-th is at [%ctx - 8i] (amd64-sbcl.lisp).  Pinned; abi1 removes it.
+    (:moreargs     (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; (umulh/smulh: declared target ops, amd64-ops.lisp)
     ;; amd64_sbcl, non-local exits (qbcl #18): `%pc =l blkaddr @L` is L's
     ;; address, L being a jump-in entry (amd64-sbcl.lisp).  Pinned: blkaddr

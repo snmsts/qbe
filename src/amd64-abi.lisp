@@ -469,7 +469,7 @@
 (defparameter *lisp-only-ops*
   '(:lispval :lispcount :lispargc :lispsetval :lispsetcount
     :lispmvstart :lispsetreg :lispretasm
-    :blkaddr :nlxstart :nlxcount)
+    :blkaddr :nlxstart :nlxcount :moreargs)
   "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
 
 (defun target-op-check (fn)
@@ -509,15 +509,18 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
   (dolist (b (fn-blocks fn)) (setf (blk-visit b) 0))
   (let ((*abi-ral* nil) (*abi-fa* 0) (lispfn (lisp-fn-p fn)))
     ;; 1. lower parameters
-    (let* ((start (fn-start fn)) (pars '()) (rest nil) (argcs '()))
+    (let* ((start (fn-start fn)) (pars '()) (rest nil) (argcs '()) (mores '()))
       (when lispfn                      ; `lispargc` reads RCX on entry
         (setf argcs (remove :lispargc (blk-ins start) :key #'ins-op :test-not #'eq)
-              (blk-ins start) (remove :lispargc (blk-ins start) :key #'ins-op)))
+              (blk-ins start) (remove :lispargc (blk-ins start) :key #'ins-op))
+        ;; `moreargs N` (qbcl #17): the prologue's copy, read out of a register
+        (setf mores (remove :moreargs (blk-ins start) :key #'ins-op :test-not #'eq)
+              (blk-ins start) (remove :moreargs (blk-ins start) :key #'ins-op)))
       (dolist (i (blk-ins start))
         (if (and (null rest) (ispar-op (ins-op i))) (push i pars) (push i rest)))
       (setf pars (nreverse pars) rest (nreverse rest))
       (let ((*emitted* nil))
-        (setf *abi-fa* (if lispfn (sel-par-lisp fn pars argcs) (sel-par fn pars)))
+        (setf *abi-fa* (if lispfn (sel-par-lisp fn pars argcs mores) (sel-par fn pars)))
         (setf (blk-ins start) (append *emitted* rest))))
     ;; 2. lower returns, calls (and later varargs); start block processed LAST so
     ;; the accumulated struct-return pad allocs land at its head.

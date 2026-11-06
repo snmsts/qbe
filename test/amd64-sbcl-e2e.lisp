@@ -211,6 +211,220 @@ export lisp function l $dyncount(l %n) {
   ret %n
 }
 
+# &more (qbcl #17): the prologue moves the arguments past the fixed ones
+# below the frame; six values live across a call make the frame's slots
+# overlap where the caller put the stack arguments.
+export lisp function l $more0() {
+@start
+  %ctx =l moreargs 0
+  %argc =l lispargc
+  %k =l sub %argc, 0
+  %pos =w csgtl %k, 0
+  jnz %pos, @have, @none
+@none
+  %k0 =l copy 0
+  jmp @go
+@have
+  %k1 =l shr %k, 1
+  jmp @go
+@go
+  %cnt =l phi @none %k0, @have %k1
+  %jm1 =l mul %cnt, 1
+  %j1 =l add %jm1, 1
+  %jm2 =l mul %cnt, 2
+  %j2 =l add %jm2, 2
+  %jm3 =l mul %cnt, 3
+  %j3 =l add %jm3, 3
+  %jm4 =l mul %cnt, 4
+  %j4 =l add %jm4, 4
+  %jm5 =l mul %cnt, 5
+  %j5 =l add %jm5, 5
+  %jm6 =l mul %cnt, 6
+  %j6 =l add %jm6, 6
+  %fw =l call lisp $id(l 0)
+  jmp @loop
+@loop
+  %i =l phi @go 0, @body %i1
+  %s =l phi @go 0, @body %s1
+  %more =w csltl %i, %cnt
+  jnz %more, @body, @done
+@body
+  %off =l mul %i, 8
+  %p =l sub %ctx, %off
+  %v =l load %p
+  %w =l add %i, 1
+  %vw =l mul %v, %w
+  %s1 =l add %s, %vw
+  %i1 =l add %i, 1
+  jmp @loop
+@done
+  %r0 =l mul %fw, 1000000
+  %c4 =l mul %cnt, 10000
+  %r1 =l add %r0, %c4
+  %r2 =l add %r1, %s
+  %q1 =l add %r2, %j1
+  %q2 =l add %q1, %j2
+  %q3 =l add %q2, %j3
+  %q4 =l add %q3, %j4
+  %q5 =l add %q4, %j5
+  %q6 =l add %q5, %j6
+  ret %q6
+}
+export lisp function l $more1(l %a) {
+@start
+  %ctx =l moreargs 1
+  %argc =l lispargc
+  %k =l sub %argc, 2
+  %pos =w csgtl %k, 0
+  jnz %pos, @have, @none
+@none
+  %k0 =l copy 0
+  jmp @go
+@have
+  %k1 =l shr %k, 1
+  jmp @go
+@go
+  %cnt =l phi @none %k0, @have %k1
+  %jm1 =l mul %a, 1
+  %j1 =l add %jm1, 1
+  %jm2 =l mul %a, 2
+  %j2 =l add %jm2, 2
+  %jm3 =l mul %a, 3
+  %j3 =l add %jm3, 3
+  %jm4 =l mul %a, 4
+  %j4 =l add %jm4, 4
+  %jm5 =l mul %a, 5
+  %j5 =l add %jm5, 5
+  %jm6 =l mul %a, 6
+  %j6 =l add %jm6, 6
+  %fw =l call lisp $id(l %a)
+  jmp @loop
+@loop
+  %i =l phi @go 0, @body %i1
+  %s =l phi @go 0, @body %s1
+  %more =w csltl %i, %cnt
+  jnz %more, @body, @done
+@body
+  %off =l mul %i, 8
+  %p =l sub %ctx, %off
+  %v =l load %p
+  %w =l add %i, 1
+  %vw =l mul %v, %w
+  %s1 =l add %s, %vw
+  %i1 =l add %i, 1
+  jmp @loop
+@done
+  %r0 =l mul %fw, 1000000
+  %c4 =l mul %cnt, 10000
+  %r1 =l add %r0, %c4
+  %r2 =l add %r1, %s
+  %q1 =l add %r2, %j1
+  %q2 =l add %q1, %j2
+  %q3 =l add %q2, %j3
+  %q4 =l add %q3, %j4
+  %q5 =l add %q4, %j5
+  %q6 =l add %q5, %j6
+  ret %q6
+}
+export lisp function l $more4(l %a, l %b, l %c, l %d) {
+@start
+  %ctx =l moreargs 4
+  %argc =l lispargc
+  %k =l sub %argc, 8
+  %pos =w csgtl %k, 0
+  jnz %pos, @have, @none
+@none
+  %k0 =l copy 0
+  jmp @go
+@have
+  %k1 =l shr %k, 1
+  jmp @go
+@go
+  %cnt =l phi @none %k0, @have %k1
+  %jm1 =l mul %a, 1
+  %j1 =l add %jm1, 1
+  %jm2 =l mul %a, 2
+  %j2 =l add %jm2, 2
+  %jm3 =l mul %a, 3
+  %j3 =l add %jm3, 3
+  %jm4 =l mul %a, 4
+  %j4 =l add %jm4, 4
+  %jm5 =l mul %a, 5
+  %j5 =l add %jm5, 5
+  %jm6 =l mul %a, 6
+  %j6 =l add %jm6, 6
+  %b2 =l mul %b, 2
+  %c3 =l mul %c, 3
+  %d4 =l mul %d, 4
+  %f1 =l add %a, %b2
+  %f2 =l add %f1, %c3
+  %f3 =l add %f2, %d4
+  %fw =l call lisp $id(l %f3)
+  jmp @loop
+@loop
+  %i =l phi @go 0, @body %i1
+  %s =l phi @go 0, @body %s1
+  %more =w csltl %i, %cnt
+  jnz %more, @body, @done
+@body
+  %off =l mul %i, 8
+  %p =l sub %ctx, %off
+  %v =l load %p
+  %w =l add %i, 1
+  %vw =l mul %v, %w
+  %s1 =l add %s, %vw
+  %i1 =l add %i, 1
+  jmp @loop
+@done
+  %r0 =l mul %fw, 1000000
+  %c4 =l mul %cnt, 10000
+  %r1 =l add %r0, %c4
+  %r2 =l add %r1, %s
+  %q1 =l add %r2, %j1
+  %q2 =l add %q1, %j2
+  %q3 =l add %q2, %j3
+  %q4 =l add %q3, %j4
+  %q5 =l add %q4, %j5
+  %q6 =l add %q5, %j6
+  ret %q6
+}
+export lisp function l $m1_7(l %x) {
+@start
+  %r =l call lisp $more1(l %x, l 2, l 3, l 4, l 5, l 6, l 7)
+  ret %r
+}
+export lisp function l $m1_1(l %x) {
+@start
+  %r =l call lisp $more1(l %x)
+  ret %r
+}
+export lisp function l $m0_5(l %x) {
+@start
+  %r =l call lisp $more0(l %x, l 2, l 3, l 4, l 5)
+  ret %r
+}
+export lisp function l $m0_9(l %x) {
+@start
+  %r =l call lisp $more0(l %x, l 2, l 3, l 4, l 5, l 6, l 7, l 8, l 9)
+  ret %r
+}
+export lisp function l $m4_9(l %x) {
+@start
+  %r =l call lisp $more4(l %x, l 2, l 3, l 4, l 5, l 6, l 7, l 8, l 9)
+  ret %r
+}
+export lisp function l $m4_4(l %x) {
+@start
+  %r =l call lisp $more4(l %x, l 2, l 3, l 4)
+  ret %r
+}
+export lisp function l $m4_12(l %x) {
+@start
+  %r =l call lisp $more4(l %x, l 2, l 3, l 4, l 5, l 6, l 7, l 8, l 9, l 10, l 11, l 12)
+  ret %r
+}
+
+
 # Entering Lisp from C, written in IL instead of assembly (qbcl #25): a SysV
 # function that sets R13/R12 for Lisp, calls with the Lisp convention, and
 # puts the caller's R13/R12 back.  The count is a run-time value, so there is
@@ -1188,7 +1402,8 @@ long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); ret
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(), dyncount(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
-  catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany();
+  catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
+  more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12();
 extern void mv_return_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
@@ -1260,6 +1475,16 @@ static void check_mv(const char *name, long got, long want, long count, long cf)
   if (!ok) fails++;
 }
 
+/* C model of $more0/$more1/$more4 (qbcl #17): FW the fixed-argument weight,
+   A the base of the six values kept across the call, EX the extra arguments */
+static long more_model(long fw, long a, const long *ex, long n) {
+  long s = 0, j = 0;
+  for (long i = 0; i < n; i++) s += (i + 1) * ex[i];
+  for (long k = 1; k <= 6; k++) j += a * k + k;
+  return fw * 1000000 + n * 10000 + s + j;
+}
+static const long seq[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
 static void run_all(void) {
   check(\"id\", call(id, 42, 0, 0, 1), 42);
   check(\"add3\", call(add3, 10, 20, 30, 3), 10 + 40 + 90);
@@ -1300,6 +1525,22 @@ static void run_all(void) {
   check(\"mv: receive 3 register values\", call(mvsumf, (long)three, 10, 0, 2), 33 + 24000);
   check(\"mv: receive a single value\", call(mvsumf, (long)id, 42, 0, 2), 42 + 8000);
   check(\"mv: 100000 receives keep rsp\", call(mvmany, 100000, 0, 0, 1), 100000L * (721 + 56000));
+  /* &more (qbcl #17) */
+  { long ex[] = {6, 7};
+    check(\"more: 2 extra in registers\", call(more1, 5, 6, 7, 3), more_model(5, 5, ex, 2)); }
+  check(\"more: no extra\", call(more1, 5, 0, 0, 1), more_model(5, 5, seq, 0));
+  check(\"more: 6 extra, 4 on the stack\", call(m1_7, 5, 0, 0, 1), more_model(5, 5, seq, 6));
+  check(\"more: called with exactly the fixed\", call(m1_1, 5, 0, 0, 1), more_model(5, 5, seq, 0));
+  { long ex[] = {5, 2, 3, 4, 5};
+    check(\"more: no fixed, 5 extra\", call(m0_5, 5, 0, 0, 1), more_model(0, 5, ex, 5)); }
+  { long ex[] = {5, 2, 3, 4, 5, 6, 7, 8, 9};
+    check(\"more: no fixed, 9 extra\", call(m0_9, 5, 0, 0, 1), more_model(0, 9, ex, 9)); }
+  { long ex[] = {6, 7};
+    check(\"more: no fixed, from C\", call(more0, 5, 6, 7, 3), more_model(0, 3, (long[]){5, 6, 7}, 3)); (void)ex; }
+  check(\"more: 4 fixed (one on the stack), 5 extra\", call(m4_9, 5, 0, 0, 1),
+        more_model(5 + 4 + 9 + 16, 5, seq + 3, 5));
+  check(\"more: 4 fixed, none extra\", call(m4_4, 5, 0, 0, 1), more_model(5 + 4 + 9 + 16, 5, seq, 0));
+  check(\"more: 4 fixed, 8 extra\", call(m4_12, 5, 0, 0, 1), more_model(5 + 4 + 9 + 16, 5, seq + 3, 8));
   /* non-local exits (qbcl #18) */
   nlx_mode = 0;
   check(\"nlx: no exit, normal return\", call(catcher, 5, 0, 0, 1), 5);
