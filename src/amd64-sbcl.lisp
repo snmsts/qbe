@@ -521,6 +521,18 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
 ;;; region lives until the frame is left; rsp is lowered BEFORE anything is
 ;;; written below it (a signal may use the stack below rsp).
 ;;;
+;;; rsp is set ONCE, straight to its final value, computed in R11: this
+;;; prologue replaces the usual `leaq -fsz(%rbp), %rsp`.  On entry rsp is
+;;; below every stack argument (the caller lowered it past them).  Setting it
+;;; to rbp-fsz first would leave the arguments past the fixed frame below rsp
+;;; for a few instructions, and SBCL's conservative stack scan starts at the
+;;; interrupted rsp (gencgc.c conservative_stack_scan): a GC stopping the
+;;; thread there would not see them, the objects would move, and the copy
+;;; would then store stale pointers (qbcl #17: q_rest_gc gave a wrong result
+;;; about once in 20,000 calls).  The final rsp is at or below the last
+;;; argument's source, since every argument moves down.  Without extra
+;;; arguments, rsp = rbp-fsz as usual.
+;;;
 ;;; The incoming argument area covers all N fixed arguments (sel-par-lisp),
 ;;; so fsz >= 8(N-2) and every argument moves down or stays: the copy runs
 ;;; from the last argument to the first, so no source is overwritten before
@@ -542,12 +554,13 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
       (i "leaq ~d(%rbp), %rbx" (- (+ fsz 8)))
       (i "movq %rcx, %r8")
       (i "subq $~d, %r8" (* 2 n))
-      (i "jle 3f")
-      (i "leaq 8(%rbx), %rsp")
+      (i "jle 4f")
+      (i "leaq 8(%rbx), %r11")
       (i "movq %r8, %r9")
       (i "shlq $2, %r9")
-      (i "subq %r9, %rsp")
-      (i "andq $-16, %rsp")
+      (i "subq %r9, %r11")
+      (i "andq $-16, %r11")
+      (i "movq %r11, %rsp")
       (i "movq %r8, %r10")
       (i "shrq $1, %r10")
       (format s "1:~%")
@@ -567,6 +580,9 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
                (if (zerop k)
                    (i "movq %~a, (%rbx)" (regtoa (aref *lisp-arg-regs* a) +slong+))
                    (i "movq %~a, ~d(%rbx)" (regtoa (aref *lisp-arg-regs* a) +slong+) (* -8 k))))
+      (i "jmp 3f")
+      (format s "4:~%")
+      (i "leaq -~d(%rbp), %rsp" fsz)
       (format s "3:~%"))))
 
 (defun lisp-more-prologue-bytes (fsz n)
@@ -584,12 +600,13 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
       (if (s8p (* 2 n))                                 ; subq $2n, %r8
           (b #x49 #x83 #xe8 (* 2 n))
           (progn (b #x49 #x81 #xe8) (d32 (* 2 n))))
-      (jcc #x7e 3)                                      ; jle 3f
-      (b #x48 #x8d #x63 #x08)                           ; leaq 8(%rbx), %rsp
+      (jcc #x7e 4)                                      ; jle 4f
+      (b #x4c #x8d #x5b #x08)                           ; leaq 8(%rbx), %r11
       (b #x4d #x89 #xc1)                                ; movq %r8, %r9
       (b #x49 #xc1 #xe1 #x02)                           ; shlq $2, %r9
-      (b #x4c #x29 #xcc)                                ; subq %r9, %rsp
-      (b #x48 #x83 #xe4 #xf0)                           ; andq $-16, %rsp
+      (b #x4d #x29 #xcb)                                ; subq %r9, %r11
+      (b #x49 #x83 #xe3 #xf0)                           ; andq $-16, %r11
+      (b #x4c #x89 #xdc)                                ; movq %r11, %rsp
       (b #x4d #x89 #xc2)                                ; movq %r8, %r10
       (b #x49 #xd1 #xea)                                ; shrq $1, %r10
       (lab 1)
@@ -611,6 +628,11 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
                (if (zerop k)                            ; movq %reg, -8k(%rbx)
                    (b #x48 #x89 (logior (ash hw 3) 3))
                    (b #x48 #x89 (logior #x40 (ash hw 3) 3) (* -8 k))))
+      (jcc #xeb 3)                                      ; jmp 3f
+      (lab 4)
+      (if (s8p (- fsz))                                 ; leaq -fsz(%rbp), %rsp
+          (b #x48 #x8d #x65 (- fsz))
+          (progn (b #x48 #x8d #xa5) (d32 (- fsz))))
       (lab 3)
       (let ((v (coerce (nreverse out) 'vector)))
         (loop for (pos . lbl) in fix

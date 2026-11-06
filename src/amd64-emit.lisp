@@ -563,9 +563,11 @@ are *mv-receive-bytes* (amd64-encode.lisp).")
       (t (setf (es-fp e) +rsp+)))
     (be-framesz e)
     (cond ((lisp-fn-p fn)
-           (format stream "~Cleaq -~d(%rbp), %rsp~%" #\Tab (es-fsz e))
-           (when (fn-lispmore fn)            ; `&more` (qbcl #17, amd64-sbcl.lisp)
-             (write-string (lisp-more-prologue-text (es-fsz e) (fn-lispmore fn)) stream)))
+           ;; `&more` (qbcl #17, amd64-sbcl.lisp): the prologue sets rsp itself,
+           ;; never above an argument it has not moved yet
+           (if (fn-lispmore fn)
+               (write-string (lisp-more-prologue-text (es-fsz e) (fn-lispmore fn)) stream)
+               (format stream "~Cleaq -~d(%rbp), %rsp~%" #\Tab (es-fsz e))))
           ((> (es-fsz e) 0) (format stream "~Csubq $~d, %rsp~%" #\Tab (es-fsz e))))
     ;; SysV variadic: save the argument registers into the frame's register-save
     ;; area (amd64/emit.c: RDI..R9 at -176(%rbp), XMM0..7 above them)
