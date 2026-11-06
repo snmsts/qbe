@@ -12,12 +12,17 @@
 ;;;;   - An `o` value comes only from: a copy of an `o` or a constant, a 64-bit
 ;;;;     load, a call (or a Lisp call's extra results), a parameter, a select
 ;;;;     between `o` values, a declared target op whose result may be `o`, or
-;;;;     an explicit `cast` of a word (tagging a fresh allocation).  Arithmetic
-;;;;     never yields an `o`.
+;;;;     `mkobj` of a word.  Arithmetic never yields an `o`.
+;;;;   - The two conversions are ops of their own (`cast` keeps its upstream
+;;;;     meaning, bits between an integer and a float class):
+;;;;       `%o =o mkobj %w`    the word is a Lisp object from here on: a fresh
+;;;;                           allocation just tagged, or an immediate.
+;;;;       `%w =l objbits %o`  the object's bits as a word that is no pointer
+;;;;                           (the object is an immediate: a fixnum, a
+;;;;                           character).  Not an alias, not a derived pointer.
+;;;;     gcroots lowers both to `copy`; on amd64 they cost nothing.
 ;;;;   - A word that is a copy of an `o` is an alias: the same bits, so the GC
 ;;;;     sees it as it sees the object (x86-64 scans words conservatively).
-;;;;     `cast` of an `o` to `l` says the object is an immediate (a fixnum, a
-;;;;     character): its bits are no pointer at all.
 ;;;;   - A word computed from an `o` or an alias by address arithmetic (add,
 ;;;;     sub, or, xor, an untagging and) may point inside the object or at it
 ;;;;     untagged: a derived pointer of that object, its base.  While
@@ -30,11 +35,24 @@
 ;;;;     derived pointer stays valid without gc_interior_roots (qbcl #1).
 ;;;;   - A derived pointer must not outlive its bases or leave the function:
 ;;;;     it may not be stored, returned, passed in a tail call, merged by a phi,
-;;;;     or cast back to `o`.  Those are rejected.
-;;;;   - The word a `cast` tags (a fresh allocation's raw address) must not be
-;;;;     used after the cast: once the object is visible only as an `o`, the
-;;;;     untagged address no longer names it to the GC.  A cast to `o` is also
-;;;;     pinned (gvn.lisp pinned-ins): producers tag inside pseudo-atomic, and
+;;;;     or made an object again with mkobj.  Those are rejected.
+;;;;   - Which values get `keepalive` for their bases (qbcl
+;;;;     docs/portability-option-ro.md §9, confirmation 3): *GCROOTS-DERIVED*,
+;;;;     or the environment variable QBE_GCROOTS_DERIVED when it is nil:
+;;;;       :c (default)  every value computed from an object, an alias or such
+;;;;                     a value by integer arithmetic (shifts and products
+;;;;                     too), through copies, in any number of steps.  Safe
+;;;;                     whatever arithmetic the producer uses to reach an
+;;;;                     address; costs register pressure.
+;;;;       :a ("a")      only the derived pointers above (address arithmetic),
+;;;;                     the stage-1 rule, kept for comparison.
+;;;;     The rejections are the same in both: they apply to the address
+;;;;     arithmetic of :a only.  Neither follows a value through a phi (a phi of
+;;;;     a derived pointer is rejected; under :c a phi ends the chain).
+;;;;   - The word mkobj tags (a fresh allocation's raw address) must not be
+;;;;     used after the mkobj: once the object is visible only as an `o`, the
+;;;;     untagged address no longer names it to the GC.  mkobj is also
+;;;;     pinned (ops.lisp optab): producers tag inside pseudo-atomic, and
 ;;;;     GCM had sunk the tagging past pa_end and past a second allocation,
 ;;;;     leaving the first object reachable only through its untagged address.
 ;;;;   - Stage 1 is x86-64 only: aliases and keepalive bases may be words, which
@@ -68,10 +86,35 @@ load, compare or call yields a new value."
     (or (member op '(:add :sub :or :xor))
         (and (eq op :and) (not (gcr-small-mask-p (ins-arg0 i))) (not (gcr-small-mask-p (ins-arg1 i)))))))
 
+(defparameter *gcr-arith-ops*
+  '(:add :sub :neg :mul :div :rem :udiv :urem :and :or :xor :sar :shr :shl
+    :extsb :extub :extsh :extuh :extsw :extuw)
+  "Integer arithmetic: what variant :c follows from an object.")
+
+(defvar *gcroots-derived* nil
+  "Which values keep their bases alive: :c or :a (see the header); nil reads
+QBE_GCROOTS_DERIVED (\"a\" or \"c\"), default :c.")
+
+(defun gcroots-variant ()
+  (or *gcroots-derived*
+      (let ((e (uiop:getenv "QBE_GCROOTS_DERIVED")))
+        (if (equal e "a") :a :c))))
+
+;;; Measurement (qbcl confirmation 3).  When QBE_GCROOTS_STATS names a path,
+;;; each function with objects appends one line to PATH.<pid>:
+;;;   <fn> <variant> keepalives=<n> misses=<n> spills=<n>
+;;; misses: address operands holding a value derived from an object by
+;;; arithmetic that variant :a does not count (its base is not kept alive
+;;; under :a).  spills: instructions reading or writing a stack slot after
+;;; spill/rega (amd64-emit.lisp be-backend-pipeline).
+(defvar *gcr-stat-keepalives* 0)
+(defvar *gcr-stat-misses* 0)
+(defvar *gcr-stat-fn* nil "The function gcroots last saw with objects, for the stats line.")
+
 (defun gcr-o-result-ok-p (i)
   "May I produce an `o`?  (Its arguments are checked separately.)"
   (let ((op (ins-op i)))
-    (or (member op '(:copy :load :cast :call :par :arg :sel1 :lispval))
+    (or (member op '(:copy :load :mkobj :call :par :arg :sel1 :lispval))
         (let ((d (target-op op)))
           (and d (let ((r (target-op-result d))) (if (listp r) (member :o r) (eq r :o))))))))
 
@@ -85,7 +128,7 @@ load, compare or call yields a new value."
 (defun gcr-check-classes (fn)
   "Reject an `o` that does not come from one of the ways listed above.  The
 pipeline runs this on the IL as written (before copies are propagated away)
-and again in GCROOTS (passes may add casts).  Needs FILL-USE."
+and again in GCROOTS.  Needs FILL-USE."
   (flet ((ok-o-arg (r) (or (con-p r) (gcr-tmp-o-p r) (null r))))
     (dolist (b (fn-blocks fn))
       (dolist (p (blk-phis b))
@@ -97,19 +140,36 @@ and again in GCROOTS (passes may add casts).  Needs FILL-USE."
         (when (eq (ins-cls i) :o)
           (let ((op (ins-op i)))
             (unless (gcr-o-result-ok-p i)
-              (gcr-fail fn "~a of class o: arithmetic never yields an object (cast a tagged word)"
+              (gcr-fail fn "~a of class o: arithmetic never yields an object (mkobj a tagged word)"
                         (op-name op)))
             (when (and (member op '(:copy :sel1 :arg))
                        (not (and (ok-o-arg (ins-arg0 i)) (ok-o-arg (ins-arg1 i)))))
-              (gcr-fail fn "~a of class o reads a word; tag it with cast" (op-name op))))))))
+              (gcr-fail fn "~a of class o reads a word; make it an object with mkobj" (op-name op)))))
+        (when (and (eq (ins-op i) :mkobj) (not (eq (ins-cls i) :o)))
+          (gcr-fail fn "mkobj of class ~a (it makes an object: =o)" (ins-cls i)))
+        (when (and (eq (ins-op i) :objbits) (eq (ins-cls i) :o))
+          (gcr-fail fn "objbits of class o (it yields a word: =l)")))))
   fn)
+
+(defun gcr-address-use-p (i n)
+  "May argument N (0/1) of I be an address?  A load's address, a store's
+address, any argument of a call (its target, or an argument the callee may
+use as one) or of a declared target op."
+  (let ((op (ins-op i)))
+    (cond ((isload-op op) (= n 0))
+          ((isstore-op op) (= n 1))
+          ((member op '(:call :arg :blit0 :blit1 :salloc)) t)
+          ((target-op op) t))))
 
 (defun gcroots (fn)
   "Check FN's objects and derived pointers, keep bases alive, lower `o` to `l`."
   (unless (gcr-has-o-p fn) (return-from gcroots fn))
   (fill-use fn)
-  (let ((taint (make-hash-table :test 'eq))    ; derived tmp -> list of base tmps
+  (let ((variant (gcroots-variant))
+        (taint (make-hash-table :test 'eq))    ; derived tmp (address arithmetic) -> bases
+        (deriv (make-hash-table :test 'eq))    ; any arithmetic from an object (:c) -> bases
         (alias (make-hash-table :test 'eq)))   ; word tmp holding an object's bits
+    (setf *gcr-stat-keepalives* 0 *gcr-stat-misses* 0 *gcr-stat-fn* (fn-name fn))
     (labels ((obj-p (r) (and (tmp-p r) (or (eq (tmp-cls r) :o) (gethash r alias))))
              (bases (r)
                ;; the temps that keep R's object visible: an object or an alias
@@ -118,7 +178,12 @@ and again in GCROOTS (passes may add casts).  Needs FILL-USE."
                (cond ((not (tmp-p r)) nil)
                      ((obj-p r) (list r))
                      (t (gethash r taint))))
-             (tainted (r) (and (tmp-p r) (not (obj-p r)) (gethash r taint))))
+             (dbases (r)
+               (cond ((not (tmp-p r)) nil)
+                     ((obj-p r) (list r))
+                     (t (gethash r deriv))))
+             (tainted (r) (and (tmp-p r) (not (obj-p r)) (gethash r taint)))
+             (derived (r) (and (tmp-p r) (not (obj-p r)) (gethash r deriv))))
       ;; 1. classes; aliases and derived pointers (to a fixpoint: phis)
       (gcr-check-classes fn)
       (loop with changed = t while changed
@@ -131,14 +196,19 @@ and again in GCROOTS (passes may add casts).  Needs FILL-USE."
                        (setf (gethash to alias) t changed t))))
                  (dolist (i (blk-ins b))
                    (let ((to (ins-to i)))
-                     (when (and (tmp-p to) (eq (ins-cls i) :l))
-                       (cond
-                         ((and (eq (ins-op i) :copy) (obj-p (ins-arg0 i)))
-                          (unless (gethash to alias) (setf (gethash to alias) t changed t)))
-                         ((gcr-address-op-p i)
-                          (let ((bs (union (bases (ins-arg0 i)) (bases (ins-arg1 i)))))
-                            (when (and bs (set-difference bs (gethash to taint)))
-                              (setf (gethash to taint) (union bs (gethash to taint)) changed t))))))))))
+                     (when (and (tmp-p to) (member (ins-cls i) '(:l :w)))
+                       (flet ((add (table bs)
+                                (when (and bs (set-difference bs (gethash to table)))
+                                  (setf (gethash to table) (union bs (gethash to table)) changed t))))
+                         (cond
+                           ((and (eq (ins-op i) :copy) (eq (ins-cls i) :l) (obj-p (ins-arg0 i)))
+                            (unless (gethash to alias) (setf (gethash to alias) t changed t)))
+                           ((eq (ins-op i) :copy)
+                            (add deriv (dbases (ins-arg0 i))))
+                           ((member (ins-op i) *gcr-arith-ops*)
+                            (add deriv (union (dbases (ins-arg0 i)) (dbases (ins-arg1 i))))
+                            (when (and (eq (ins-cls i) :l) (gcr-address-op-p i))
+                              (add taint (union (bases (ins-arg0 i)) (bases (ins-arg1 i)))))))))))))
       ;; 2. where a derived pointer may not go
       (dolist (b (fn-blocks fn))
         ;; a phi may not merge derived pointers: their bases need not reach it
@@ -151,8 +221,8 @@ and again in GCROOTS (passes may add casts).  Needs FILL-USE."
             (let ((op (ins-op i)))
               (when (and (isstore-op op) (tainted (ins-arg0 i)))
                 (gcr-fail fn "the derived pointer ~a is stored" (tmp-name (ins-arg0 i))))
-              (when (and (eq op :cast) (eq (ins-cls i) :o) (tainted (ins-arg0 i)))
-                (gcr-fail fn "the derived pointer ~a is cast to an object" (tmp-name (ins-arg0 i))))
+              (when (and (eq op :mkobj) (tainted (ins-arg0 i)))
+                (gcr-fail fn "the derived pointer ~a is made an object" (tmp-name (ins-arg0 i))))
               (when (and (eq op :lispsetval) (tainted (ins-arg1 i)))   ; lispsetval N, %v
                 (gcr-fail fn "the derived pointer ~a is returned" (tmp-name (ins-arg1 i))))
               (when (and (eq op :call) (eq (ins-arg1 i) :lisp-tail)
@@ -162,12 +232,12 @@ and again in GCROOTS (passes may add casts).  Needs FILL-USE."
               (if (arg-op-p op) (push i prev) (setf prev nil)))))
         (when (and (member (blk-jmp-type b) '(:retl :retw)) (tainted (blk-jmp-arg b)))
           (gcr-fail fn "the derived pointer ~a is returned" (tmp-name (blk-jmp-arg b)))))
-      ;; 3. the word a cast tags is dead after the cast: once the object is
+      ;; 3. the word mkobj tags is dead after the mkobj: once the object is
       ;; visible only as an `o`, its untagged address names nothing to the GC
       (fill-live fn)
       (dolist (b (fn-blocks fn))
         (loop for (i . rest) on (blk-ins b)
-              when (and (eq (ins-op i) :cast) (eq (ins-cls i) :o) (tmp-p (ins-arg0 i)))
+              when (and (eq (ins-op i) :mkobj) (tmp-p (ins-arg0 i)))
                 do (let ((raw (loop with r = (ins-arg0 i) with acc = '()
                                     ;; the words the tagged word was made from by
                                     ;; adding a tag (or/add/xor with a constant),
@@ -188,37 +258,48 @@ and again in GCROOTS (passes may add casts).  Needs FILL-USE."
                                   (or (bs-has (blk-out b) (tmp-id r))
                                       (eq (blk-jmp-arg b) r)
                                       (some (lambda (j) (or (eq (ins-arg0 j) r) (eq (ins-arg1 j) r))) rest)))
-                         (gcr-fail fn "the tagged word ~a is used after its cast" (tmp-name r)))))))
-      ;; 4. keep the bases of every derived pointer alive through its uses
-      (when (plusp (hash-table-count taint))
+                         (gcr-fail fn "the tagged word ~a is used after its mkobj" (tmp-name r)))))))
+      ;; 4. which values keep their bases alive (the switch), and the misses
+      ;; of :a: address operands holding a value derived by arithmetic that
+      ;; :a does not count
+      (let ((keep (ecase variant (:a taint) (:c deriv))))
         (dolist (b (fn-blocks fn))
-          (let ((last (make-hash-table :test 'eq)) (ins (coerce (blk-ins b) 'vector)))
-            ;; LAST: base -> index of the instruction after which it must still be live
-            (flet ((need (r k) (dolist (base (tainted r))
-                                 (setf (gethash base last) (max k (gethash base last -1))))))
-              (loop for k from 0 below (length ins)
-                    for i = (aref ins k)
-                    do (let ((at k))
-                         ;; a call argument lives through the call; a call's
-                         ;; companions (lispval, lispcount) stay next to it
-                         (when (arg-op-p (ins-op i))
-                           (setf at (or (position :call ins :key #'ins-op :start k) k)))
-                         (when (eq (ins-op i) :call) (setf at k))
-                         (loop while (and (< (1+ at) (length ins))
-                                          (member (ins-op (aref ins (1+ at))) '(:lispval :lispcount :blit1)))
-                               do (incf at))
-                         (need (ins-arg0 i) at) (need (ins-arg1 i) at)))
-              (when (tainted (blk-jmp-arg b)) (need (blk-jmp-arg b) (1- (length ins)))))
-            (when (plusp (hash-table-count last))
-              (let ((out '()))
-                (loop for k from -1 below (length ins)
-                      do (when (>= k 0) (push (aref ins k) out))
-                         (maphash (lambda (base at)
-                                    (when (= at k)
-                                      (push (make-instance 'ins :op :keepalive :cls :w :arg0 base) out)))
-                                  last))
-                (setf (blk-ins b) (nreverse out))))))))
-    ;; 5. lower: from here on an object is a word
+          (dolist (i (blk-ins b))
+            (loop for n from 0 for r in (list (ins-arg0 i) (ins-arg1 i))
+                  when (and (derived r) (not (tainted r)) (gcr-address-use-p i n))
+                    do (incf *gcr-stat-misses*))))
+        ;; 5. keep the bases of every such value alive through its uses
+        (flet ((kept (r) (and (tmp-p r) (not (obj-p r)) (gethash r keep))))
+          (when (plusp (hash-table-count keep))
+            (dolist (b (fn-blocks fn))
+              (let ((last (make-hash-table :test 'eq)) (ins (coerce (blk-ins b) 'vector)))
+                ;; LAST: base -> index of the instruction after which it must still be live
+                (flet ((need (r k) (dolist (base (kept r))
+                                     (setf (gethash base last) (max k (gethash base last -1))))))
+                  (loop for k from 0 below (length ins)
+                        for i = (aref ins k)
+                        do (let ((at k))
+                             ;; a call argument lives through the call; a call's
+                             ;; companions (lispval, lispcount) stay next to it
+                             (when (arg-op-p (ins-op i))
+                               (setf at (or (position :call ins :key #'ins-op :start k) k)))
+                             (when (eq (ins-op i) :call) (setf at k))
+                             (loop while (and (< (1+ at) (length ins))
+                                              (member (ins-op (aref ins (1+ at))) '(:lispval :lispcount :blit1)))
+                                   do (incf at))
+                             (need (ins-arg0 i) at) (need (ins-arg1 i) at)))
+                  (when (kept (blk-jmp-arg b)) (need (blk-jmp-arg b) (1- (length ins)))))
+                (when (plusp (hash-table-count last))
+                  (let ((out '()))
+                    (loop for k from -1 below (length ins)
+                          do (when (>= k 0) (push (aref ins k) out))
+                             (maphash (lambda (base at)
+                                        (when (= at k)
+                                          (incf *gcr-stat-keepalives*)
+                                          (push (make-instance 'ins :op :keepalive :cls :w :arg0 base) out)))
+                                      last))
+                    (setf (blk-ins b) (nreverse out))))))))))
+    ;; 6. lower: from here on an object is a word
     (dolist (b (fn-blocks fn))
       (dolist (p (blk-phis b))
         (when (eq (phi-cls p) :o)
@@ -226,11 +307,30 @@ and again in GCROOTS (passes may add casts).  Needs FILL-USE."
       (dolist (i (blk-ins b))
         (when (eq (ins-cls i) :o)
           (when (tmp-p (ins-to i)) (setf (tmp-boxed (ins-to i)) t))
-          (setf (ins-cls i) :l)
-          (when (eq (ins-op i) :cast) (setf (ins-op i) :copy)))
-        ;; an object read as a word through cast
-        (when (and (eq (ins-op i) :cast) (eq (ins-cls i) :l) (gcr-tmp-o-p (ins-arg0 i)))
+          (setf (ins-cls i) :l))
+        (when (member (ins-op i) '(:mkobj :objbits))
           (setf (ins-op i) :copy))))
     (when (eq (fn-retclass fn) :o) (setf (fn-retclass fn) :l))
     (fill-use fn)
     fn))
+
+(defun gcr-count-slots (fn)
+  "Instructions that read or write a stack slot (after spill and rega)."
+  (let ((n 0))
+    (dolist (b (fn-blocks fn) n)
+      (dolist (i (blk-ins b))
+        (when (or (slot-ref-p (ins-to i)) (slot-ref-p (ins-arg0 i)) (slot-ref-p (ins-arg1 i)))
+          (incf n))))))
+
+(defun gcr-write-stats (fn)
+  "Append FN's stats line to QBE_GCROOTS_STATS (see above), when it is set and
+gcroots saw objects in FN."
+  (let ((path (uiop:getenv "QBE_GCROOTS_STATS")))
+    (when (and path (plusp (length path)) (equal *gcr-stat-fn* (fn-name fn)))
+      ;; one file per process (PATH.<pid>): the suite runs many at once
+      (with-open-file (s (format nil "~a.~d" path #+sbcl (sb-unix:unix-getpid) #-sbcl 0)
+                         :direction :output :if-exists :append :if-does-not-exist :create)
+        (format s "~a ~(~a~) keepalives=~d misses=~d spills=~d~%"
+                (fn-name fn) (gcroots-variant) *gcr-stat-keepalives* *gcr-stat-misses*
+                (gcr-count-slots fn)))
+      (setf *gcr-stat-fn* nil))))

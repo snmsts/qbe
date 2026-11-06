@@ -28,7 +28,13 @@
     "dbgloc"
     ;; not upstream (qbcl (ロ)): `keepalive %obj` keeps a Lisp object live
     ;; where a pointer derived from it is (gcroots.lisp); it emits nothing
-    "keepalive"))
+    "keepalive"
+    ;; not upstream (qbcl (ロ)): the two conversions between a word and a Lisp
+    ;; object (gcroots.lisp).  `%o =o mkobj %w`: from here on the word is a
+    ;; Lisp object (a fresh allocation just tagged, or an immediate).
+    ;; `%w =l objbits %o`: the object's bits as a word that is no pointer (an
+    ;; immediate's bits).  Both become copies when gcroots lowers `o`.
+    "mkobj" "objbits"))
 
 ;;; Token-level aliases the parser normalizes at parse time (parse.c parseline).
 ;;; alias-name -> final op keyword.
@@ -202,6 +208,10 @@ by an alias prints that alias."
     (:copy (:w :l :s :d) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 0)
     (:dbgloc (:w :e :e :e) (:w :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:keepalive (:l :l :l :l) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
+    ;; mkobj is pinned: it tags a fresh allocation inside pseudo-atomic and
+    ;; must stay there (gvn.lisp pinned-ins, gcroots.lisp)
+    (:mkobj (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:objbits (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:nop (:x :x :x :x) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 0)
     (:addr (:m :m :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:blit0 (:m :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)

@@ -582,6 +582,8 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
   (materialize-regs fn)
   (fill-cfg fn) (be-fill-live fn) (fill-loop fn) (fill-cost fn)
   (spill fn) (rega fn)
+  ;; not upstream (qbcl (ロ), confirmation 3): measurement only
+  (gcr-write-stats fn)
   (fill-cfg fn) (simpljmp fn) (fill-cfg fn))
 
 (defun emit-refptrs (stream)

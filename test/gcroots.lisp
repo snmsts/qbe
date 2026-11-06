@@ -7,7 +7,8 @@
 ;;;;    to the same code whether its objects are written `o` or `l`;
 ;;;;  - every way an `o` may not arise, or a derived pointer may not go, is
 ;;;;    rejected with a message naming it; a copy of an object (an alias) and
-;;;;    an object cast to a word (an immediate) are not derived pointers;
+;;;;    an object's bits taken with objbits (an immediate) are not derived
+;;;;    pointers; `cast` stays upstream (it cannot make an object);
 ;;;;  - keepalive lands after the last use of a derived pointer in each block
 ;;;;    (after the call for a call argument, past the call's companions);
 ;;;;  - the base then really lives on: across a call it gets a stack slot,
@@ -73,10 +74,17 @@
   ret %y" "arithmetic never yields an object")
              ("copy of a word into o" "%w =l add %x, 0
   %y =o copy %w
-  ret %y" "tag it with cast")
-             ("a derived pointer cast back to o" "%y =l add %x, 8
+  ret %y" "make it an object with mkobj")
+             ("a derived pointer made an object" "%y =l add %x, 8
+  %z =o mkobj %y
+  ret %z" "is made an object")
+             ("cast into o (cast keeps its upstream meaning)" "%y =l add %x, 8
   %z =o cast %y
-  ret %z" "is cast to an object")
+  ret %z" "arithmetic never yields an object")
+             ("mkobj into a word class" "%y =l loadl %x
+  %z =l mkobj %y
+  %w =o copy %x
+  ret %w" "mkobj of class")
              ("a derived pointer stored" "%y =l add %x, 8
   storel %y, %x
   ret %x" "is stored")
@@ -113,46 +121,46 @@
 @s
   %p =l loadl %x
   %t =l or %p, 15
-  %o =o cast %t
+  %o =o mkobj %t
   %w =l add %p, 8
   storel 0, %w
   ret %o
 }")))
-  (check "rejected: the tagged word used after its cast" (and (stringp r) (search "after its cast" r)) r))
+  (check "rejected: the tagged word used after its mkobj" (and (stringp r) (search "after its mkobj" r)) r))
 
 ;;; ------------------------------------------------------------ aliases and immediates
 (let ((r (mid "export lisp function o $f(o %x) {
 @s
   %a =l copy %x
-  %y =o cast %a
+  %y =o mkobj %a
   ret %y
 }")))
-  (check "a copy of an object (an alias) may be cast back" (not (stringp r)) r))
+  (check "a copy of an object (an alias) may be made an object again" (not (stringp r)) r))
 
 (let ((r (mid "export lisp function o $f(o %x) {
 @s
-  %f =l cast %x
+  %f =l objbits %x
   %g =l add %f, 2
-  %h =o cast %g
+  %h =o mkobj %g
   ret %h
 }")))
-  (check "an object cast to a word is an immediate: arithmetic on it is no pointer" (not (stringp r)) r))
+  (check "objbits says an immediate: arithmetic on it is no pointer" (not (stringp r)) r))
 
 (let ((r (mid "export lisp function o $f(o %x) {
 @s
   %a =l copy %x
   %g =l add %a, 2
-  %h =o cast %g
+  %h =o mkobj %g
   ret %h
 }")))
-  (check "arithmetic on an alias is a derived pointer" (and (stringp r) (search "cast to an object" r)) r))
+  (check "arithmetic on an alias is a derived pointer" (and (stringp r) (search "made an object" r)) r))
 
 (let ((r (mid "export lisp function o $f(o %x, l %n) {
 @s
   jmp @l
 @l
   %i =l phi @s 0, @l %i1
-  %o =o cast %i
+  %o =o mkobj %i
   %r =o call lisp $g(o %o)
   %i1 =l add %i, 2
   %c =w csltl %i1, %n
@@ -160,7 +168,7 @@
 @d
   ret %x
 }")))
-  (check "an immediate cast to o may be used after the cast (only the untagged address may not)"
+  (check "an immediate made an object may be used after the mkobj (only the untagged address may not)"
          (not (stringp r)) r))
 
 ;;; ------------------------------------------------------------ keepalive
@@ -207,6 +215,44 @@
               (some (lambda (tm) (and (equal (qbe::tmp-name tm) "v") (qbe::tmp-boxed tm)))
                     (coerce (qbe::fn-tmp fn) 'list)))
          fn))
+
+;;; ------------------------------------------------------------ the switch (confirmation 3)
+;;; An address reached through a shift: not a derived pointer under :a (a miss),
+;;; kept alive under :c (the default).
+(defun mid-variant (v src)
+  (let ((qbe::*gcroots-derived* v)) (mid src)))
+
+(let* ((src "export lisp function l $f(o %v) {
+@s
+  %a =l shr %v, 4
+  %b =l shl %a, 4
+  %x =l load %b
+  %y =l add %x, 1
+  ret %y
+}")
+       (la (let ((f (mid-variant :a src))) (and (not (stringp f)) (ins-lines (il-text f)))))
+       (misses qbe::*gcr-stat-misses*)
+       (lc (let ((f (mid-variant :c src))) (and (not (stringp f)) (ins-lines (il-text f))))))
+  (check ":a keeps no base for an address made by shifts (a miss)"
+         (and la (not (member "keepalive %v" la :test #'string=)) (= misses 1)) (list la misses))
+  (check ":c keeps the base past the load"
+         (and lc (let ((k (position "keepalive %v" lc :test #'string=))
+                       (ld (position-if (lambda (l) (search "load %b" l)) lc)))
+                   (and k ld (= k (1+ ld)))))
+         lc)
+  (check "the default is :c" (eq (let ((qbe::*gcroots-derived* nil)) (qbe::gcroots-variant))
+                                 (if (equal (uiop:getenv "QBE_GCROOTS_DERIVED") "a") :a :c))))
+
+(let* ((src "export lisp function l $f(o %v) {
+@s
+  %f =l objbits %v
+  %g =l sar %f, 1
+  %h =l mul %g, 3
+  ret %h
+}")
+       (lc (let ((f (mid-variant :c src))) (and (not (stringp f)) (ins-lines (il-text f))))))
+  (check ":c follows no objbits (an immediate's bits are no pointer)"
+         (and lc (not (find-if (lambda (l) (search "keepalive" l)) lc))) lc))
 
 ;;; ------------------------------------------------------------ machine level
 (let ((o "export lisp function o $id(o %a) {
