@@ -257,6 +257,18 @@
           ((and (eq (ins-cls i) :l) (con-p t0) (eq (con-kind t0) :bits)
                 (reg-p to) (<= 0 (con-value t0) #xffffffff))
            (be-emitf "movl %W0, %W=" i e))
+          ;; emit.c: a constant outside imm32 into a slot is two movl
+          ((and (eq (ins-cls i) :l) (con-p t0) (eq (con-kind t0) :bits) (slot-ref-p to)
+                (not (<= (- (expt 2 31)) (con-rawbits t0) (1- (expt 2 31)))))
+           (let ((v (con-rawbits t0)))
+             (flet ((s32 (x) (if (>= x #x80000000) (- x #x100000000) x))
+                    (half (bits fmt)
+                      (be-emitf fmt (make-instance 'ins :op :copy :cls :w :to to
+                                                        :arg0 (make-con :kind :bits :value bits)
+                                                        :arg1 nil)
+                                e)))
+               (half (s32 (ldb (byte 32 0) v)) "movl %0, %=")
+               (half (s32 (ldb (byte 32 32) v)) "movl %0, 4+%="))))
           ((and (reg-p to) (con-p t0) (eq (con-kind t0) :addr))
            (be-win-check-sym t0)
            (be-emitf "lea%k %M0, %=" i e))

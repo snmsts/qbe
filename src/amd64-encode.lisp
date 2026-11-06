@@ -133,12 +133,14 @@
          (values disp base (and index (rhw index)) (mem-scale ref) rip sym))))
     (t (error "enc: bad mem operand ~s" ref))))
 
-(defun enc-rm-mem (e reg-hw rm-ref w opcodes &key prefix rex8 (tail 0))
+(defun enc-rm-mem (e reg-hw rm-ref w opcodes &key prefix rex8 (tail 0) (disp-add 0))
   "Emit `prefix? REX? opcodes ModRM/SIB/disp` for reg field REG-HW over a memory
    r/m operand.  RIP-relative operands record a PC32 fixup (disp32 left 0); TAIL
    is the count of instruction bytes that follow the disp (e.g. a trailing imm),
-   which the RIP addend must skip."
+   which the RIP addend must skip.  DISP-ADD is added to the displacement (the
+   high half of a two-movl store, `4+slot`)."
   (multiple-value-bind (disp base index scale rip sym) (resolve-mem rm-ref (enc-es e))
+   (incf disp disp-add)
     (when prefix (e8 e prefix))
     (let ((rexr (ash reg-hw -3)) (rexx (if index (ash index -3) 0))
           (rexb (if base (ash base -3) 0)))
@@ -171,6 +173,15 @@
       ((and (reg-p to) (reg-p a0))          (rr e #x89 a0 to cls))
       ((and (reg-p to) (mem-operand-p a0))  (enc-rm-mem e (rhw to) a0 (wbit cls) '(#x8b)))  ; load
       ((and (mem-operand-p to) (reg-p a0))  (enc-rm-mem e (rhw a0) to (wbit cls) '(#x89)))  ; store
+      ;; a 64-bit constant outside imm32 into a slot: two movl, as emit.c
+      ;; does ("movl %0, %=" / "movl %0>>32, 4+%=").  movq $imm32 would
+      ;; sign-extend the low half and drop the high one (qbcl #31, ansi-test
+      ;; MACROLET.22A: T's address 0x5200000fff1f stored as 0xfff1f).
+      ((and (mem-operand-p to) (con-bits-p a0) (eq cls :l)
+            (not (<= (- (expt 2 31)) (con-rawbits a0) (1- (expt 2 31)))))
+       (let ((v (con-rawbits a0)))
+         (enc-rm-mem e 0 to 0 '(#xc7) :tail 4) (e32 e (ldb (byte 32 0) v))
+         (enc-rm-mem e 0 to 0 '(#xc7) :tail 4 :disp-add 4) (e32 e (ldb (byte 32 32) v))))
       ((and (mem-operand-p to) (con-bits-p a0))                    ; movl/q $imm, slot
        (enc-store-imm e (if (kwide cls) :storel :storew) (con-rawbits a0) to))
       ((and (mem-operand-p to) (mem-operand-p a0))                 ; mem<-mem: bounce via xmm15
@@ -398,7 +409,12 @@ qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
     (:storeb (enc-rm-mem e 0 mem 0 '(#xc6) :tail 1) (e8 e (logand imm #xff)))
     (:storeh (enc-rm-mem e 0 mem 0 '(#xc7) :prefix #x66 :tail 2) (e16 e imm))
     (:storew (enc-rm-mem e 0 mem 0 '(#xc7) :tail 4) (e32 e imm))
-    (:storel (enc-rm-mem e 0 mem 1 '(#xc7) :tail 4) (e32 e imm))))    ; imm32 sign-ext to 64
+    (:storel                                                      ; imm32 sign-ext to 64
+     ;; never truncate silently (qbcl #31): isel/emit must have taken a wider
+     ;; constant through a register or two movl
+     (unless (<= (- (expt 2 31)) (norm-i64 imm) (1- (expt 2 31)))
+       (error "enc: storel of ~x does not fit imm32" imm))
+     (enc-rm-mem e 0 mem 1 '(#xc7) :tail 4) (e32 e imm))))
 
 (defun xmm-ref-p (r) (and (reg-p r) (>= (reg-id r) +xmm0+)))
 

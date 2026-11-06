@@ -324,6 +324,83 @@ export lisp function l $sinktail(l %x) {
   %r =l call lisp tail $id(l %v)
   ret %r
 }
+# a constant wider than imm32 (SBCL's T, 0x5200000fff1f) joined by a phi and
+# live across Lisp calls: rega writes the phi's copy straight into the spill
+# slot.  The encoder stored it as `movq $imm32, slot` (sign-extending 0xfff1f,
+# dropping the high half); emit.c uses two movl (low, then high at 4+slot).
+# qbcl P3's IL for ansi-test MACROLET.22A, (destructuring-bind (&optional
+# ((y z) '(2 3) y-z-p)) ...), with its error traps made into hlt, its calls
+# into $id and its allocation into adds.  Compiled (and encoded) only.
+export lisp function l $bigslot(l %p0) {
+@b10
+  %argc =l lispargc
+  %nilv =l nil
+  %vlo1 =w csltl %argc, 2
+  %vhi1 =w csgtl %argc, 2
+  %vbad1 =w or %vlo1, %vhi1
+  jnz %vbad1, @argerr, @b10_v1
+@b10_v1
+  %t10 =l copy %p0
+  %t3 =l copy %t10
+  jmp @b9
+@b9
+  %t29.th =l thread
+  %t29.a =l add %t29.th, 16
+  %t29 =l load %t29.a
+  %k1 =l copy 400
+  %t35 =l call lisp $id(l %t3)
+  %t11 =l copy %t35
+  %c11 =w ceql %t11, %nilv
+  jnz %c11, @b8, @b7
+@b7
+  %ty3 =l and %t11, 15
+  %c11 =w ceql %ty3, 7
+  jnz %c11, @b6, @b0
+@b6
+  %sla4 =l add %t11, -7
+  %t12 =l load %sla4
+  %t13 =l copy %t12
+  %t14 =l copy 90159954525983
+  jmp @b5
+@b5
+  %t7 =l copy %t13
+  %t8 =l copy %t14
+  %k2 =l copy 500
+  %t55 =l call lisp $id(l %t7)
+  %t15 =l copy %t55
+  %t6 =l copy %t15
+  %ty6 =l and %t6, 15
+  %c6 =w ceql %ty6, 7
+  jnz %c6, @b4, @b1
+@b4
+  %sla7 =l add %t6, -7
+  %t19 =l load %sla7
+  %sla8 =l add %t6, 1
+  %t17 =l load %sla8
+  %t6 =l copy %t17
+  %ty9 =l and %t6, 15
+  %c6 =w ceql %ty9, 7
+  jnz %c6, @b3, @b2
+@b2
+  hlt
+@b3
+  %sla10 =l add %t6, -7
+  %t20 =l load %sla10
+  %x1 =l add %t19, %t20
+  %x =l add %x1, %t8
+  ret %x
+@b1
+  hlt
+@b0
+  hlt
+@b8
+  %k3 =l copy 600
+  %t13 =l copy %k3
+  %t14 =l copy %nilv
+  jmp @b5
+@argerr
+  hlt
+}
 # a w flag spilled under register pressure, then tested by jnz: `cmp $0,
 # slot`, which the encoder lacked.  qbcl P3's IL for a 16-argument
 # (char< c0 ... cf) as translated (its error traps, qbcl ops, made into rets of the same values);
