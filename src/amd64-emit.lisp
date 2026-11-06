@@ -599,9 +599,17 @@ are *mv-receive-bytes* (amd64-encode.lisp).")
   (fill-cfg fn) (fill-use fn)
   ;; not upstream (qbcl (ロ)): class `o` as written, before copies go away
   (when (gcr-has-o-p fn) (gcr-check-classes fn))
-  (promote fn) (fill-use fn)
-  (ssa fn) (fill-use fn)
-  (fill-alias fn) (loadopt fn) (fill-use fn) (fill-alias fn) (coalesce fn)
+  ;; not upstream (qbcl #14/#18): a function with jump-in entries keeps its
+  ;; stack slots in memory.  An entry sees what was live at its blkaddr;
+  ;; a value stored after that point reaches the entry only through memory
+  ;; (C's volatile-across-setjmp rule, nlx-design.md), so slots are not
+  ;; promoted to temps, loads are not forwarded from stores, and slots are
+  ;; not coalesced: none of those passes sees the unwinder's edges.
+  (let ((nlx (some (lambda (b) (eq (blk-jmp-type b) :nlx)) (fn-blocks fn))))
+    (unless nlx (promote fn)) (fill-use fn)
+    (ssa fn) (fill-use fn)
+    (fill-alias fn) (unless nlx (loadopt fn)) (fill-use fn) (fill-alias fn)
+    (unless nlx (coalesce fn)))
   (fill-use fn) (fill-dom fn)
   (gvn fn) (fill-cfg fn) (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
