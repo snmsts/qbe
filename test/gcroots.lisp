@@ -216,6 +216,17 @@
                     (coerce (qbe::fn-tmp fn) 'list)))
          fn))
 
+;;; loadopt forwards a stored word to a load of an object: it must come out as
+;;; mkobj (cast keeps its upstream meaning).  Found by the P3 suite.
+(let ((r (mid "export lisp function o $f(o %x, l %q, l %p) {
+@s
+  storel %p, %q
+  %v =o load %q
+  ret %v
+}")))
+  (check "a stored word forwarded to an object load becomes mkobj"
+         (and (not (stringp r)) (search "=l copy" (il-text r))) r))
+
 ;;; ------------------------------------------------------------ the switch (confirmation 3)
 ;;; An address reached through a shift: not a derived pointer under :a (a miss),
 ;;; kept alive under :c (the default).

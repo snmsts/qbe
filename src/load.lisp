@@ -217,10 +217,16 @@
            (when (eq cls0 :s) (setf r (iins :w :cast r nil l)))
            (setf r (iins :l :extuw r nil l))
            (when (eq cls :d) (setf r (iins :d :cast r nil l)))
+           ;; not upstream (qbcl (ロ)): a word forwarded to a load of an object
+           (when (eq cls :o) (setf r (iins :o :mkobj r nil l)))
            r)
           (t
            (when (and (eq cls0 :d) (not (eq cls :l))) (setf r (iins :l :cast r nil l)))
-           (when (or (not (eq cls0 :d)) (not (eq cls :w))) (setf r (iins cls :cast r nil l)))
+           ;; not upstream (qbcl (ロ)): a word stored and loaded back as an
+           ;; object becomes one through mkobj (cast keeps its upstream
+           ;; meaning; gcroots.lisp)
+           (when (or (not (eq cls0 :d)) (not (eq cls :w)))
+             (setf r (iins cls (if (eq cls :o) :mkobj :cast) r nil l)))
            r)))))
 
 (defun ld-mask (cls r msk l)
