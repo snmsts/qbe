@@ -306,6 +306,24 @@ export lisp function l $tailreg(l %x) {
   %r =l call lisp tail %f(env 100, l %x)
   ret %r
 }
+# gcm's sink copies a cheap address (%a) into the tail call's block, and with
+# it a dead copy of the value it is computed from (%p); that copy landed after
+# the `call lisp tail`, which must stay last, and the abi refused the function
+# (qbcl P3).  Compiled (and encoded) only; nothing calls it.
+export lisp function l $sinktail(l %x) {
+@start
+  %p =l or %x, 7
+  %a =l add %p, 1
+  %w =l load %a
+  jnz %w, @t, @f
+@f
+  ret 0
+@t
+  storel 5, %x
+  %v =l load %a
+  %r =l call lisp tail $id(l %v)
+  ret %r
+}
 # a million self tail calls, each passing two stack arguments
 export lisp function l $loop5(l %n, l %a, l %b, l %c, l %acc) {
 @start

@@ -326,8 +326,26 @@ Not upstream: also a declared target op whose :effect is :reads-state
     ;; addgcmins: distribute the emitted copies to their target blocks, in the
     ;; same order qbe's addgcmins walks its emit buffer (= push order here)
     (dolist (i *sink-emit*)
-      (let ((tb (aref (fn-rpo fn) (tmp-gcmbid (ins-to i)))))
-        (setf (blk-ins tb) (nconc (blk-ins tb) (list i)))))))
+      (let* ((tb (aref (fn-rpo fn) (tmp-gcmbid (ins-to i))))
+             (pos (lisp-tail-group-start (blk-ins tb))))
+        (setf (blk-ins tb)
+              (if pos
+                  ;; not after a `call lisp tail`: it must stay last, before
+                  ;; the ret of its result (amd64_sbcl abi).  A dead inner
+                  ;; sink copy landed there and the abi refused the function
+                  ;; (qbcl P3, one fell-back component)
+                  (let ((lst (blk-ins tb)))
+                    (append (subseq lst 0 pos) (list i) (nthcdr pos lst)))
+                  (nconc (blk-ins tb) (list i))))))))
+
+(defun lisp-tail-group-start (ins)
+  "If the instruction list INS ends in `call ... lisp tail` (amd64_sbcl), the
+index where its argument instructions start, else NIL."
+  (let ((last (car (last ins))))
+    (when (and last (eq (ins-op last) :call) (eq (ins-arg1 last) :lisp-tail))
+      (let ((k (1- (length ins))))
+        (loop while (and (> k 0) (arg-op-p (ins-op (nth (1- k) ins)))) do (decf k))
+        k))))
 
 (defun gcm (fn)
   "Global code motion (gcm.c).  Requires fill-cfg, fill-use, fill-dom."
