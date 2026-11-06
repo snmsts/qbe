@@ -16,14 +16,14 @@
 (defun op-isstore (op) (member op '(:storeb :storeh :storew :storel :stores :stored)))
 (defun op-isalloc (op) (member op '(:alloc4 :alloc8 :alloc16)))
 
-(defun kbase (k) (if (member k '(:w :l)) 0 1))
+(defun kbase (k) (if (member k '(:w :l :o)) 0 1))
 
 (defun load-size (i)
   (case (ins-op i)
     ((:loadsb :loadub) 1)
     ((:loadsh :loaduh) 2)
     ((:loadsw :loaduw) 4)
-    (:load (if (member (ins-cls i) '(:l :d)) 8 4))))
+    (:load (if (member (ins-cls i) '(:l :d :o)) 8 4))))
 
 (defun store-size (op)
   (ecase op (:storeb 1) (:storeh 2) ((:storew :stores) 4) ((:storel :stored) 8)))

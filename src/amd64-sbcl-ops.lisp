@@ -28,7 +28,7 @@
   :encode (lambda (e i) (enc-from-glob e (ins-to i) +r13+)))
 
 (define-target-op :rnil
-  :il-name "nil" :targets ("amd64_sbcl") :result :l :args () :effect :reads-state
+  :il-name "nil" :targets ("amd64_sbcl") :result (:l :o) :args () :effect :reads-state
   :emit "movq %%r12, %="
   :encode (lambda (e i) (enc-from-glob e (ins-to i) +r12+)))
 

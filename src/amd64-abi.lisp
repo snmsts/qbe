@@ -98,7 +98,7 @@
 (defparameter *sysv-nint* 6)
 (defparameter *sysv-nsse* 8)
 
-(defun cls-base (k) (if (member k '(:w :l :m)) 0 1))  ; KBASE (Km == Kl)
+(defun cls-base (k) (if (member k '(:w :l :m :o)) 0 1))  ; KBASE (Km == Kl; :o, qbcl (ロ))
 
 ;;; ------------------------------------------------------------ emission
 ;;; A tiny backward-emit reproduction: EMIT pushes onto *emitted*, so

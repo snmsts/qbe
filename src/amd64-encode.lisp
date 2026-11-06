@@ -492,7 +492,7 @@ qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
 (defun enc-ins (e i)
   (let ((op (ins-op i)))
     (cond
-      ((eq op :nop))
+      ((member op '(:nop :keepalive)))   ; keepalive: gcroots.lisp, emits nothing
       ((target-op op) (funcall (target-op-encode (target-op op)) e i)) ; target-ops.lisp
       ((eq op :call) (enc-call e i))
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))

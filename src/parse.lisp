@@ -332,6 +332,8 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
       (:word
        (values
         (cond ((string= (cdr tok) "w") :w) ((string= (cdr tok) "l") :l)
+              ;; not upstream (qbcl (ロ)): a Lisp object (gcroots.lisp)
+              ((string= (cdr tok) "o") :o)
               ((string= (cdr tok) "s") :s) ((string= (cdr tok) "d") :d)
               ((string= (cdr tok) "sb") :sb) ((string= (cdr tok) "ub") :ub)
               ((string= (cdr tok) "sh") :sh) ((string= (cdr tok) "uh") :uh)
@@ -344,7 +346,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
 
 (defun retclass->rettype (rc)
   (ecase rc
-    (:w :retw) (:l :retl) (:s :rets) (:d :retd)
+    (:w :retw) (:l :retl) (:s :rets) (:d :retd) (:o :retl)
     (:sb :retsb) (:ub :retub) (:sh :retsh) (:uh :retuh)
     (:c :retc) (:0 :ret0)))
 

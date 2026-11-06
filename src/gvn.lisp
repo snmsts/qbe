@@ -10,7 +10,7 @@
 (in-package #:qbe)
 
 ;;; class code + KWIDE (all.h: Kx=-1 Kw=0 Kl=1 Ks=2 Kd=3; parse.c Ke=-2 Km=Kl)
-(defun cls-code (k) (ecase k (:w 0) (:l 1) (:s 2) (:d 3) (:x -1) (:e -2) (:m 1)))
+(defun cls-code (k) (ecase k (:w 0) (:l 1) (:s 2) (:d 3) (:x -1) (:e -2) (:m 1) (:o 1)))
 (defun kwide (k) (= 1 (logand (cls-code k) 1)))
 
 (defun isconbits (r)
@@ -420,8 +420,14 @@
        (= 0 (cls-base (ins-cls i)))))
 
 (defun pinned-ins (i)
-  "gcm.c pinned(): optab pinned flag OR an integer div/rem."
-  (or (op-pinned (ins-op i)) (isdivwl i)))
+  "gcm.c pinned(): optab pinned flag OR an integer div/rem.  Not upstream
+(qbcl (ロ), gcroots.lisp): a cast that makes a word an object stays where it is
+written.  It tags a fresh allocation inside pseudo-atomic; sunk past pa_end,
+the object would be visible only as its untagged address, which the GC does
+not take as a root (GCM sank it past a second allocation's slow path, which
+can collect)."
+  (or (op-pinned (ins-op i)) (isdivwl i)
+      (and (eq (ins-op i) :cast) (eq (ins-cls i) :o))))
 
 ;;; gvn.c assoccon: reassociate `(x op c2) op c1` into `x op (c1 fold c2)` for
 ;;; an associative integer op (sub normalized to add), folding the two constants.

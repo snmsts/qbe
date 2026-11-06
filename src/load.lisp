@@ -211,6 +211,8 @@
       (let ((cls0 (tmp-cls r)))
         (cond
           ((or (eq cls0 cls) (and (eq cls :w) (eq cls0 :l))) r)
+          ;; not upstream (qbcl (ロ)): an object may be read as a word
+          ((and (member cls '(:w :l)) (eq cls0 :o)) r)
           ((< (if (kwide cls0) 1 0) (if (kwide cls) 1 0))
            (when (eq cls0 :s) (setf r (iins :w :cast r nil l)))
            (setf r (iins :l :extuw r nil l))

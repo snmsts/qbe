@@ -445,6 +445,8 @@
   '(:copy :add :sub :neg :mul :and :or :xor :xtest
     :stosi :dtosi :swtof :sltof :exts :truncd :cast
     :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc
+    ;; not upstream (qbcl (ロ)): emits nothing; its use keeps the base live
+    :keepalive
     ;; not upstream: amd64_sbcl's blkaddr (its target ops are declared:
     ;; target-ops.lisp)
     :blkaddr))

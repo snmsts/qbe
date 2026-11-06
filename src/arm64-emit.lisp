@@ -480,6 +480,8 @@ spill slots, and locals."
 (defun a64-backend-pipeline (fn)
   "Full arm64 backend (main.c func, T.cansel=0 -> NO ifconvert): abi0,
 SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
+  ;; not upstream (qbcl (ロ)): class `o` is amd64 only until the bank split (stage 3)
+  (when (gcr-has-o-p fn) (error "qbe: class o is not supported on arm64 yet: ~a" (fn-name fn)))
   (funcall (target-abi0 *target*) fn)
   (fill-cfg fn) (fill-use fn) (promote fn) (fill-use fn)
   (ssa fn) (fill-use fn)

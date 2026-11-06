@@ -25,7 +25,10 @@
     "alloc4" "alloc8" "alloc16"
     "vaarg" "vastart"
     "copy"
-    "dbgloc"))
+    "dbgloc"
+    ;; not upstream (qbcl (ロ)): `keepalive %obj` keeps a Lisp object live
+    ;; where a pointer derived from it is (gcroots.lisp); it emits nothing
+    "keepalive"))
 
 ;;; Token-level aliases the parser normalizes at parse time (parse.c parseline).
 ;;; alias-name -> final op keyword.
@@ -94,7 +97,9 @@ by an alias prints that alias."
 ;;; classes used by params/args/returns.
 (defun class-char (cls)
   "The ktoc[] character for a base class."
-  (ecase cls (:w #\w) (:l #\l) (:s #\s) (:d #\d)))
+  (ecase cls (:w #\w) (:l #\l) (:s #\s) (:d #\d)
+         ;; not upstream (qbcl (ロ)): a Lisp object, `l` on the machine (gcroots.lisp)
+         (:o #\o)))
 
 ;;; ------------------------------------------------------- op property table
 ;;; The `Op optab[]` of ops.h/all.h: per-opcode argument classes + the boolean
@@ -196,6 +201,7 @@ by an alias prints that alias."
     (:vastart (:m :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:copy (:w :l :s :d) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 0)
     (:dbgloc (:w :e :e :e) (:w :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:keepalive (:l :l :l :l) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
     (:nop (:x :x :x :x) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 0)
     (:addr (:m :m :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:blit0 (:m :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
@@ -322,7 +328,7 @@ pre-isel.)")
 (defun op-eqval     (op) (opdesc-eqval     (opdesc op)))   ; 0/1 value
 (defun op-pinned    (op) (opdesc-pinned    (opdesc op)))
 
-(defun cls-idx (cls) (ecase cls (:w 0) (:l 1) (:s 2) (:d 3)))
+(defun cls-idx (cls) (ecase cls (:w 0) (:l 1) (:s 2) (:d 3) (:o 1)))   ; :o reads l's row
 
 (defun argcls (op cls n)
   "Class of arg N (0/1) of an OP whose result class is CLS (mirrors argcls())."

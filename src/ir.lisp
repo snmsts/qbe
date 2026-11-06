@@ -131,7 +131,10 @@
   (hint-r -1)               ; preferred register, -1 = none
   (hint-w 0)                ; hint weight (loop level of last set)
   (hint-m 0)                ; bitmask of registers to avoid
-  (alias nil))              ; alias analysis (alias.c); filled by fill-alias
+  (alias nil)               ; alias analysis (alias.c); filled by fill-alias
+  ;; not upstream (qbcl (ロ)): the temp held a Lisp object (class `o`) before
+  ;; gcroots lowered it to `l` (gcroots.lisp).  Kept across fill-use.
+  (boxed nil))
 
 (defstruct (use-rec (:constructor make-use-rec (type bid payload)))
   type                       ; :phi :ins :jmp

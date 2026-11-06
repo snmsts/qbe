@@ -219,7 +219,7 @@
   "Emit one instruction (amd64/emit.c emitins), handling special cases."
   (let ((op (ins-op i)))
     (cond
-      ((eq op :nop))
+      ((member op '(:nop :keepalive)))   ; keepalive: gcroots.lisp, emits nothing
       ((target-op op)                    ; declared target ops (target-ops.lisp)
        (let ((emit (target-op-emit (target-op op))))
          (if (stringp emit) (be-emitf emit i e) (funcall emit i e))))
@@ -563,13 +563,18 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
 ;;; ------------------------------------------------------------ module driver
 (defun be-backend-pipeline (fn)
   "Full amd64 backend (mirrors main.c for T.cansel=1), through simpljmp."
-  (fill-cfg fn) (fill-use fn) (promote fn) (fill-use fn)
+  (fill-cfg fn) (fill-use fn)
+  ;; not upstream (qbcl (ロ)): class `o` as written, before copies go away
+  (when (gcr-has-o-p fn) (gcr-check-classes fn))
+  (promote fn) (fill-use fn)
   (ssa fn) (fill-use fn)
   (fill-alias fn) (loadopt fn) (fill-use fn) (fill-alias fn) (coalesce fn)
   (fill-use fn) (fill-dom fn)
   (gvn fn) (fill-cfg fn) (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
   (ifconvert fn) (fill-cfg fn) (fill-use fn) (fill-dom fn)
+  ;; not upstream (qbcl (ロ)): objects and derived pointers, `o` lowered to `l`
+  (gcroots fn)
   ;; abi1/isel through the target, as main.c's func() does -- amd64_sysv and
   ;; amd64_win share every other pass but differ here.
   (funcall (target-abi1 *target*) fn) (simpl fn) (fill-cfg fn) (fill-use fn)

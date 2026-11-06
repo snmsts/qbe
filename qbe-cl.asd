@@ -24,6 +24,7 @@
                              (:file "gcm")
                              (:file "load")
                              (:file "ifopt")
+                             (:file "gcroots")
                              (:file "amd64")
                              (:file "amd64-abi")
                              (:file "amd64-sbcl")
