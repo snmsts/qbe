@@ -536,7 +536,12 @@ are *mv-receive-bytes* (amd64-encode.lisp).")
     (format stream ".text~%.balign 16~%")
     (let ((pfx (be-sym-prefix (fn-name fn))))
       (when (fn-export fn) (format stream ".globl ~a~a~%" pfx (fn-name fn)))
-      (format stream "~a~a:~%~Cendbr64~%" pfx (fn-name fn) #\Tab))
+      ;; a `lisp` function has no endbr64: SBCL's own code has none, and its
+      ;; disassembler cannot decode it, which breaks every tool that walks
+      ;; code as instructions (editcore's ELF split, qbcl P3 elfcore.test)
+      (if (lisp-fn-p fn)
+          (format stream "~a~a:~%" pfx (fn-name fn))
+          (format stream "~a~a:~%~Cendbr64~%" pfx (fn-name fn) #\Tab)))
     ;; Win64 varargs: the four integer argument registers go into the shadow
     ;; space the CALLER reserved, i.e. above the return address -- so this has
     ;; to happen before the rbp frame is pushed, and the ABI pass has already

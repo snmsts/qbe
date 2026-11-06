@@ -803,7 +803,8 @@ not through enc-copy, which would pick the shorter movl."
 
 (defun enc-prologue (e es)
   (let ((fn (es-fn es)))
-    (e8 e #xf3) (e8 e #x0f) (e8 e #x1e) (e8 e #xfa)       ; endbr64
+    (unless (lisp-fn-p fn)                                ; no endbr64 in a Lisp function
+      (e8 e #xf3) (e8 e #x0f) (e8 e #x1e) (e8 e #xfa))    ; endbr64 (be-emit-fn)
     (when (lisp-fn-p fn)                                  ; Lisp frame (be-emit-fn)
       (enc-rm-mem e 0 (rbp-mem 8) 0 '(#x8f))              ; popq 8(%rbp)
       (enc-rm-mem e (hwid +rsp+) (rbp-mem (- (es-fsz es))) 1 '(#x8d))  ; leaq -fsz(%rbp), %rsp
