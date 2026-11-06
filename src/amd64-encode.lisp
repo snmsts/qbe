@@ -327,6 +327,13 @@ qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
       ((and (reg-p a0) (con-bits-p a1)) (enc-alu-imm e 7 (con-rawbits a1) a0 cls))
       ((and (reg-p a0) (mem-operand-p a1)) (enc-rm-mem e (rhw a0) a1 (wbit cls) '(#x39)))
       ((and (mem-operand-p a0) (reg-p a1)) (enc-rm-mem e (rhw a1) a0 (wbit cls) '(#x3b)))
+      ;; cmp $imm, mem (83 /7 ib, 81 /7 id): a spilled operand compared with
+      ;; a constant (qbcl P3: char= against #\Nul with 16 arguments)
+      ((and (con-bits-p a0) (mem-operand-p a1))
+       (let ((imm (con-rawbits a0)))
+         (if (<= -128 imm 127)
+             (progn (enc-rm-mem e 7 a1 (wbit cls) '(#x83) :tail 1) (e8 e (logand imm #xff)))
+             (progn (enc-rm-mem e 7 a1 (wbit cls) '(#x81) :tail 4) (e32 e imm)))))
       (t (error "enc: TODO cmp ~s ~s" a0 a1)))))
 
 ;;; condition-suffix -> setcc/jcc opcode low nibble.

@@ -324,6 +324,387 @@ export lisp function l $sinktail(l %x) {
   %r =l call lisp tail $id(l %v)
   ret %r
 }
+# a w flag spilled under register pressure, then tested by jnz: `cmp $0,
+# slot`, which the encoder lacked.  qbcl P3's IL for a 16-argument
+# (char< c0 ... cf) as translated (its error traps, qbcl ops, made into rets of the same values);
+# that component fell back to stock with enc: TODO cmp.  Compiled (and
+# encoded) only.
+export lisp function l $cmpslot(l %p0, l %p1, l %p2, l %p3, l %p4, l %p5, l %p6, l %p7, l %p8, l %p9, l %p10, l %p11, l %p12, l %p13, l %p14, l %p15) {
+@b51
+  %argc =l lispargc
+  %nilv =l nil
+  %vlo1 =w csltl %argc, 32
+  %vhi1 =w csgtl %argc, 32
+  %vbad1 =w or %vlo1, %vhi1
+  jnz %vbad1, @argerr, @b51_v1
+@b51_v1
+  %t19 =l copy %p0
+  %t20 =l copy %p1
+  %t21 =l copy %p2
+  %t22 =l copy %p3
+  %t23 =l copy %p4
+  %t24 =l copy %p5
+  %t25 =l copy %p6
+  %t26 =l copy %p7
+  %t27 =l copy %p8
+  %t28 =l copy %p9
+  %t29 =l copy %p10
+  %t30 =l copy %p11
+  %t31 =l copy %p12
+  %t32 =l copy %p13
+  %t33 =l copy %p14
+  %t34 =l copy %p15
+  %ti2_1 =l and %t19, 255
+  %tic2_1 =w ceql %ti2_1, 81
+  jnz %tic2_1, @tty2, @tt2_1
+@tt2_1
+  jmp @ttn2
+@tty2
+  %c19 =w copy 1
+  jmp @ttj2
+@ttn2
+  %c19 =w copy 0
+@ttj2
+  jnz %c19, @b50, @b0
+@b50
+  %ti3_1 =l and %t20, 255
+  %tic3_1 =w ceql %ti3_1, 81
+  jnz %tic3_1, @tty3, @tt3_1
+@tt3_1
+  jmp @ttn3
+@tty3
+  %c20 =w copy 1
+  jmp @ttj3
+@ttn3
+  %c20 =w copy 0
+@ttj3
+  jnz %c20, @b49, @b1
+@b49
+  %ti4_1 =l and %t21, 255
+  %tic4_1 =w ceql %ti4_1, 81
+  jnz %tic4_1, @tty4, @tt4_1
+@tt4_1
+  jmp @ttn4
+@tty4
+  %c21 =w copy 1
+  jmp @ttj4
+@ttn4
+  %c21 =w copy 0
+@ttj4
+  jnz %c21, @b48, @b2
+@b48
+  %ti5_1 =l and %t22, 255
+  %tic5_1 =w ceql %ti5_1, 81
+  jnz %tic5_1, @tty5, @tt5_1
+@tt5_1
+  jmp @ttn5
+@tty5
+  %c22 =w copy 1
+  jmp @ttj5
+@ttn5
+  %c22 =w copy 0
+@ttj5
+  jnz %c22, @b47, @b3
+@b47
+  %ti6_1 =l and %t23, 255
+  %tic6_1 =w ceql %ti6_1, 81
+  jnz %tic6_1, @tty6, @tt6_1
+@tt6_1
+  jmp @ttn6
+@tty6
+  %c23 =w copy 1
+  jmp @ttj6
+@ttn6
+  %c23 =w copy 0
+@ttj6
+  jnz %c23, @b46, @b4
+@b46
+  %ti7_1 =l and %t24, 255
+  %tic7_1 =w ceql %ti7_1, 81
+  jnz %tic7_1, @tty7, @tt7_1
+@tt7_1
+  jmp @ttn7
+@tty7
+  %c24 =w copy 1
+  jmp @ttj7
+@ttn7
+  %c24 =w copy 0
+@ttj7
+  jnz %c24, @b45, @b5
+@b45
+  %ti8_1 =l and %t25, 255
+  %tic8_1 =w ceql %ti8_1, 81
+  jnz %tic8_1, @tty8, @tt8_1
+@tt8_1
+  jmp @ttn8
+@tty8
+  %c25 =w copy 1
+  jmp @ttj8
+@ttn8
+  %c25 =w copy 0
+@ttj8
+  jnz %c25, @b44, @b6
+@b44
+  %ti9_1 =l and %t26, 255
+  %tic9_1 =w ceql %ti9_1, 81
+  jnz %tic9_1, @tty9, @tt9_1
+@tt9_1
+  jmp @ttn9
+@tty9
+  %c26 =w copy 1
+  jmp @ttj9
+@ttn9
+  %c26 =w copy 0
+@ttj9
+  jnz %c26, @b43, @b7
+@b43
+  %ti10_1 =l and %t27, 255
+  %tic10_1 =w ceql %ti10_1, 81
+  jnz %tic10_1, @tty10, @tt10_1
+@tt10_1
+  jmp @ttn10
+@tty10
+  %c27 =w copy 1
+  jmp @ttj10
+@ttn10
+  %c27 =w copy 0
+@ttj10
+  jnz %c27, @b42, @b8
+@b42
+  %ti11_1 =l and %t28, 255
+  %tic11_1 =w ceql %ti11_1, 81
+  jnz %tic11_1, @tty11, @tt11_1
+@tt11_1
+  jmp @ttn11
+@tty11
+  %c28 =w copy 1
+  jmp @ttj11
+@ttn11
+  %c28 =w copy 0
+@ttj11
+  jnz %c28, @b41, @b9
+@b41
+  %ti12_1 =l and %t29, 255
+  %tic12_1 =w ceql %ti12_1, 81
+  jnz %tic12_1, @tty12, @tt12_1
+@tt12_1
+  jmp @ttn12
+@tty12
+  %c29 =w copy 1
+  jmp @ttj12
+@ttn12
+  %c29 =w copy 0
+@ttj12
+  jnz %c29, @b40, @b10
+@b40
+  %ti13_1 =l and %t30, 255
+  %tic13_1 =w ceql %ti13_1, 81
+  jnz %tic13_1, @tty13, @tt13_1
+@tt13_1
+  jmp @ttn13
+@tty13
+  %c30 =w copy 1
+  jmp @ttj13
+@ttn13
+  %c30 =w copy 0
+@ttj13
+  jnz %c30, @b39, @b11
+@b39
+  %ti14_1 =l and %t31, 255
+  %tic14_1 =w ceql %ti14_1, 81
+  jnz %tic14_1, @tty14, @tt14_1
+@tt14_1
+  jmp @ttn14
+@tty14
+  %c31 =w copy 1
+  jmp @ttj14
+@ttn14
+  %c31 =w copy 0
+@ttj14
+  jnz %c31, @b38, @b12
+@b38
+  %ti15_1 =l and %t32, 255
+  %tic15_1 =w ceql %ti15_1, 81
+  jnz %tic15_1, @tty15, @tt15_1
+@tt15_1
+  jmp @ttn15
+@tty15
+  %c32 =w copy 1
+  jmp @ttj15
+@ttn15
+  %c32 =w copy 0
+@ttj15
+  jnz %c32, @b37, @b13
+@b37
+  %ti16_1 =l and %t33, 255
+  %tic16_1 =w ceql %ti16_1, 81
+  jnz %tic16_1, @tty16, @tt16_1
+@tt16_1
+  jmp @ttn16
+@tty16
+  %c33 =w copy 1
+  jmp @ttj16
+@ttn16
+  %c33 =w copy 0
+@ttj16
+  jnz %c33, @b36, @b14
+@b36
+  %ti17_1 =l and %t34, 255
+  %tic17_1 =w ceql %ti17_1, 81
+  jnz %tic17_1, @tty17, @tt17_1
+@tt17_1
+  jmp @ttn17
+@tty17
+  %c34 =w copy 1
+  jmp @ttj17
+@ttn17
+  %c34 =w copy 0
+@ttj17
+  jnz %c34, @b35, @b15
+@b35
+  %t126 =l copy %t19
+  %t72 =l shr %t126, 8
+  %t128 =l copy %t20
+  %t74 =l shr %t128, 8
+  %t130 =l copy %t21
+  %t76 =l shr %t130, 8
+  %t132 =l copy %t22
+  %t78 =l shr %t132, 8
+  %t134 =l copy %t23
+  %t80 =l shr %t134, 8
+  %t136 =l copy %t24
+  %t82 =l shr %t136, 8
+  %t138 =l copy %t25
+  %t84 =l shr %t138, 8
+  %t140 =l copy %t26
+  %t86 =l shr %t140, 8
+  %t142 =l copy %t27
+  %t88 =l shr %t142, 8
+  %t144 =l copy %t28
+  %t90 =l shr %t144, 8
+  %t146 =l copy %t29
+  %t92 =l shr %t146, 8
+  jmp @b34
+@b34
+  %t148 =l copy %t30
+  %t94 =l shr %t148, 8
+  %t150 =l copy %t31
+  %t96 =l shr %t150, 8
+  %t152 =l copy %t32
+  %t98 =l shr %t152, 8
+  %t154 =l copy %t33
+  %t100 =l shr %t154, 8
+  %t156 =l copy %t34
+  %t102 =l shr %t156, 8
+  %t3 =l copy %t72
+  %t4 =l copy %t74
+  %t5 =l copy %t76
+  %t6 =l copy %t78
+  %t7 =l copy %t80
+  %t8 =l copy %t82
+  %t9 =l copy %t84
+  %t10 =l copy %t86
+  %t11 =l copy %t88
+  %t12 =l copy %t90
+  %t13 =l copy %t92
+  %t14 =l copy %t94
+  %t15 =l copy %t96
+  %t16 =l copy %t98
+  %t17 =l copy %t100
+  %t18 =l copy %t102
+  jmp @b33
+@b15
+  ret %t34
+@b14
+  ret %t33
+@b13
+  ret %t32
+@b12
+  ret %t31
+@b11
+  ret %t30
+@b10
+  ret %t29
+@b9
+  ret %t28
+@b8
+  ret %t27
+@b7
+  ret %t26
+@b6
+  ret %t25
+@b5
+  ret %t24
+@b4
+  ret %t23
+@b3
+  ret %t22
+@b2
+  ret %t21
+@b1
+  ret %t20
+@b0
+  ret %t19
+@b33
+  %t120.th =l thread
+  %t120.a =l add %t120.th, 16
+  %t120 =l load %t120.a
+  %c3 =w cultw %t3, %t4
+  jnz %c3, @b32, @b17
+@b17
+  %t35 =l copy %nilv
+  jmp @b16
+@b16
+  %t123 =l copy %t35
+  ret %t123
+@b32
+  %c4 =w cultw %t4, %t5
+  jnz %c4, @b31, @b17
+@b31
+  %c5 =w cultw %t5, %t6
+  jnz %c5, @b30, @b17
+@b30
+  %c6 =w cultw %t6, %t7
+  jnz %c6, @b29, @b17
+@b29
+  %c7 =w cultw %t7, %t8
+  jnz %c7, @b28, @b17
+@b28
+  %c8 =w cultw %t8, %t9
+  jnz %c8, @b27, @b17
+@b27
+  %c9 =w cultw %t9, %t10
+  jnz %c9, @b26, @b17
+@b26
+  %c10 =w cultw %t10, %t11
+  jnz %c10, @b25, @b17
+@b25
+  %c11 =w cultw %t11, %t12
+  jnz %c11, @b24, @b17
+@b24
+  %c12 =w cultw %t12, %t13
+  jnz %c12, @b23, @b17
+@b23
+  %c13 =w cultw %t13, %t14
+  jnz %c13, @b22, @b17
+@b22
+  %c14 =w cultw %t14, %t15
+  jnz %c14, @b21, @b17
+@b21
+  %c15 =w cultw %t15, %t16
+  jnz %c15, @b20, @b17
+@b20
+  %c16 =w cultw %t16, %t17
+  jnz %c16, @b19, @b17
+@b19
+  %c17 =w cultw %t17, %t18
+  jnz %c17, @b18, @b17
+@b18
+  %t35 =l copy 90159954525983
+  jmp @b16
+@argerr
+  ret %argc
+}
 # a million self tail calls, each passing two stack arguments
 export lisp function l $loop5(l %n, l %a, l %b, l %c, l %acc) {
 @start
