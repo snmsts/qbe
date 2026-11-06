@@ -468,6 +468,7 @@
 
 (defparameter *lisp-only-ops*
   '(:lispval :lispcount :lispargc :lispsetval :lispsetcount
+    :lispmvstart :lispsetreg :lispretasm
     :blkaddr :nlxstart :nlxcount)
   "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
 
@@ -494,7 +495,7 @@ checked first, against their own targets (target-op-check)."
   (unless (lisp-target-p)
     (when (or (lisp-fn-p fn)
               (some (lambda (b) (some (lambda (i) (or (and (eq (ins-op i) :call)
-                                                           (member (ins-arg1 i) '(:lisp :lisp-tail)))
+                                                           (member (ins-arg1 i) '(:lisp :lisp-tail :lisp-mv)))
                                                       (member (ins-op i) *lisp-only-ops*)))
                                       (blk-ins b)))
                     (fn-blocks fn)))
@@ -522,18 +523,20 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
     ;; the accumulated struct-return pad allocs land at its head.
     (let* ((blocks (fn-blocks fn)) (start (car blocks)))
       (dolist (b (append (cdr blocks) (list start)))
-        (let ((*emitted* nil) (vec (coerce (blk-ins b) 'vector)) (setvals '()) (setcount nil))
+        (let ((*emitted* nil) (vec (coerce (blk-ins b) 'vector)) (setvals '()) (setcount nil)
+              (setregs '()) (retasm nil))
           (when (lisp-target-p)
-            (multiple-value-setq (vec setvals setcount) (lisp-prepare-block vec lispfn)))
+            (multiple-value-setq (vec setvals setcount setregs retasm) (lisp-prepare-block vec lispfn)))
           (cond
             ;; `call lisp tail` + `ret` of its result: the block ends in a jump
             ((and lispfn (lisp-tail-call-p vec b))
-             (when (or setvals setcount) (lisp-unsupported "lispsetval/count before a tail call"))
+             (when (or setvals setcount setregs retasm)
+               (lisp-unsupported "lispsetval/count/reg or lispretasm before a tail call"))
              (let* ((k (1- (length vec))) (i0 k))
                (loop while (and (> i0 0) (arg-op-p (ins-op (aref vec (1- i0))))) do (decf i0))
                (sel-tail-lisp b fn (coerce (subseq vec i0 k) 'list) (aref vec k))
                (setf vec (subseq vec 0 i0))))
-            (lispfn (sel-ret-lisp b fn setvals setcount))
+            (lispfn (sel-ret-lisp b fn setvals setcount setregs retasm))
             (t (sel-ret b fn)))
           (loop with k = (length vec) while (> k 0) do
             (decf k)
@@ -544,11 +547,11 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
                    (loop while (and (> i0 0) (arg-op-p (ins-op (aref vec (1- i0))))) do (decf i0))
                    (when (eq (ins-arg1 i) :lisp-tail)
                      (lisp-unsupported "call lisp tail not in tail position (it must be followed by ret of its result)"))
-                   (if (eq (ins-arg1 i) :lisp)
+                   (if (member (ins-arg1 i) '(:lisp :lisp-mv))
                        (sel-call-lisp fn (coerce (subseq vec i0 k) 'list) i)
                        (sel-call fn (coerce (subseq vec i0 k) 'list) i))
                    (setf k i0)))
-                ((member (ins-op i) '(:lispval :lispcount)) (sel-lispres i))
+                ((member (ins-op i) '(:lispval :lispcount :lispmvstart)) (sel-lispres i))
                 ((eq (ins-op i) :vastart) (sel-vastart fn *abi-fa* (ins-arg0 i)))
                 ((eq (ins-op i) :vaarg) (sel-vaarg fn b i))
                 (t (push i *emitted*)))))

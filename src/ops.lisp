@@ -51,6 +51,9 @@
     ("lispargc" . :lispargc)
     ("lispsetval" . :lispsetval)
     ("lispsetcount" . :lispsetcount)
+    ("lispmvstart" . :lispmvstart)
+    ("lispsetreg" . :lispsetreg)
+    ("lispretasm" . :lispretasm)
     ;; amd64_sbcl: what an unwinder hands a jump-in entry (qbcl #18 decision 4)
     ("nlxstart" . :nlxstart)
     ("nlxcount" . :nlxcount)
@@ -260,6 +263,15 @@ by an alias prints that alias."
     (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetcount (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; qbcl #14: `%s =l lispmvstart %call` makes the call receive unknown
+    ;; values and reads where they start (RBX; the count is `lispcount`);
+    ;; `lispsetreg R, %v` loads register R (an amd64_sbcl register number) and
+    ;; `lispretasm DISP` makes the block's ret a jump to the SBCL assembly
+    ;; routine whose NIL-relative cell is at DISP (return-multiple,
+    ;; tail-call-variable, unwind), reading the registers lispsetreg loaded.
+    (:lispmvstart  (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:lispsetreg   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    (:lispretasm   (:l :e :e :e) (:x :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; amd64_sbcl: `%s =l nlxstart` / `%n =l nlxcount` at the head of a jump-in
     ;; entry read what the unwinder passed (SBCL: start of the values in RBX,
     ;; their count in RCX).  Pinned: abi1 turns them into copies right after

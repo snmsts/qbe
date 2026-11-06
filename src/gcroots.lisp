@@ -223,7 +223,7 @@ use as one) or of a declared target op."
                 (gcr-fail fn "the derived pointer ~a is stored" (tmp-name (ins-arg0 i))))
               (when (and (eq op :mkobj) (tainted (ins-arg0 i)))
                 (gcr-fail fn "the derived pointer ~a is made an object" (tmp-name (ins-arg0 i))))
-              (when (and (eq op :lispsetval) (tainted (ins-arg1 i)))   ; lispsetval N, %v
+              (when (and (member op '(:lispsetval :lispsetreg)) (tainted (ins-arg1 i)))   ; lispsetval N, %v
                 (gcr-fail fn "the derived pointer ~a is returned" (tmp-name (ins-arg1 i))))
               (when (and (eq op :call) (eq (ins-arg1 i) :lisp-tail)
                          (loop for a in prev while (arg-op-p (ins-op a))
@@ -285,7 +285,7 @@ use as one) or of a declared target op."
                                (setf at (or (position :call ins :key #'ins-op :start k) k)))
                              (when (eq (ins-op i) :call) (setf at k))
                              (loop while (and (< (1+ at) (length ins))
-                                              (member (ins-op (aref ins (1+ at))) '(:lispval :lispcount :blit1)))
+                                              (member (ins-op (aref ins (1+ at))) '(:lispval :lispcount :lispmvstart :blit1)))
                                    do (incf at))
                              (need (ins-arg0 i) at) (need (ins-arg1 i) at)))
                   (when (kept (blk-jmp-arg b)) (need (blk-jmp-arg b) (1- (length ins)))))

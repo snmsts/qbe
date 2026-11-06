@@ -37,13 +37,27 @@
 ;;;   bits 8-9    (return) how CF is set: 0 clc, 1 stc, 2 from RCX at run time
 ;;;   bit 12      (call) RAX carries the function object (env)
 ;;;   bit 14      (call) the clobber at a jump-in entry: emits nothing (qbcl #18)
+;;;   bit 11      (call) receive unknown values (qbcl #14): SBCL's
+;;;               receive-unknown-values sequence follows the call; RBX = start,
+;;;               RCX = count (fixnum), the values at [RBX-8], [RBX-16], ...
+;;;   bit 10      (return) leave by jumping to an SBCL assembly routine
+;;;               (`lispretasm`): bits 16-31 the GPRs it reads (`lispsetreg`),
+;;;               bits 32-63 its NIL-relative displacement; no `leave`
 (defconstant +lisp-call-bit+ 13)
+(defconstant +lisp-mvrecv-bit+ 11)
+(defconstant +lisp-asmjmp-bit+ 10)
 (defconstant +lisp-nlx-bit+ 14)
 (defconstant +lisp-newfp-reg+ +r11+
   "Register that carries the callee's frame pointer into the call instruction,
 which moves it to rbp only then: setting rbp any earlier would break the
 caller's rbp-relative spill reloads that the allocator places before the call.")
 (defparameter *lisp-arg-regs* (vector +rdi+ +rsi+ +rdx+))
+;;; Where an unknown-values call leaves (start count) once the receive
+;;; sequence has run: SBCL x86-64's RBX/RCX (call.lisp receive-unknown-values,
+;;; the not-tls-based-mv-return way).  A target description item, as
+;;; *lisp-nlx-entry-regs* (qbcl docs/portability-audit.md, pattern 1).
+(defparameter *lisp-mv-regs* (list +rbx+ +rcx+)
+  "Registers holding (start count) after an unknown-values Lisp call.")
 (defconstant +lisp-nregargs+ 3)
 
 (defun lisp-mask-p (mask) (logbitp +lisp-call-bit+ mask))
@@ -55,6 +69,22 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 (defun lisp-mask-tail-p (mask) (and (lisp-mask-p mask) (logbitp 6 mask)))
 
 (defun lisp-mask-nlx-p (mask) (and (lisp-mask-p mask) (logbitp +lisp-nlx-bit+ mask)))
+
+(defun lisp-mask-mvrecv-p (mask) (and (lisp-mask-p mask) (logbitp +lisp-mvrecv-bit+ mask)))
+
+(defun lisp-mask-asmjmp-p (mask) (and (lisp-mask-p mask) (logbitp +lisp-asmjmp-bit+ mask)))
+
+(defun asmjmp-mask (regs disp)
+  "Return mask for a `lispretasm DISP` block reading the GPRs REGS."
+  (logior (ash 1 +lisp-call-bit+) (ash 1 +lisp-asmjmp-bit+)
+          (ash (reduce (lambda (m r) (logior m (ash 1 r))) regs :initial-value 0) 16)
+          (ash (ldb (byte 32 0) disp) 32)))
+
+(defun asmjmp-regs (mask)
+  (loop for r from 1 to 16 when (logbitp (+ 16 r) mask) collect r))
+
+(defun asmjmp-disp (mask)
+  (let ((d (ldb (byte 32 32) mask))) (if (logbitp 31 d) (- d (ash 1 32)) d)))
 
 (defun nlx-entry-call-p (i)
   "Is I the pseudo-call that opens a jump-in entry (it emits no code)?"
@@ -98,6 +128,8 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
   (cond
     ((asmcall-mask-p mask)
      (if (asmcall-cc mask) (values (list +rax+) 1 0) (values (list +rdi+) 1 0)))
+    ;; a return through an assembly routine: what `lispsetreg` loaded
+    ((lisp-mask-asmjmp-p mask) (let ((r (asmjmp-regs mask))) (values r (length r) 0)))
     ;; a jump-in entry's pseudo-call defines what the unwinder passes
     ;; (*lisp-nlx-entry-regs*); the copies after it read them (`nlxstart`,
     ;; `nlxcount`), or a dummy copy does -- spill and rega key a call's
@@ -111,6 +143,8 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
      (let ((regs (list +rcx+))
            (n (if (logbitp 7 mask) 3 (logand mask 3))))
        (dotimes (j n) (push (aref *lisp-arg-regs* j) regs))
+       ;; an unknown-values call also hands back the start of the values
+       (when (logbitp +lisp-mvrecv-bit+ mask) (push (first *lisp-mv-regs*) regs))
        (values regs (length regs) 0)))
     (t (amd64-retregs mask))))
 
@@ -194,14 +228,24 @@ ARGCS are the function's `lispargc` instructions: copies out of RCX."
             (dotimes (j nreg m) (setf m (logior m (ash 1 (aref *lisp-arg-regs* j)))))))
     0))
 
-(defun sel-ret-lisp (b fn setvals setcount)
+(defun sel-ret-lisp (b fn setvals setcount &optional setregs retasm)
   "Lower a Lisp function's return.  RDI = the `ret` value, RSI/RDX = values 1/2
 from `lispsetval`, RCX = the `lispsetcount` value (a fixnum), or fixnum 1 when
 there is none.  CF is set from the count in the epilogue: statically if it is a
-constant, from RCX otherwise.  Values 3 and up are the IL's own business
-(thread->mv_return_values, through `thread`)."
+constant, from RCX otherwise.  Values 3 and up go through SBCL's
+return-multiple routine: the IL ends the block with `lispretasm DISP` and loads
+the routine's registers with `lispsetreg` (qbcl #14); the epilogue is then a
+jump to the routine, which takes the frame down itself."
   (let ((j (blk-jmp-type b)))
     (when (isret-jmp j)
+      (when retasm
+        (unless (eq j :ret0) (lisp-unsupported "lispretasm with a returned value"))
+        (when (or setvals setcount) (lisp-unsupported "lispretasm with lispsetval/lispsetcount"))
+        (dolist (sr setregs)
+          (emit :copy :l (rg (car sr)) (cdr sr) nil))
+        (setf (blk-jmp-arg b) (make-call-ref (asmjmp-mask (mapcar #'car setregs) retasm)))
+        (return-from sel-ret-lisp))
+      (when setregs (lisp-unsupported "lispsetreg without lispretasm"))
       (unless (or (eq j :retl) (and (eq j :ret0) setcount))
         (lisp-unsupported (format nil "Lisp return ~a" j)))
       (when (and setvals (null setcount))
@@ -220,43 +264,59 @@ constant, from RCX otherwise.  Values 3 and up are the IL's own business
         (setf (blk-jmp-arg b) (make-call-ref (lisp-mask :nvals nvals :cf cf)))))))
 
 (defun sel-lispres (i)
-  "`%v =l lispval %call, N` / `%n =l lispcount %call`, already moved next to
-their call by lisp-prepare-block: copies out of RSI/RDX / RCX."
+  "`%v =l lispval %call, N` / `%n =l lispcount %call` / `%s =l lispmvstart
+%call`, already moved next to their call by lisp-prepare-block: copies out of
+RSI/RDX / RCX / RBX (*lisp-mv-regs*)."
   (emit :copy :l (ins-to i)
-        (rg (if (eq (ins-op i) :lispcount)
-                +rcx+
-                (let ((n (and (con-p (ins-arg1 i)) (con-value (ins-arg1 i)))))
-                  (unless (member n '(1 2))
-                    (lisp-unsupported "lispval index other than 1 or 2"))
-                  (aref *lisp-arg-regs* n))))
+        (rg (case (ins-op i)
+              (:lispcount +rcx+)
+              (:lispmvstart (first *lisp-mv-regs*))
+              (t (let ((n (and (con-p (ins-arg1 i)) (con-value (ins-arg1 i)))))
+                   (unless (member n '(1 2))
+                     (lisp-unsupported "lispval index other than 1 or 2"))
+                   (aref *lisp-arg-regs* n)))))
         nil))
 
 (defun lisp-prepare-block (vec lispfn)
-  "Before abi1 walks a block: move each `lispval`/`lispcount` to just after the
-call whose result it names (it depends only on that call, so moving it earlier
-is safe, and its registers are only valid right there), and pull out the
-`lispsetval`/`lispsetcount` that feed the block's return.
-Returns (values vec setvals setcount); setvals is ((index . value) ...)."
-  (let ((out '()) (pending '()) (setvals '()) (setcount nil))
+  "Before abi1 walks a block: move each `lispval`/`lispcount`/`lispmvstart` to
+just after the call whose result it names (it depends only on that call, so
+moving it earlier is safe, and its registers are only valid right there), and
+pull out the `lispsetval`/`lispsetcount`/`lispsetreg`/`lispretasm` that feed
+the block's return.  A call named by a `lispmvstart` receives unknown values:
+its mark becomes :lisp-mv (qbcl #14).
+Returns (values vec setvals setcount setregs retasm); setvals is
+((index . value) ...), setregs ((register . value) ...)."
+  (let ((out '()) (pending '()) (setvals '()) (setcount nil) (setregs '()) (retasm nil))
     (loop for i across vec do
       (case (ins-op i)
-        ((:lispval :lispcount) (push i pending))
+        ((:lispval :lispcount :lispmvstart) (push i pending))
         (:lispsetval
          (let ((n (and (con-p (ins-arg0 i)) (con-value (ins-arg0 i)))))
            (unless (member n '(1 2)) (lisp-unsupported "lispsetval index other than 1 or 2"))
            (push (cons n (ins-arg1 i)) setvals)))
         (:lispsetcount (setf setcount (ins-arg0 i)))
+        (:lispsetreg
+         (let ((r (and (con-p (ins-arg0 i)) (con-value (ins-arg0 i)))))
+           (unless (and (integerp r) (<= 1 r 16) (/= r +rsp+) (/= r +rbp+)
+                        (not (logbitp r *sbcl-rglob*)))
+             (lisp-unsupported (format nil "lispsetreg register ~s" r)))
+           (push (cons r (ins-arg1 i)) setregs)))
+        (:lispretasm
+         (unless (and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
+           (lisp-unsupported "lispretasm without a constant displacement"))
+         (setf retasm (con-value (ins-arg0 i))))
         (t (push i out))))
-    (when (and (not lispfn) (or setvals setcount))
-      (lisp-unsupported "lispsetval/lispsetcount outside a lisp function"))
+    (when (and (not lispfn) (or setvals setcount setregs retasm))
+      (lisp-unsupported "lispsetval/lispsetcount/lispsetreg/lispretasm outside a lisp function"))
     (setf out (nreverse out))
     (dolist (p pending)                 ; insert right after the defining call
-      (let ((pos (position-if (lambda (c) (and (eq (ins-op c) :call) (eq (ins-arg1 c) :lisp)
+      (let ((pos (position-if (lambda (c) (and (eq (ins-op c) :call) (member (ins-arg1 c) '(:lisp :lisp-mv))
                                                (ins-to c) (eq (ins-to c) (ins-arg0 p))))
                               out)))
-        (unless pos (lisp-unsupported "lispval/lispcount not naming a Lisp call in its block"))
+        (unless pos (lisp-unsupported "lispval/lispcount/lispmvstart not naming a Lisp call in its block"))
+        (when (eq (ins-op p) :lispmvstart) (setf (ins-arg1 (nth pos out)) :lisp-mv))
         (setf out (append (subseq out 0 (1+ pos)) (list p) (subseq out (1+ pos))))))
-    (values (coerce out 'vector) setvals setcount)))
+    (values (coerce out 'vector) setvals setcount (nreverse setregs) retasm)))
 
 (defun sel-call-lisp (fn args call)
   "Lower a Lisp call.  Program order of what is emitted:
@@ -284,7 +344,9 @@ Returns (values vec setvals setcount); setvals is ((index . value) ...)."
       ;; the result is unused): rega's dopm keys off the copy after a call
       (emit :copy :l (ins-to call) (rg +rdi+) nil)
       (emit :call :l nil (ins-arg0 call)
-            (make-call-ref (lisp-mask :nreg nreg :env env :newfp t)))
+            (make-call-ref (logior (lisp-mask :nreg nreg :env env :newfp t)
+                                   (if (eq (ins-arg1 call) :lisp-mv)
+                                       (ash 1 +lisp-mvrecv-bit+) 0))))
       (when env (emit :copy :l (rg +rax+) env nil))
       (emit :copy :l (rg +rcx+) (getcon (* 2 n) fn) nil)
       (loop for j from (1- nreg) downto 0

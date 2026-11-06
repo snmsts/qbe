@@ -548,6 +548,14 @@ qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
       ((gethash op *flag-op-code*) (enc-flag e i))
       (t (error "enc: TODO op ~s (cls ~s)" op (ins-cls i))))))
 
+;;; *mv-receive-text* (amd64-emit.lisp) as `as` encodes it: fixed registers
+;;; and short jumps, so the bytes never vary.
+(defparameter *mv-receive-bytes*
+  (coerce '(#x72 #x0b  #x48 #x89 #xe3  #x57  #xb9 #x02 #x00 #x00 #x00  #xeb #x19
+            #x83 #xf9 #x06  #x7f #x08  #x89 #xc8  #xc1 #xe0 #x02  #x48 #x29 #xc4
+            #x48 #x89 #x7b #xf8  #x48 #x89 #x73 #xf0  #x48 #x89 #x53 #xe8)
+          '(vector (unsigned-byte 8))))
+
 ;;; ---- calls (be-emit-call) ------------------------------------------------
 ;;; callq sym -> E8 rel32 (field 0) + a PLT32 fixup; solder patches it, resolving
 ;;; internal symbols directly and externs through a stub.  Reg call = FF /2.
@@ -576,6 +584,10 @@ qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
        (maybe-rex e 0 0 0 (ash (rhw a0) -3))
        (e8 e #xff) (e8 e (modrm 3 2 (rhw a0))))
       (t (error "enc: invalid call argument ~s" a0)))
+    ;; the receive sequence after an unknown-values call (be-emit-call)
+    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-mvrecv-p (call-ref-val (ins-arg1 i))))
+      (loop for byte across *mv-receive-bytes* do (e8 e byte))
+      (return-from enc-call))
     ;; cmovcq %rbx, %rsp after a Lisp call (be-emit-call): REX.W 0F 42 /r
     (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
       (let ((reg (hwid +rsp+)) (rm (hwid +rbx+)))
@@ -665,6 +677,10 @@ not through enc-copy, which would pick the shorter movl."
 (defun enc-epilogue (e es &optional retref)
   (let ((fn (es-fn es)))
     ;; Lisp convention (be-emit-epilogue): no callee-saves; CF from the mask
+    (when (and (lisp-fn-p fn) retref (lisp-mask-asmjmp-p (call-ref-val retref)))
+      (e8 e #x41) (e8 e #xff) (e8 e (modrm 2 4 4)) (e8 e #x24)    ; jmpq *disp32(%r12)
+      (e32 e (ldb (byte 32 0) (asmjmp-disp (call-ref-val retref))))
+      (return-from enc-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
       (enc-rm-mem e 6 (rbp-mem 8) 0 '(#xff))                     ; pushq 8(%rbp)
       (maybe-rex e 0 0 0 1) (e8 e #xff) (e8 e (modrm 3 4 (logand (hwid +r11+) 7))) ; jmpq *%r11

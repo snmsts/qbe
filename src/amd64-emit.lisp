@@ -367,6 +367,13 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
            (es-out e "~Cmovq ~a@gotpcrel(%rip), %~a~%" #\Tab sym rn)
            t))))))
 
+(defparameter *mv-receive-text*
+  '("jc 1f" "movq %rsp, %rbx" "pushq %rdi" "movl $2, %ecx" "jmp 3f"
+    "1: cmpl $6, %ecx" "jg 2f" "movl %ecx, %eax" "shll $2, %eax" "subq %rax, %rsp"
+    "2: movq %rdi, -8(%rbx)" "movq %rsi, -16(%rbx)" "movq %rdx, -24(%rbx)" "3:")
+  "The receive sequence after an unknown-values call (be-emit-call); its bytes
+are *mv-receive-bytes* (amd64-encode.lisp).")
+
 (defun be-emit-call (i e)
   (when (nlx-entry-call-p i) (return-from be-emit-call))   ; emits nothing
   (when (asmcall-p i)                    ; SBCL assembly routine (amd64-sbcl.lisp)
@@ -403,7 +410,16 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
     ;; reset RSP there, as SBCL's single-value callers do (default-unknown-
     ;; values, x86-64/call.lisp).  Without it each such call leaks stack.
     (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
-      (es-out e "~Ccmovcq %rbx, %rsp~%" #\Tab))))
+      (if (lisp-mask-mvrecv-p (call-ref-val (ins-arg1 i)))
+          ;; an unknown-values call (qbcl #14): SBCL's receive-unknown-values
+          ;; (x86-64/call.lisp, not tls-based-mv-return) -- one value (CF
+          ;; clear) is pushed; 0-3 values (RSP = RBX, the frame burnt) get
+          ;; room below RBX; then the register values are stored there.
+          ;; After it: RBX = start, RCX = count, values at [RBX-8], ...,
+          ;; RSP = RBX - 8*count.
+          (dolist (l *mv-receive-text*) (es-out e "~C~a~%" #\Tab l))
+          (es-out e "~Ccmovcq %rbx, %rsp~%" #\Tab)))))
+
 
 (defun be-emit-swap (i e)
   (if (= (cls-base* (ins-cls i)) 0)
@@ -450,6 +466,11 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
     ;; tells a CF-reading caller (SBCL's own code) single (0) or multiple (1)
     ;; values; leave and ret keep the flags.  RCX holds the count as a fixnum,
     ;; and r11 is free here, so CF = (RCX != fixnum 1) is `neg (rcx - 2)`.
+    (when (and (lisp-fn-p fn) retref (lisp-mask-asmjmp-p (call-ref-val retref)))
+      ;; a return through an SBCL assembly routine (qbcl #14): it takes the
+      ;; frame down itself (return-multiple, tail-call-variable, unwind)
+      (format s "~Cjmpq *~d(%r12)~%" #\Tab (asmjmp-disp (call-ref-val retref)))
+      (return-from be-emit-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
       ;; a tail call (amd64-sbcl.lisp): the callee reuses this frame
       (format s "~Cpushq 8(%rbp)~%~Cjmpq *%r11~%" #\Tab #\Tab)

@@ -886,6 +886,112 @@ export lisp function l $protect(l %x) {
   nlxreturn
 }
 
+# unknown values on the stack (qbcl #14).  $mvn returns n values 100 ..
+# 100+n-1 the way SBCL's RETURN-MULTIPLE does: they go below rsp (value i at
+# [start-8(i+1)]) and the block jumps to the return-multiple routine through
+# its NIL-relative cell (`lispretasm`), RSI = start, RCX = count (`lispsetreg`).
+# Here the routine is mv_return_routine, the driver's copy of SBCL's
+# (assembly/x86-64/assem-rtns.lisp), and NIL (r12) points into fake_nil so
+# that its cell is at fake_nil+2048-1480.
+export lisp function $mvn(l %n) {
+@start
+  %st =l getsp
+  %b =l mul %n, 8
+  %p =l sub %st, %b
+  setsp %p
+  jmp @loop
+@loop
+  %i =l phi @start 0, @body %i1
+  %c =l csltl %i, %n
+  jnz %c, @body, @done
+@body
+  %v =l add %i, 100
+  %o =l mul %i, 8
+  %a0 =l sub %st, %o
+  %a =l sub %a0, 8
+  storel %v, %a
+  %i1 =l add %i, 1
+  jmp @loop
+@done
+  %cnt =l mul %n, 2
+  lispsetreg 4, %st
+  lispsetreg 2, %cnt
+  lispretasm -1480
+  ret
+}
+# the receiving side: `lispmvstart` makes the call run SBCL's
+# receive-unknown-values after it, so every count arrives the same way --
+# start in RBX, count in RCX, the values at [start-8(i+1)], rsp below them.
+# Returns sum + 1000 * (bytes the values took) + 1000000 * (rsp after
+# `setsp start` - rsp before the call), which must be 0.
+export lisp function l $mvsumf(l %fn, l %x) {
+@start
+  %sp0 =l getsp
+  %r =l call lisp %fn(env %fn, l %x)
+  %st =l lispmvstart %r
+  %ct =l lispcount %r
+  %k =l sar %ct, 1
+  jmp @loop
+@loop
+  %i =l phi @start 0, @body %i1
+  %s =l phi @start 0, @body %s1
+  %c =l csltl %i, %k
+  jnz %c, @body, @done
+@body
+  %o =l mul %i, 8
+  %a0 =l sub %st, %o
+  %a =l sub %a0, 8
+  %v =l load %a
+  %s1 =l add %s, %v
+  %i1 =l add %i, 1
+  jmp @loop
+@done
+  %sp1 =l getsp
+  %below =l sub %st, %sp1
+  setsp %st
+  %sp2 =l getsp
+  %d =l sub %sp2, %sp0
+  %d6 =l mul %d, 1000000
+  %b3 =l mul %below, 1000
+  %t =l add %s, %b3
+  %u =l add %t, %d6
+  ret %u
+}
+export lisp function l $mvtest(l %n) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  %r =l call lisp $mvsumf(l $mvn, l %n)
+  setnil %onil
+  ret %r
+}
+# many calls with values left on the stack: rsp must come back each time
+export lisp function l $mvmany(l %n) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  %s0 =l call $sp_now()
+  jmp @loop
+@loop
+  %i =l phi @start %n, @body %i1
+  %acc =l phi @start 0, @body %acc1
+  jnz %i, @body, @done
+@body
+  %r =l call lisp $mvsumf(l $mvn, l 7)
+  %acc1 =l add %acc, %r
+  %i1 =l sub %i, 1
+  jmp @loop
+@done
+  %s1 =l call $sp_now()
+  %d =l sub %s0, %s1
+  setnil %onil
+  %d6 =l mul %d, 1000000
+  %r2 =l add %acc, %d6
+  ret %r2
+}
+
 # a C call from Lisp code, and a walk of the rbp chain from C
 export lisp function l $deep(l %n) {
 @start
@@ -1013,6 +1119,59 @@ nlx_call:
 	popq %rbx
 	popq %rbp
 	ret
+
+# mv_return_routine: SBCL's return-multiple (assembly/x86-64/assem-rtns.lisp,
+# not tls-based-mv-return), with NIL = r12: RCX = count (fixnum), RSI = where
+# the values are ([rsi-8], [rsi-16], ...); the frame to return from is rbp's.
+	.globl mv_return_routine
+mv_return_routine:
+	cmpl $2, %ecx
+	je 1f
+	jb 0f
+	cmpl $6, %ecx
+	jb 4f
+	je 5f
+	leaq 16(%rbp), %rbx
+	movq %rcx, %rdx
+	movq 8(%rbp), %rax
+	movq 0(%rbp), %rbp
+	xorl %r9d, %r9d
+6:	subq $8, %r9
+	movq (%rsi,%r9), %r8
+	movq %r8, (%rbx,%r9)
+	subq $2, %rdx
+	jnz 6b
+	leaq (%rbx,%r9), %rsp
+	movq -8(%rbx), %rdi
+	movq -16(%rbx), %rsi
+	movq -24(%rbx), %rdx
+	stc
+	jmpq *%rax
+0:	leaq 16(%rbp), %rbx
+	movq %r12, %rdi
+	movq %r12, %rsi
+	movq %r12, %rdx
+	stc
+	leave
+	ret
+1:	movq -8(%rsi), %rdi
+	clc
+	leave
+	ret
+4:	leaq 16(%rbp), %rbx
+	movq -8(%rsi), %rdi
+	movq %r12, %rdx
+	movq -16(%rsi), %rsi
+	stc
+	leave
+	ret
+5:	leaq 16(%rbp), %rbx
+	movq -8(%rsi), %rdi
+	movq -24(%rsi), %rdx
+	movq -16(%rsi), %rsi
+	stc
+	leave
+	ret
 	.section .note.GNU-stack,\"\",@progbits
 ")
 
@@ -1029,7 +1188,9 @@ long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); ret
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(), dyncount(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
-  catcher(), catcher_mv(), protect();
+  catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany();
+extern void mv_return_routine(void);
+long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
 extern void nlx_jump_mv(long fp, void *pc, long start, long count);
 extern void nlx_call(long fp, void *pc, long block);
@@ -1129,6 +1290,16 @@ static void run_all(void) {
   check(\"tail call, 5 in 1 out\", call(call_from5, 10, 0, 0, 1), 14);
   check(\"tail call through a register\", call(tailreg, 5, 0, 0, 1), 105);
   check(\"a million tail calls with stack args\", call(loop5_start, 1000000, 0, 0, 1), 3000000);
+  /* unknown values on the stack (qbcl #14) */
+  fake_nil[(2048 - 1480) / 8] = (long)mv_return_routine;
+  check(\"mv: 0 values on the stack\", call(mvtest, 0, 0, 0, 1), 0);
+  check(\"mv: 1 value\", call(mvtest, 1, 0, 0, 1), 100 + 8000);
+  check(\"mv: 3 values\", call(mvtest, 3, 0, 0, 1), 303 + 24000);
+  check(\"mv: 4 values\", call(mvtest, 4, 0, 0, 1), 406 + 32000);
+  check(\"mv: 40 values\", call(mvtest, 40, 0, 0, 1), 4780 + 320000);
+  check(\"mv: receive 3 register values\", call(mvsumf, (long)three, 10, 0, 2), 33 + 24000);
+  check(\"mv: receive a single value\", call(mvsumf, (long)id, 42, 0, 2), 42 + 8000);
+  check(\"mv: 100000 receives keep rsp\", call(mvmany, 100000, 0, 0, 1), 100000L * (721 + 56000));
   /* non-local exits (qbcl #18) */
   nlx_mode = 0;
   check(\"nlx: no exit, normal return\", call(catcher, 5, 0, 0, 1), 5);
