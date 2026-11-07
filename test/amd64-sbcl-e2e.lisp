@@ -681,6 +681,29 @@ export lisp function l $bigslot(l %p0) {
 @argerr
   hlt
 }
+# UNDEF (a temp read where no definition reaches it) as an operand: %v is
+# defined only when %c is nonzero, and read only then, but SSA gives the other
+# path an UNDEF phi argument.  UNDEF was a constant kind that isel, the emitter
+# and the encoder rejected (qbcl P5 self-build measure, %FILE-ERROR: enc: TODO
+# copy rcx <- UNDEF); upstream it is con[0], the integer 0xdeaddead.
+export lisp function l $undefcopy(l %c, l %x) {
+@start
+  jnz %c, @a, @b
+@a
+  %v =l add %x, 1
+  jmp @j
+@b
+  jmp @j
+@j
+  %d =l add %x, 5
+  jnz %c, @use, @skip
+@use
+  %r =l call lisp $id(l %v)
+  %r2 =l add %r, %d
+  ret %r2
+@skip
+  ret %d
+}
 # imul with a spill-slot source under register pressure: `imulq -40(%rbp), %r15`,
 # which the encoder lacked (0F AF over memory).  A qbcl P3 component in
 # alieneval.lisp fell back to stock with enc: TODO.  Compiled (and encoded) only.
@@ -1538,7 +1561,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
-  pushcall(), pushmv();
+  pushcall(), pushmv(), undefcopy();
 extern void mv_return_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
@@ -1640,6 +1663,8 @@ static void run_all(void) {
   check(\"3 values received\", call(recv3, 10, 0, 0, 1), 10 + 11 + 12 + 6 + 10000);
   check(\"multiple-value calls keep rsp\", call(mvloop, 1000, 0, 0, 1), call(mvloop, 1, 0, 0, 1));
   check_mv(\"argument count\", call(argc, 1, 2, 3, 3), 6, 2, 0);
+  check(\"UNDEF on the path that does not read it\", call(undefcopy, 2, 10, 0, 2), 11 + 15);
+  check(\"UNDEF path not taken\", call(undefcopy, 0, 10, 0, 2), 15);
   /* tail calls: constant stack depth, more and fewer stack args, via a register */
   check(\"tail calls: even(10000000)\", call(even, 10000000, 0, 0, 1), 1);
   check(\"tail calls: odd(7)\", call(odd, 7, 0, 0, 1), 1);

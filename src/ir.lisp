@@ -173,3 +173,14 @@
   (symtype nil)
   (off 0)
   (idx nil))     ; interning order (QBE con index); for rcmp ordering
+
+;;; UNDEF, the value of a temp read where no definition reaches (ssa.c's
+;;; getstk) or of a load from a slot never stored (load.c).  As upstream
+;;; (parse.c: con[0] = CBits 0xdeaddead): an ordinary integer constant with
+;;; con index 0, so every pass and both emitters take it like any constant.
+;;; It was a :undef con here, which isel, the emitter and the encoder reject
+;;; (qbcl P5 self-build measure: enc: TODO copy rcx <- UNDEF in %FILE-ERROR).
+;;; The :undef kind stays for what it also means upstream (CUndef): no
+;;; constant offset in an address.
+(defvar *undef* (make-con :kind :bits :value #xdeaddead :idx 0)
+  "The singleton UNDEF ref (upstream con[0]).")

@@ -35,7 +35,7 @@
 ;;; callers reset it once per file (see test).  Only refindex advances it.
 
 (defvar *tmp-counter* 0)
-(defvar *undef* (make-con :kind :undef) "The singleton UNDEF ref.")
+;;; *undef*: ir.lisp
 
 (defun newtmp (prefix cls fn)
   "Append a fresh temp to FN's registry and return it (= QBE's TMP(t))."

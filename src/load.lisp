@@ -572,7 +572,7 @@
           (loop while stk do
             (let* ((tid (pop stk)) (tp (aref tmps tid)) (i (tmp-def tp)))
               (if (isload-op (ins-op i))
-                  (setf (ins-op i) :copy (ins-arg0 i) (make-con :kind :undef :value 0) (ins-arg1 i) nil)
+                  (setf (ins-op i) :copy (ins-arg0 i) *undef* (ins-arg1 i) nil)
                   (progn
                     (co-nop i)
                     (dolist (u (tmp-use tp))

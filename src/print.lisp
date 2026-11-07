@@ -21,6 +21,7 @@
   (format nil "~,6F" x))
 
 (defun print-con (c stream)
+  (when (eq c *undef*) (return-from print-con (write-string "UNDEF" stream)))
   (ecase (con-kind c)
     (:bits
      (case (con-flt c)
