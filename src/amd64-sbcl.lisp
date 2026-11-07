@@ -251,8 +251,8 @@ down."
 (defun sel-ret-lisp (b fn setvals setcount &optional setregs retasm)
   "Lower a Lisp function's return.  RDI = the `ret` value, RSI/RDX = values 1/2
 from `lispsetval`, RCX = the `lispsetcount` value (a fixnum), or fixnum 1 when
-there is none.  CF is set from the count in the epilogue: statically if it is a
-constant, from RCX otherwise.  Values 3 and up go through SBCL's
+there is none.  CF is set statically from the count, which must be a constant
+for 0..3 values (the epilogue's CF-from-RCX form is no longer produced).  Values 3 and up go through SBCL's
 return-multiple routine: the IL ends the block with `lispretasm DISP` and loads
 the routine's registers with `lispsetreg` (qbcl #14); the epilogue is then a
 jump to the routine, which takes the frame down itself."
@@ -270,12 +270,21 @@ jump to the routine, which takes the frame down itself."
         (lisp-unsupported (format nil "Lisp return ~a" j)))
       (when (and setvals (null setcount))
         (lisp-unsupported "lispsetval without lispsetcount"))
+      ;; The count must be a constant fixnum for 0..3 values.  This return
+      ;; leaves rsp at the frame's top (RBX), so values 4 and up would be
+      ;; below rsp, where a signal frame or the GC's scan (it starts at rsp)
+      ;; does not keep them: those go through `lispretasm` (return-multiple),
+      ;; which reads them before it moves rsp.  A run-time count could be
+      ;; any size, so it is refused (qbcl #17, the rsp audit).
+      (when (and setcount
+                 (not (and (con-p setcount) (eq (con-kind setcount) :bits)
+                           (member (con-value setcount) '(0 2 4 6)))))
+        (lisp-unsupported "lispsetcount other than a constant for 0..3 values (more go through lispretasm)"))
       (let* ((r0 (blk-jmp-arg b))
              (nvals (1+ (reduce #'max setvals :key #'car :initial-value 0)))
              (cf (cond ((null setcount) 0)
-                       ((and (con-p setcount) (eq (con-kind setcount) :bits))
-                        (if (= (con-value setcount) 2) 0 1))
-                       (t 2))))
+                       ((= (con-value setcount) 2) 0)
+                       (t 1))))
         (setf (blk-jmp-type b) :ret0)
         (emit :copy :l (rg +rcx+) (or setcount (getcon 2 fn)) nil)
         (dolist (sv setvals)

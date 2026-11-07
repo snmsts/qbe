@@ -317,7 +317,13 @@ qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
       (progn
         (when (ref= (ins-arg1 i) (ins-to i)) (rotatef (ins-arg0 i) (ins-arg1 i)))
         (enc-copy e (ins-to i) (ins-arg0 i) (ins-cls i))
-        (rr2 e #x0F #xAF (ins-to i) (ins-arg1 i) (ins-cls i)))))   ; reg=dst, rm=src
+        (let ((a1 (ins-arg1 i)))
+          (cond ((reg-p a1) (rr2 e #x0F #xAF (ins-to i) a1 (ins-cls i)))   ; reg=dst, rm=src
+                ;; a spill slot or other memory source: imul mem, %to (as the
+                ;; text emitter's "+imul%k %1, %=" does)
+                ((mem-operand-p a1)
+                 (enc-rm-mem e (rhw (ins-to i)) a1 (wbit (ins-cls i)) '(#x0F #xAF)))
+                (t (error "enc: TODO imul arg1 ~s" a1)))))))
 
 ;;; neg (F7 /3), after copying arg0 into to.
 (defun enc-unary-digit (e i opcode digit)

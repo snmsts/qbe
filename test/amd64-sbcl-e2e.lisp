@@ -205,11 +205,9 @@ export lisp function l $argc(l %a) {
   %n =l lispargc
   ret %n
 }
-export lisp function l $dyncount(l %n) {
-@start
-  lispsetcount %n
-  ret %n
-}
+# A run-time `lispsetcount` is refused (qbcl #17, the rsp audit): the plain
+# return leaves rsp at the frame's top, so values 4 and up would sit below
+# rsp.  See *refused-modules* below.
 
 # &more (qbcl #17): the prologue moves the arguments past the fixed ones
 # below the frame; six values live across a call make the frame's slots
@@ -614,6 +612,74 @@ export lisp function l $bigslot(l %p0) {
   jmp @b5
 @argerr
   hlt
+}
+# imul with a spill-slot source under register pressure: `imulq -40(%rbp), %r15`,
+# which the encoder lacked (0F AF over memory).  A qbcl P3 component in
+# alieneval.lisp fell back to stock with enc: TODO.  Compiled (and encoded) only.
+export lisp function l $mulslot(l %a, l %b) {
+@start
+  %v0 =l add %a, 1
+  %v1 =l add %a, 2
+  %v2 =l add %a, 3
+  %v3 =l add %a, 4
+  %v4 =l add %a, 5
+  %v5 =l add %a, 6
+  %v6 =l add %a, 7
+  %v7 =l add %a, 8
+  %v8 =l add %a, 9
+  %v9 =l add %a, 10
+  %v10 =l add %a, 11
+  %v11 =l add %a, 12
+  %v12 =l add %a, 13
+  %v13 =l add %a, 14
+  %v14 =l add %a, 15
+  %v15 =l add %a, 16
+  %v16 =l add %a, 17
+  %v17 =l add %a, 18
+  %v18 =l add %a, 19
+  %v19 =l add %a, 20
+  %acc0 =l copy %b
+  %acc1 =l mul %acc0, %v0
+  %acc2 =l mul %acc1, %v1
+  %acc3 =l mul %acc2, %v2
+  %acc4 =l mul %acc3, %v3
+  %acc5 =l mul %acc4, %v4
+  %acc6 =l mul %acc5, %v5
+  %acc7 =l mul %acc6, %v6
+  %acc8 =l mul %acc7, %v7
+  %acc9 =l mul %acc8, %v8
+  %acc10 =l mul %acc9, %v9
+  %acc11 =l mul %acc10, %v10
+  %acc12 =l mul %acc11, %v11
+  %acc13 =l mul %acc12, %v12
+  %acc14 =l mul %acc13, %v13
+  %acc15 =l mul %acc14, %v14
+  %acc16 =l mul %acc15, %v15
+  %acc17 =l mul %acc16, %v16
+  %acc18 =l mul %acc17, %v17
+  %acc19 =l mul %acc18, %v18
+  %acc20 =l mul %acc19, %v19
+  %acc21 =l mul %acc20, %v19
+  %acc22 =l mul %acc21, %v18
+  %acc23 =l mul %acc22, %v17
+  %acc24 =l mul %acc23, %v16
+  %acc25 =l mul %acc24, %v15
+  %acc26 =l mul %acc25, %v14
+  %acc27 =l mul %acc26, %v13
+  %acc28 =l mul %acc27, %v12
+  %acc29 =l mul %acc28, %v11
+  %acc30 =l mul %acc29, %v10
+  %acc31 =l mul %acc30, %v9
+  %acc32 =l mul %acc31, %v8
+  %acc33 =l mul %acc32, %v7
+  %acc34 =l mul %acc33, %v6
+  %acc35 =l mul %acc34, %v5
+  %acc36 =l mul %acc35, %v4
+  %acc37 =l mul %acc36, %v3
+  %acc38 =l mul %acc37, %v2
+  %acc39 =l mul %acc38, %v1
+  %acc40 =l mul %acc39, %v0
+  ret %acc40
 }
 # a w flag spilled under register pressure, then tested by jnz: `cmp $0,
 # slot`, which the encoder lacked.  qbcl P3's IL for a 16-argument
@@ -1400,7 +1466,7 @@ long other_stack[512] __attribute__((aligned(16)));
 long seen_frame;
 long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); return x * 2; }
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
-  tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(), dyncount(),
+  tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12();
@@ -1505,9 +1571,6 @@ static void run_all(void) {
   check(\"3 values received\", call(recv3, 10, 0, 0, 1), 10 + 11 + 12 + 6 + 10000);
   check(\"multiple-value calls keep rsp\", call(mvloop, 1000, 0, 0, 1), call(mvloop, 1, 0, 0, 1));
   check_mv(\"argument count\", call(argc, 1, 2, 3, 3), 6, 2, 0);
-  check_mv(\"run-time count, single\", call(dyncount, 2, 0, 0, 1), 2, 2, 0);
-  check_mv(\"run-time count, multiple\", call(dyncount, 8, 0, 0, 1), 8, 8, 1);
-  check_mv(\"run-time count, zero\", call(dyncount, 0, 0, 0, 1), 0, 0, 1);
   /* tail calls: constant stack depth, more and fewer stack args, via a register */
   check(\"tail calls: even(10000000)\", call(even, 10000000, 0, 0, 1), 1);
   check(\"tail calls: odd(7)\", call(odd, 7, 0, 0, 1), 1);
@@ -1588,7 +1651,36 @@ int main(void) {
   (with-open-file (s path :direction :output :if-exists :supersede) (write-string text s))
   path)
 
+;;; IL qbe-cl must refuse (it would compile it into code that is wrong
+;;; under a GC or a signal): (name substring-of-the-error il).
+(defparameter *refused-modules*
+  '(("run-time lispsetcount" "lispsetcount"
+     "export lisp function l $dyncount(l %n) {
+@start
+  lispsetcount %n
+  ret %n
+}")
+    ("lispsetcount for 4 values" "lispsetcount"
+     "export lisp function l $four(l %n) {
+@start
+  lispsetval 1, %n
+  lispsetval 2, %n
+  lispsetcount 8
+  ret %n
+}")))
+
+(defun check-refused ()
+  (dolist (r *refused-modules*)
+    (destructuring-bind (name needle il) r
+      (let ((err (handler-case
+                     (progn (qbe:be-emit-module (qbe:parse-string il) qbe:*amd64-sbcl-target*) nil)
+                   (error (c) (princ-to-string c)))))
+        (cond ((and err (search needle err)) (format t "ok   refused: ~a~%" name))
+              (t (format t "FAIL refused: ~a (~:[compiled~;~:*~a~])~%" name err)
+                 (uiop:quit 1)))))))
+
 (defun run ()
+  (check-refused)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-lisp.s") asm))
          (drv-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-drv.s") *driver-asm*))
