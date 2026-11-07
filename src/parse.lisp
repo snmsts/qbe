@@ -463,11 +463,16 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
          (lisp-call-p ()
            ;; not upstream QBE: `call lisp $f(...)` uses SBCL's Lisp convention,
            ;; `call lisp tail $f(...)` (followed by `ret` of its result) is a tail
-           ;; call.  The mark (:lisp / :lisp-tail) rides in the call's arg1 (a
-           ;; Lisp call never returns a struct) until abi1 lowers the call.
+           ;; call.  `call lisp pushed F(env E, l START)` passes the values
+           ;; already pushed below START as the arguments (qbcl #31,
+           ;; SBCL's CALL-VARIABLE; amd64-sbcl.lisp).  The mark (:lisp /
+           ;; :lisp-tail / :lisp-push) rides in the call's arg1 (a Lisp call
+           ;; never returns a struct) until abi1 lowers the call.
            (when (word= (lx-peek l) "lisp")
              (lx-pop l)
-             (if (word= (lx-peek l) "tail") (progn (lx-pop l) :lisp-tail) :lisp)))
+             (cond ((word= (lx-peek l) "tail") (lx-pop l) :lisp-tail)
+                   ((word= (lx-peek l) "pushed") (lx-pop l) :lisp-push)
+                   (t :lisp))))
          (do-call (to k ty)
            (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
              (parse-arglist)               ; emits arg* ins

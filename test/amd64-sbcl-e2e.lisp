@@ -421,6 +421,74 @@ export lisp function l $m4_12(l %x) {
   %r =l call lisp $more4(l %x, l 2, l 3, l 4, l 5, l 6, l 7, l 8, l 9, l 10, l 11, l 12)
   ret %r
 }
+# `call lisp pushed` (qbcl #31, SBCL's CALL-VARIABLE): N values pushed below
+# %st (value i at [%st-8(i+1)], i+2 here) become %fn's arguments in place.
+# The callee pops them: rsp must be back at %st after the call, which the
+# result checks (a difference adds 10^9 per byte).
+export lisp function l $pushcall(l %fn, l %n) {
+@start
+  %st =l getsp
+  %nb =l mul %n, 8
+  %p =l sub %st, %nb
+  setsp %p
+  jmp @loop
+@loop
+  %i =l phi @start 0, @body %i1
+  %c =w csltl %i, %n
+  jnz %c, @body, @call
+@body
+  %v =l add %i, 2
+  %o =l mul %i, 8
+  %a0 =l sub %st, %o
+  %a =l sub %a0, 8
+  storel %v, %a
+  %i1 =l add %i, 1
+  jmp @loop
+@call
+  %r =l call lisp pushed %fn(env %fn, l %st)
+  %sp1 =l getsp
+  %d =l sub %st, %sp1
+  %d9 =l mul %d, 1000000000
+  %u =l add %r, %d9
+  setsp %st
+  ret %u
+}
+# ... and receiving unknown values from it: one value pushed, $three returns
+# three.  Their start must be %st (the pushed value was popped by the call).
+export lisp function l $pushmv(l %x) {
+@start
+  %st =l getsp
+  %p =l sub %st, 8
+  setsp %p
+  storel %x, %p
+  %r =l call lisp pushed $three(l %st)
+  %s =l lispmvstart %r
+  %ct =l lispcount %r
+  %k =l sar %ct, 1
+  jmp @loop
+@loop
+  %i =l phi @start 0, @body %i1
+  %acc =l phi @start 0, @body %acc1
+  %c =w csltl %i, %k
+  jnz %c, @body, @done
+@body
+  %o =l mul %i, 8
+  %a0 =l sub %s, %o
+  %a =l sub %a0, 8
+  %v =l load %a
+  %acc1 =l add %acc, %v
+  %i1 =l add %i, 1
+  jmp @loop
+@done
+  setsp %s
+  %sp2 =l getsp
+  %d =l sub %st, %sp2
+  %d9 =l mul %d, 1000000000
+  %ct3 =l mul %ct, 1000
+  %t =l add %acc, %ct3
+  %u =l add %t, %d9
+  ret %u
+}
 
 
 # Entering Lisp from C, written in IL instead of assembly (qbcl #25): a SysV
@@ -1469,7 +1537,8 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
-  more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12();
+  more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
+  pushcall(), pushmv();
 extern void mv_return_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
@@ -1604,6 +1673,17 @@ static void run_all(void) {
         more_model(5 + 4 + 9 + 16, 5, seq + 3, 5));
   check(\"more: 4 fixed, none extra\", call(m4_4, 5, 0, 0, 1), more_model(5 + 4 + 9 + 16, 5, seq, 0));
   check(\"more: 4 fixed, 8 extra\", call(m4_12, 5, 0, 0, 1), more_model(5 + 4 + 9 + 16, 5, seq + 3, 8));
+  /* call lisp pushed (qbcl #31): 0, 1, 3, 4 and 11 values */
+  { long ns[] = {0, 1, 2, 3, 4, 11};
+    for (int q = 0; q < 6; q++) {
+      long n = ns[q]; char name[64];
+      sprintf(name, \"pushed: %ld values to more0\", n);
+      check(name, call(pushcall, (long)more0, n, 0, 2), more_model(0, n, seq, n));
+      if (n >= 1) {
+        sprintf(name, \"pushed: %ld values to more1\", n);
+        check(name, call(pushcall, (long)more1, n, 0, 2), more_model(2, 2, seq + 1, n - 1));
+      } } }
+  check(\"pushed: unknown values back\", call(pushmv, 10, 0, 0, 1), 33 + 6000);
   /* non-local exits (qbcl #18) */
   nlx_mode = 0;
   check(\"nlx: no exit, normal return\", call(catcher, 5, 0, 0, 1), 5);

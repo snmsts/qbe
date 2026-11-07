@@ -339,11 +339,14 @@ Returns (values vec setvals setcount setregs retasm); setvals is
       (lisp-unsupported "lispsetval/lispsetcount/lispsetreg/lispretasm outside a lisp function"))
     (setf out (nreverse out))
     (dolist (p pending)                 ; insert right after the defining call
-      (let ((pos (position-if (lambda (c) (and (eq (ins-op c) :call) (member (ins-arg1 c) '(:lisp :lisp-mv))
+      (let ((pos (position-if (lambda (c) (and (eq (ins-op c) :call)
+                                               (member (ins-arg1 c) '(:lisp :lisp-mv :lisp-push :lisp-push-mv))
                                                (ins-to c) (eq (ins-to c) (ins-arg0 p))))
                               out)))
         (unless pos (lisp-unsupported "lispval/lispcount/lispmvstart not naming a Lisp call in its block"))
-        (when (eq (ins-op p) :lispmvstart) (setf (ins-arg1 (nth pos out)) :lisp-mv))
+        (when (eq (ins-op p) :lispmvstart)
+          (let ((c (nth pos out)))
+            (setf (ins-arg1 c) (if (member (ins-arg1 c) '(:lisp-push :lisp-push-mv)) :lisp-push-mv :lisp-mv))))
         (setf out (append (subseq out 0 (1+ pos)) (list p) (subseq out (1+ pos))))))
     (values (coerce out 'vector) setvals setcount (nreverse setregs) retasm)))
 
@@ -390,6 +393,69 @@ Returns (values vec setvals setcount setregs retasm); setvals is
       (emit :storel :w nil (rg +rbp+) nf)
       (emit :add :l nf r (getcon (- x 16) fn))
       (emit :salloc :l r (getcon x fn) nil))))
+
+;;; `%r =l call lisp pushed F(env E, l START)` (qbcl #31, SBCL's CALL-VARIABLE,
+;;; x86-64/call.lisp define-full-call with VARIABLE): the arguments are the
+;;; values the caller already pushed below START, value i at [START-8(i+1)],
+;;; and rsp sits right below the last one (PUSH-VALUES' layout, as for
+;;; `lispmvstart`).  Their count is known only at run time, (START - rsp) / 8.
+;;; As stock does, they become the callee's frame where they are: newFP =
+;;; START-16, so values 3.. are already the stack arguments at [newFP-16-8j],
+;;; and the slots of values 0-2 become the return address, the saved rbp and
+;;; slot 2 once those three are loaded into RDI/RSI/RDX.  The callee's `leave;
+;;; ret` leaves rsp at START: the call pops the values.
+;;;
+;;; GC (every live Lisp value at or above rsp, SBCL's conservative stack
+;;; scan): rsp only moves down here, by 24, below the values, which therefore
+;;; stay above it until the call; values 0-2 are read before the store of rbp
+;;; overwrites value 1's slot, and live on in registers.  When fewer than 3
+;;; values were pushed, the loads read below rsp; those registers are then
+;;; not arguments (RCX says so) and hold no live value.
+(defun sel-call-lisp-pushed (fn args call)
+  "Lower `call lisp pushed`.  Program order of what is emitted (stock's order):
+     %sp = getsp ; %d = sub START, %sp ; %n = shr %d, 2   ; RCX: fixnum count
+     %aJ = load START-8(J+1), J = 0..2                    ; RDI/RSI/RDX
+     %nf = add START, -16                                 ; newFP
+     salloc 24                                            ; at least 3 slots
+     storel rbp, %nf
+     r11 = %nf ; rdi/rsi/rdx = %a0-2 ; rcx = %n ; rax = env
+     call ; %to = copy rdi"
+  (let ((vals '()) (env nil))
+    (dolist (i args)
+      (case (ins-op i)
+        (:arg (unless (eq (ins-cls i) :l) (lisp-unsupported "non-l Lisp argument"))
+              (push (ins-arg0 i) vals))
+        (:arge (setf env (ins-arg0 i)))
+        (t (lisp-unsupported (format nil "argument op ~a" (ins-op i))))))
+    (unless (= (length vals) 1)
+      (lisp-unsupported "call lisp pushed takes one argument, the start of the pushed values"))
+    (when (and (ins-to call) (not (eq (ins-cls call) :l)))
+      (lisp-unsupported "non-l Lisp call result"))
+    (let* ((start (first vals))
+           (sp (newtmp "abi" :l fn)) (d (newtmp "abi" :l fn)) (n (newtmp "abi" :l fn))
+           (nf (newtmp "abi" :l fn))
+           (as (loop repeat +lisp-nregargs+ collect (newtmp "abi" :l fn)))
+           (ps (loop repeat +lisp-nregargs+ collect (newtmp "abi" :l fn))))
+      ;; backward emission: the last instruction first
+      (emit :copy :l (ins-to call) (rg +rdi+) nil)
+      (emit :call :l nil (ins-arg0 call)
+            (make-call-ref (logior (lisp-mask :nreg +lisp-nregargs+ :env env :newfp t)
+                                   (if (eq (ins-arg1 call) :lisp-push-mv)
+                                       (ash 1 +lisp-mvrecv-bit+) 0))))
+      (when env (emit :copy :l (rg +rax+) env nil))
+      (emit :copy :l (rg +rcx+) n nil)
+      (loop for j from (1- +lisp-nregargs+) downto 0
+            do (emit :copy :l (rg (aref *lisp-arg-regs* j)) (nth j as) nil))
+      (emit :copy :l (rg +lisp-newfp-reg+) nf nil)
+      (emit :storel :w nil (rg +rbp+) nf)
+      (emit :salloc :l nil (getcon (* 8 +lisp-nregargs+) fn) nil)
+      (emit :add :l nf start (getcon -16 fn))
+      (loop for j from (1- +lisp-nregargs+) downto 0
+            do (emit :load :l (nth j as) (nth j ps) nil)
+               (emit :add :l (nth j ps) start (getcon (- (* 8 (1+ j))) fn)))
+      (emit :shr :l n d (getcon (- 3 1) fn))
+      (emit :sub :l d start sp)
+      (emit :rgetsp :l sp nil nil))))
 
 ;;; `%t =l thread` / `%n =l nil` (ops :rthread / :rnil) stay ordinary ops all
 ;;; the way: isel passes them through and only the emitter writes `movq %r13,

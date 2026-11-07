@@ -487,6 +487,9 @@ that does not accept it, naming it."
         (let ((d (target-jump (blk-jmp-type b))))
           (refuse (target-jump-il-name d) (target-jump-targets d)))))))
 
+(defparameter *lisp-call-marks* '(:lisp :lisp-tail :lisp-mv :lisp-push :lisp-push-mv)
+  "The arg1 marks of an unlowered `call lisp` (parse.lisp; lowered in amd64-sbcl.lisp).")
+
 (defun lisp-conv-check (fn)
   "A `lisp` function or call is only meaningful on amd64_sbcl (amd64-sbcl.lisp);
 refuse it elsewhere instead of lowering it as SysV.  Declared target ops are
@@ -495,7 +498,7 @@ checked first, against their own targets (target-op-check)."
   (unless (lisp-target-p)
     (when (or (lisp-fn-p fn)
               (some (lambda (b) (some (lambda (i) (or (and (eq (ins-op i) :call)
-                                                           (member (ins-arg1 i) '(:lisp :lisp-tail :lisp-mv)))
+                                                           (member (ins-arg1 i) *lisp-call-marks*))
                                                       (member (ins-op i) *lisp-only-ops*)))
                                       (blk-ins b)))
                     (fn-blocks fn)))
@@ -550,9 +553,12 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
                    (loop while (and (> i0 0) (arg-op-p (ins-op (aref vec (1- i0))))) do (decf i0))
                    (when (eq (ins-arg1 i) :lisp-tail)
                      (lisp-unsupported "call lisp tail not in tail position (it must be followed by ret of its result)"))
-                   (if (member (ins-arg1 i) '(:lisp :lisp-mv))
-                       (sel-call-lisp fn (coerce (subseq vec i0 k) 'list) i)
-                       (sel-call fn (coerce (subseq vec i0 k) 'list) i))
+                   (cond
+                     ((member (ins-arg1 i) '(:lisp :lisp-mv))
+                      (sel-call-lisp fn (coerce (subseq vec i0 k) 'list) i))
+                     ((member (ins-arg1 i) '(:lisp-push :lisp-push-mv))
+                      (sel-call-lisp-pushed fn (coerce (subseq vec i0 k) 'list) i))
+                     (t (sel-call fn (coerce (subseq vec i0 k) 'list) i)))
                    (setf k i0)))
                 ((member (ins-op i) '(:lispval :lispcount :lispmvstart)) (sel-lispres i))
                 ((eq (ins-op i) :vastart) (sel-vastart fn *abi-fa* (ins-arg0 i)))

@@ -47,6 +47,7 @@
     ((mem-p r)        (print-mem r stream))
     ((eq r :lisp)     (write-string "lisp" stream))   ; a not-yet-lowered `call lisp`
     ((eq r :lisp-tail) (write-string "lisp tail" stream))
+    ((eq r :lisp-push) (write-string "lisp pushed" stream))
     (t (error "qbe: cannot print ref ~s" r))))
 
 (defun print-mem (m stream)
