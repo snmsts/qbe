@@ -239,6 +239,16 @@
     (:addr (con-off c))
     (:bits (con-rawbits c))))
 
+;;; A float operand's value, decoded from its bits (upstream reads the union
+;;; as bits.s / bits.d).  Not con-value: newcon dedups by bits and ignores
+;;; `flt`, so a float-class operand can be an integer con.  `%k =w copy
+;;; 1065353216; %f =s cast %k` folds the cast to the very con of the copy,
+;;; whose value is the integer 1065353216, and a literal s_1 meets the same
+;;; con when that integer was interned first.  Folding on con-value then
+;;; computed on the integers: 1.0/2.0 gave 0.99.., -1.0 < 1.0 was false.
+(defun con-single (c) (bits->single (con-ibits c)))
+(defun con-double (c) (bits->double (con-ibits c)))
+
 (defun symeq (a b)
   (and (equal (con-symname a) (con-symname b))
        (equal (con-symtype a) (con-symtype b))))
@@ -272,8 +282,11 @@
         ((:cultw :cultl) (< lu ru)))
       1 0))
 
-(defun fcmp-result (op lf rf)
-  (if (case op
+(defun fcmp-result (op cl cr)
+  (let* ((dp (member op '(:ceqd :cged :cgtd :cled :cltd :cned :cod :cuod)))
+         (lf (if dp (con-double cl) (con-single cl)))
+         (rf (if dp (con-double cr) (con-single cr))))
+   (if (case op
         ((:ceqs :ceqd) (= lf rf))
         ((:cnes :cned) (/= lf rf))
         ((:cges :cged) (>= lf rf))
@@ -282,7 +295,7 @@
         ((:clts :cltd) (< lf rf))
         ((:cos :cod)   (or (< lf rf) (>= lf rf)))       ; ordered (neither NaN)
         ((:cuos :cuod) (not (or (< lf rf) (>= lf rf)))))  ; unordered
-      1 0))
+      1 0)))
 
 (defun foldint (op w cl cr)
   "Fold integer/compare OP on cons CL,CR.  Returns (values ok x typ sym symt);
@@ -320,7 +333,7 @@
                    (icmp-result op (u64* (s32* la)) (s32* la) (u64* (s32* ra)) (s32* ra))
                    (icmp-result op lu ls ru rs)))
               ((flt-cmp-p op)
-               (fcmp-result op (con-value cl) (con-value cr)))
+               (fcmp-result op cl cr))
               (t
                (ecase op
                  (:add (+ lu ru)) (:sub (- lu ru)) (:neg (- lu))
@@ -340,8 +353,8 @@
                  (:extsh (let ((v (logand la #xffff))) (if (>= v #x8000) (- v #x10000) v)))
                  (:extuh (logand la #xffff))
                  (:extsw (s32* la)) (:extuw (u32 la))
-                 (:stosi (truncate (con-value cl))) (:stoui (truncate (con-value cl)))
-                 (:dtosi (truncate (con-value cl))) (:dtoui (truncate (con-value cl)))
+                 (:stosi (truncate (con-single cl))) (:stoui (truncate (con-single cl)))
+                 (:dtosi (truncate (con-double cl))) (:dtoui (truncate (con-double cl)))
                  (:cast lu))))))
       (declare (ignorable la ra lu ru ls rs))
       (values t x typ sym symt))))
@@ -349,7 +362,7 @@
 (defun foldflt (op w cl cr)
   "Fold a float-result OP; returns a fresh flt con (W = double)."
   (if w
-      (let ((ld (con-value cl)) (rd (con-value cr)))
+      (let ((ld (con-double cl)) (rd (con-double cr)))
         (declare (ignorable rd))
         (make-con :kind :bits :flt 2 :value
           (ecase op
@@ -359,9 +372,9 @@
             (:uwtof (coerce (u32 (con-ibits cl)) 'double-float))
             (:sltof (coerce (s64* (con-ibits cl)) 'double-float))
             (:ultof (coerce (u64* (con-ibits cl)) 'double-float))
-            (:exts (coerce (con-value cl) 'double-float))
+            (:exts (coerce (con-single cl) 'double-float))
             (:cast (bits->double (con-ibits cl))))))
-      (let ((ls (con-value cl)) (rs (con-value cr)))
+      (let ((ls (con-single cl)) (rs (con-single cr)))
         (declare (ignorable rs))
         (make-con :kind :bits :flt 1 :value
           (coerce
@@ -372,7 +385,7 @@
              (:uwtof (coerce (u32 (con-ibits cl)) 'single-float))
              (:sltof (coerce (s64* (con-ibits cl)) 'single-float))
              (:ultof (coerce (u64* (con-ibits cl)) 'single-float))
-             (:truncd (con-value cl))
+             (:truncd (con-double cl))
              (:cast (bits->single (con-ibits cl))))
            'single-float)))))
 

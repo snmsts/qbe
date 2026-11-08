@@ -312,5 +312,120 @@ export function w $main() {
   ret %r
 }" 42)
 
+;; --- float folding on constants (gvn foldflt / float compares) ---
+;; Each function folds to a constant; the driver prints the results.  The
+;; constants are literals and casts of integer bits.  A cast folds to the con
+;; of the integer copy (cons dedup by bits), so the folds must decode the
+;; float from the bits: on con-value they computed on the integers (1.0/2.0
+;; gave 0.99.., -1.0 < 1.0 was false, the double ones errored in gvn).
+(defparameter *float-fold-il* "
+export function s $fdivl() {
+@start
+  %q =s div s_1, s_2
+  ret %q
+}
+export function s $fdivc() {
+@start
+  %ka =w copy 1065353216
+  %kb =w copy 1073741824
+  %a =s cast %ka
+  %b =s cast %kb
+  %q =s div %a, %b
+  ret %q
+}
+export function d $ddivl() {
+@start
+  %q =d div d_1, d_2
+  ret %q
+}
+export function d $ddivc() {
+@start
+  %ka =l copy 4607182418800017408
+  %kb =l copy 4611686018427387904
+  %a =d cast %ka
+  %b =d cast %kb
+  %q =d div %a, %b
+  ret %q
+}
+export function s $faddl() {
+@start
+  %q =s add s_1, s_2
+  ret %q
+}
+export function s $faddc() {
+@start
+  %ka =w copy 1065353216
+  %kb =w copy 1073741824
+  %a =s cast %ka
+  %b =s cast %kb
+  %q =s add %a, %b
+  ret %q
+}
+export function d $daddl() {
+@start
+  %q =d add d_1, d_2
+  ret %q
+}
+export function d $daddc() {
+@start
+  %ka =l copy 4607182418800017408
+  %kb =l copy 4611686018427387904
+  %a =d cast %ka
+  %b =d cast %kb
+  %q =d add %a, %b
+  ret %q
+}
+export function w $fltl() {
+@start
+  %c =w clts s_-1, s_1
+  ret %c
+}
+export function w $fltc() {
+@start
+  %ka =w copy 3212836864
+  %kb =w copy 1065353216
+  %a =s cast %ka
+  %b =s cast %kb
+  %c =w clts %a, %b
+  ret %c
+}
+export function w $dltl() {
+@start
+  %c =w cltd d_-1, d_1
+  ret %c
+}
+export function w $dltc() {
+@start
+  %ka =l copy -4616189618054758400
+  %kb =l copy 4607182418800017408
+  %a =d cast %ka
+  %b =d cast %kb
+  %c =w cltd %a, %b
+  ret %c
+}
+")
+(defparameter *float-fold-driver* "
+#include <stdio.h>
+float fdivl(void), fdivc(void), faddl(void), faddc(void);
+double ddivl(void), ddivc(void), daddl(void), daddc(void);
+int fltl(void), fltc(void), dltl(void), dltc(void);
+int main(void) {
+  printf(\"%g %g %g %g | %g %g %g %g | %d %d %d %d\\n\",
+         fdivl(), fdivc(), ddivl(), ddivc(), faddl(), faddc(), daddl(), daddc(),
+         fltl(), fltc(), dltl(), dltc());
+  return 0;
+}
+")
+(let ((asm (handler-case (asm-of *float-fold-il*)
+             (error (e) (format nil "ERROR ~a" e)))))
+  ;; folded: no float arithmetic or compare left
+  (let ((left (remove-if-not (lambda (m) (search m asm))
+                             '("ERROR" "divss" "divsd" "addss" "addsd" "ucomis" "comis"))))
+    (if left
+        (progn (incf *fail*) (format t "~&  FAIL float-fold: not folded or failed: ~a~%" left))
+        (progn (incf *pass*) (format t "~&  ok   float-fold: all twelve folded~%")))))
+(check "float-fold" *float-fold-il* "0.5 0.5 0.5 0.5 | 3 3 3 3 | 1 1 1 1"
+       *float-fold-driver* #'run-out)
+
 (format t "~&=== M4 e2e (full backend -> run) ===~%  ~d passed, ~d failed~%" *pass* *fail*)
 (sb-ext:exit :code (if (zerop *fail*) 0 1))
