@@ -25,12 +25,27 @@
 (defun sp-tmp (tid) (aref (fn-tmp *sp-fn*) tid))
 
 ;;; ---------------------------------------------------------------- slot(t)
+;;; Not upstream (qbcl #31): in a `lisp` function a single-float (class s)
+;;; spill temp gets an 8-byte slot of its own, as a double does, instead of
+;;; sharing an 8-byte unit with another 4-byte slot.  Every SBCL backend
+;;; gives a single-stack TN one word, and SBCL's debug info can name only a
+;;; word-aligned stack slot (sub-access-debug-var-slot reads single-stack n at
+;;; fp + (1-n)*8), so a single in the upper half of a packed unit could not be
+;;; named in a float trap's error context (qbcl
+;;; bench/results/2026-11-08-float-contexts/odd-slot-options.md, option 1b).
+;;; Word (class w) spills keep packing; C functions on every target keep
+;;; upstream's packing, so golden and parity tests are unchanged.
+(defun sp-slot8-p (tm)
+  "Does temp TM take an 8-byte spill slot?"
+  (or (kwide (tmp-cls tm))
+      (and (eq (tmp-cls tm) :s) (lisp-fn-p *sp-fn*))))
+
 (defun sp-slot (tid)
   "Assign (or reuse) TID's stack slot, returning an RSlot ref (spill.c slot)."
   (assert (>= tid +tmp0+) () "cannot spill register")
   (let* ((tm (sp-tmp tid)) (s (tmp-slot tm)))
     (when (= s -1)
-      (if (kwide (tmp-cls tm))
+      (if (sp-slot8-p tm)
           (progn
             (setf s *sp-slot8*)
             (when (= *sp-slot4* *sp-slot8*) (incf *sp-slot4* 2))

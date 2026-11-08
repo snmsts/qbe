@@ -865,6 +865,198 @@ export lisp function l $ctxpress(l %x) {
   %r =l dtosi %b17
   ret %r
 }
+# eighteen live singles in a lisp function: each spilled single has an 8-byte
+# slot of its own (spill.lisp sp-slot8-p, qbcl #31), so every mulss slot
+# operand is word-aligned and nameable as an SBCL single-stack slot
+export lisp function l $ctxpresss(l %x) {
+@start
+  %i0 =l add %x, 1
+  %v0 =s sltof %i0
+  %i1 =l add %x, 2
+  %v1 =s sltof %i1
+  %i2 =l add %x, 3
+  %v2 =s sltof %i2
+  %i3 =l add %x, 4
+  %v3 =s sltof %i3
+  %i4 =l add %x, 5
+  %v4 =s sltof %i4
+  %i5 =l add %x, 6
+  %v5 =s sltof %i5
+  %i6 =l add %x, 7
+  %v6 =s sltof %i6
+  %i7 =l add %x, 8
+  %v7 =s sltof %i7
+  %i8 =l add %x, 9
+  %v8 =s sltof %i8
+  %i9 =l add %x, 10
+  %v9 =s sltof %i9
+  %i10 =l add %x, 11
+  %v10 =s sltof %i10
+  %i11 =l add %x, 12
+  %v11 =s sltof %i11
+  %i12 =l add %x, 13
+  %v12 =s sltof %i12
+  %i13 =l add %x, 14
+  %v13 =s sltof %i13
+  %i14 =l add %x, 15
+  %v14 =s sltof %i14
+  %i15 =l add %x, 16
+  %v15 =s sltof %i15
+  %i16 =l add %x, 17
+  %v16 =s sltof %i16
+  %i17 =l add %x, 18
+  %v17 =s sltof %i17
+  %q0 =s mul %v0, %v7 ctx 40
+  %q1 =s mul %v1, %v8 ctx 41
+  %q2 =s mul %v2, %v9 ctx 42
+  %q3 =s mul %v3, %v10 ctx 43
+  %q4 =s mul %v4, %v11 ctx 44
+  %q5 =s mul %v5, %v12 ctx 45
+  %q6 =s mul %v6, %v13 ctx 46
+  %q7 =s mul %v7, %v14 ctx 47
+  %q8 =s mul %v8, %v15 ctx 48
+  %q9 =s mul %v9, %v16 ctx 49
+  %q10 =s mul %v10, %v17 ctx 50
+  %q11 =s mul %v11, %v0 ctx 51
+  %q12 =s mul %v12, %v1 ctx 52
+  %q13 =s mul %v13, %v2 ctx 53
+  %q14 =s mul %v14, %v3 ctx 54
+  %q15 =s mul %v15, %v4 ctx 55
+  %q16 =s mul %v16, %v5 ctx 56
+  %q17 =s mul %v17, %v6 ctx 57
+  %a1 =s add %q0, %q1
+  %a2 =s add %a1, %q2
+  %a3 =s add %a2, %q3
+  %a4 =s add %a3, %q4
+  %a5 =s add %a4, %q5
+  %a6 =s add %a5, %q6
+  %a7 =s add %a6, %q7
+  %a8 =s add %a7, %q8
+  %a9 =s add %a8, %q9
+  %a10 =s add %a9, %q10
+  %a11 =s add %a10, %q11
+  %a12 =s add %a11, %q12
+  %a13 =s add %a12, %q13
+  %a14 =s add %a13, %q14
+  %a15 =s add %a14, %q15
+  %a16 =s add %a15, %q16
+  %a17 =s add %a16, %q17
+  %b0 =s add %a17, %v0
+  %b1 =s add %b0, %v1
+  %b2 =s add %b1, %v2
+  %b3 =s add %b2, %v3
+  %b4 =s add %b3, %v4
+  %b5 =s add %b4, %v5
+  %b6 =s add %b5, %v6
+  %b7 =s add %b6, %v7
+  %b8 =s add %b7, %v8
+  %b9 =s add %b8, %v9
+  %b10 =s add %b9, %v10
+  %b11 =s add %b10, %v11
+  %b12 =s add %b11, %v12
+  %b13 =s add %b12, %v13
+  %b14 =s add %b13, %v14
+  %b15 =s add %b14, %v15
+  %b16 =s add %b15, %v16
+  %b17 =s add %b16, %v17
+  %r =l stosi %b17
+  ret %r
+}
+# the same in a C function: 4-byte single slots still pack two to a unit
+export function l $spillsc(l %x) {
+@start
+  %i0 =l add %x, 1
+  %v0 =s sltof %i0
+  %i1 =l add %x, 2
+  %v1 =s sltof %i1
+  %i2 =l add %x, 3
+  %v2 =s sltof %i2
+  %i3 =l add %x, 4
+  %v3 =s sltof %i3
+  %i4 =l add %x, 5
+  %v4 =s sltof %i4
+  %i5 =l add %x, 6
+  %v5 =s sltof %i5
+  %i6 =l add %x, 7
+  %v6 =s sltof %i6
+  %i7 =l add %x, 8
+  %v7 =s sltof %i7
+  %i8 =l add %x, 9
+  %v8 =s sltof %i8
+  %i9 =l add %x, 10
+  %v9 =s sltof %i9
+  %i10 =l add %x, 11
+  %v10 =s sltof %i10
+  %i11 =l add %x, 12
+  %v11 =s sltof %i11
+  %i12 =l add %x, 13
+  %v12 =s sltof %i12
+  %i13 =l add %x, 14
+  %v13 =s sltof %i13
+  %i14 =l add %x, 15
+  %v14 =s sltof %i14
+  %i15 =l add %x, 16
+  %v15 =s sltof %i15
+  %i16 =l add %x, 17
+  %v16 =s sltof %i16
+  %i17 =l add %x, 18
+  %v17 =s sltof %i17
+  %q0 =s mul %v0, %v7
+  %q1 =s mul %v1, %v8
+  %q2 =s mul %v2, %v9
+  %q3 =s mul %v3, %v10
+  %q4 =s mul %v4, %v11
+  %q5 =s mul %v5, %v12
+  %q6 =s mul %v6, %v13
+  %q7 =s mul %v7, %v14
+  %q8 =s mul %v8, %v15
+  %q9 =s mul %v9, %v16
+  %q10 =s mul %v10, %v17
+  %q11 =s mul %v11, %v0
+  %q12 =s mul %v12, %v1
+  %q13 =s mul %v13, %v2
+  %q14 =s mul %v14, %v3
+  %q15 =s mul %v15, %v4
+  %q16 =s mul %v16, %v5
+  %q17 =s mul %v17, %v6
+  %a1 =s add %q0, %q1
+  %a2 =s add %a1, %q2
+  %a3 =s add %a2, %q3
+  %a4 =s add %a3, %q4
+  %a5 =s add %a4, %q5
+  %a6 =s add %a5, %q6
+  %a7 =s add %a6, %q7
+  %a8 =s add %a7, %q8
+  %a9 =s add %a8, %q9
+  %a10 =s add %a9, %q10
+  %a11 =s add %a10, %q11
+  %a12 =s add %a11, %q12
+  %a13 =s add %a12, %q13
+  %a14 =s add %a13, %q14
+  %a15 =s add %a14, %q15
+  %a16 =s add %a15, %q16
+  %a17 =s add %a16, %q17
+  %b0 =s add %a17, %v0
+  %b1 =s add %b0, %v1
+  %b2 =s add %b1, %v2
+  %b3 =s add %b2, %v3
+  %b4 =s add %b3, %v4
+  %b5 =s add %b4, %v5
+  %b6 =s add %b5, %v6
+  %b7 =s add %b6, %v7
+  %b8 =s add %b7, %v8
+  %b9 =s add %b8, %v9
+  %b10 =s add %b9, %v10
+  %b11 =s add %b10, %v11
+  %b12 =s add %b11, %v12
+  %b13 =s add %b12, %v13
+  %b14 =s add %b13, %v14
+  %b15 =s add %b14, %v15
+  %b16 =s add %b15, %v16
+  %b17 =s add %b16, %v17
+  %r =l stosi %b17
+  ret %r
+}
 # imul with a spill-slot source under register pressure: `imulq -40(%rbp), %r15`,
 # which the encoder lacked (0F AF over memory).  A qbcl P3 component in
 # alieneval.lisp fell back to stock with enc: TODO.  Compiled (and encoded) only.
@@ -1723,7 +1915,8 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
-  ctxarith(), ctxpress();
+  ctxarith(), ctxpress(), ctxpresss();
+extern long spillsc(long);
 extern void mv_return_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
@@ -1835,6 +2028,8 @@ static void run_all(void) {
   check(\"double: dtosi -7.5\", call(dtoic, 0, 0, 0, 0), -7);
   check(\"ctx marks: arithmetic, compare, conversions\", call(ctxarith, 2, 0, 0, 1), 6);
   check(\"ctx marks: spilled operands\", call(ctxpress, 1, 0, 0, 1), 1965);
+  check(\"ctx marks: spilled single operands\", call(ctxpresss, 1, 0, 0, 1), 1965);
+  check(\"C function: spilled singles\", spillsc(1), 1965);
   /* tail calls: constant stack depth, more and fewer stack args, via a register */
   check(\"tail calls: even(10000000)\", call(even, 10000000, 0, 0, 1), 1);
   check(\"tail calls: odd(7)\", call(odd, 7, 0, 0, 1), 1);
@@ -2023,10 +2218,10 @@ int main(void) {
                    (= x (ldb (byte (if (member cls '(:l :d)) 64 32) 0) (second decoded))))))))
 
 (defun check-contexts ()
-  (let ((qbe::*target* qbe::*amd64-sbcl-target*) (frames 0))
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*) (frames 0) (sframes 0))
     (qbe::reset-stash)
     (dolist (fn (qbe::module-funcs (qbe:parse-string *lisp-module*)))
-      (when (member (qbe::fn-name fn) '("ctxarith" "ctxpress") :test #'string=)
+      (when (member (qbe::fn-name fn) '("ctxarith" "ctxpress" "ctxpresss") :test #'string=)
         (qbe::be-backend-pipeline fn)
         (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
           (declare (ignore syms))
@@ -2040,12 +2235,22 @@ int main(void) {
                     (unless (and (operand-matches op1 d1) (operand-matches op2 d2))
                       (fail "ctx ~d reports ~s ~s, the bytes say ~s ~s" ctx op1 op2 d1 d2))
                     (when (eq (first op2) :frame) (incf frames))
+                    ;; a single in a slot of a lisp function: word-aligned
+                    ;; (spill.lisp sp-slot8-p), so SBCL can name it
+                    (when (and (eq (first op2) :frame) (eq (second op2) :s))
+                      (incf sframes)
+                      (unless (zerop (mod (third op2) 8))
+                        (fail "ctx ~d: single slot operand at rbp~@d, not word-aligned"
+                              ctx (third op2))))
                     (let ((e (assoc ctx expect)))
                       (when (and e (not (and (= opc (second e))
                                              (equal (third e) (list (first op1) (first op2))))))
                         (fail "ctx ~d: opcode ~x ~s, expected ~x ~s" ctx opc
                               (list (first op1) (first op2)) (second e) (third e)))))))
-              (let ((want (if expect (mapcar #'first expect) (loop for k from 20 below 38 collect k)))
+              (let ((want (cond (expect (mapcar #'first expect))
+                                ((string= (qbe::fn-name fn) "ctxpresss")
+                                 (loop for k from 40 below 58 collect k))
+                                (t (loop for k from 20 below 38 collect k))))
                     (got (mapcar (lambda (f) (first (getf f :addend))) ctxs)))
                 (unless (equal (sort (copy-list got) #'<) want)
                   (fail "contexts ~s, expected ~s" (sort (copy-list got) #'<) want)))
@@ -2054,6 +2259,9 @@ int main(void) {
     (if (plusp frames)
         (format t "ok   contexts: ~d spill-slot operands~%" frames)
         (progn (format t "FAIL contexts: no spill-slot operand~%") (uiop:quit 1)))
+    (if (plusp sframes)
+        (format t "ok   contexts: ~d single spill-slot operands, all word-aligned~%" sframes)
+        (progn (format t "FAIL contexts: no single spill-slot operand~%") (uiop:quit 1)))
     ;; the mark prints, and only on what it marks
     (let ((text (with-output-to-string (s)
                   (dolist (fn (qbe::module-funcs (qbe:parse-string *lisp-module*)))
@@ -2062,6 +2270,35 @@ int main(void) {
           (format t "ok   contexts: printed~%")
           (progn (format t "FAIL contexts: printed as~%~a~%" text) (uiop:quit 1))))))
 
+;;; Spill slots of class s temps (spill.lisp sp-slot8-p, qbcl #31): in the
+;;; lisp function every one is 8-byte (an even slot number in a frame of an
+;;; even number of 4-byte units); in the C function, on amd64_sbcl and on
+;;; amd64_sysv, they still pack two to an 8-byte unit (some slot is odd).
+(defun spill-s-slots (fn)
+  (loop for tm across (qbe::fn-tmp fn)
+        for k from 0 below (qbe::fn-ntmp fn)
+        when (and (>= k qbe::+tmp0+) (eq (qbe::tmp-cls tm) :s) (>= (qbe::tmp-slot tm) 0))
+          collect (qbe::tmp-slot tm)))
+
+(defun check-spill-slots ()
+  (dolist (case `(("ctxpresss" ,qbe::*amd64-sbcl-target* :wide)
+                  ("spillsc" ,qbe::*amd64-sbcl-target* :packed)
+                  ("spillsc" ,qbe::*amd64-sysv-target* :packed)))
+    (destructuring-bind (name target want) case
+      (let ((qbe::*target* target))
+        (qbe::reset-stash)
+        (let* ((fn (find name (qbe::module-funcs (qbe:parse-string *lisp-module*))
+                         :key #'qbe::fn-name :test #'string=))
+               (slots (progn (qbe::be-backend-pipeline fn) (spill-s-slots fn)))
+               (ok (and (> (length slots) 1)
+                        (ecase want
+                          (:wide (and (every #'evenp slots) (evenp (qbe::fn-slot fn))
+                                      (= (length slots) (length (remove-duplicates slots)))))
+                          (:packed (some #'oddp slots))))))
+          (format t "~:[FAIL~;ok  ~] spill slots: ~a (~a) ~(~a~): single slots ~s, frame ~d~%"
+                  ok name (qbe::target-name target) want (sort (copy-list slots) #'<) (qbe::fn-slot fn))
+          (unless ok (uiop:quit 1)))))))
+
 (defun count-substr (needle hay)
   (loop with start = 0 for p = (search needle hay :start2 start)
         while p count t do (setf start (1+ p))))
@@ -2069,6 +2306,7 @@ int main(void) {
 (defun run ()
   (check-refused)
   (check-contexts)
+  (check-spill-slots)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-lisp.s") asm))
          (drv-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-drv.s") *driver-asm*))
