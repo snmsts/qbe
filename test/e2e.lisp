@@ -46,6 +46,35 @@
     (error (e) (incf *fail*) (format t "~&  FAIL ~a: ~a~%" name e))))
 
 ;; --- arithmetic / bitops ---
+;; extsb of a constant folds to a sign-extended byte (gvn foldint: the
+;; (int8) of fold.c; it used to widen only from 32 bits, so 156 stayed 156).
+;; The store/load case reaches the same fold through loadopt (storeb then
+;; loadsb of a constant: qbcl's SAP-REF found it).
+(check "extsb-const" "export function w $main() {
+@start
+	%a =w extsb 156
+	%b =l extsb 200
+	%c =w csltw %a, 0
+	%d =w csltl %b, 0
+	%e =w and %c, %d
+	%f =w extsh 40000
+	%g =w csltw %f, 0
+	%h =w and %e, %g
+	ret %h
+}" 1)
+(check "extsb-store-load" "export function w $main() {
+@start
+	%p =l alloc8 8
+	storeb -100, %p
+	%a =w loadsb %p
+	%b =w ceqw %a, -100
+	%q =l add %p, 2
+	storeh -30000, %q
+	%c =l loadsh %q
+	%d =w ceql %c, -30000
+	%e =w and %b, %d
+	ret %e
+}" 1)
 (check "arith" "export function w $main() {
 @start
   %a =w mul 6, 7

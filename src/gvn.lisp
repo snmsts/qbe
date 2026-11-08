@@ -333,7 +333,9 @@
                  (:sar (ash (if w ls (s32* la)) (- (logand ru mask))))
                  (:shr (ash (if w lu (u32 la)) (- (logand ru mask))))
                  (:shl (ash lu (logand ru mask)))
-                 (:extsb (s32* (logand la #xff)))       ; (int8) then widen
+                 ;; (int8) then widen: sign-extend from bit 7 (s32* only
+                 ;; widens from bit 31, which left 156 as 156)
+                 (:extsb (let ((v (logand la #xff))) (if (>= v #x80) (- v #x100) v)))
                  (:extub (logand la #xff))
                  (:extsh (let ((v (logand la #xffff))) (if (>= v #x8000) (- v #x10000) v)))
                  (:extuh (logand la #xffff))
