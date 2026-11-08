@@ -244,8 +244,18 @@ in place and replaces in/out with register-resident sets (spill.c spill)."
                           (setf (aref lvarg slot-k) (bs-has v tid))
                           (bs-set v tid)
                           (when (<= (prog1 j (decf j)) 0) (bs-set w tid)))))))
+                 ;; not upstream (qbcl #27 option (c)): a list op's values
+                 ;; past two are read where they are at the op, so each must
+                 ;; be in a register there, as an operand that takes no
+                 ;; memory form
+                 (dolist (a (ins-xargs i))
+                   (when (or (tmp-p a) (reg-p a))
+                     (bs-set v (ref-tid a)) (bs-set w (ref-tid a))))
                  (bs-copy u v)
                  (sp-limit2 v 0 0 w)
+                 (dolist (a (ins-xargs i))
+                   (when (or (tmp-p a) (reg-p a))
+                     (assert (bs-has v (ref-tid a)))))
                  (loop for slot-k from 0 below 2
                        for a = (if (= slot-k 0) (ins-arg0 i) (ins-arg1 i)) do
                    (when (or (tmp-p a) (reg-p a))

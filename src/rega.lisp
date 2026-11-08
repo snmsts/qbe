@@ -246,7 +246,9 @@ the run's first index (rega.c dopm)."
       (:arg0 (setf (ins-arg0 obj) newref))
       (:arg1 (setf (ins-arg1 obj) newref))
       (:base (setf (mem-ref-base obj) newref))
-      (:index (setf (mem-ref-index obj) newref)))))
+      (:index (setf (mem-ref-index obj) newref))
+      ;; qbcl #27 option (c): OBJ is (ins . position in its xargs)
+      (:xarg (setf (nth (cdr obj) (ins-xargs (car obj))) newref)))))
 
 (defun ra-doblk (b cur)
   "Allocate registers within block B (rega.c doblk).  Returns the new blk-ins."
@@ -259,7 +261,7 @@ the run's first index (rega.c dopm)."
       (let* ((orig (aref vec i1))
              (i (make-instance 'ins :op (ins-op orig) :cls (ins-cls orig)
                                :to (ins-to orig) :arg0 (ins-arg0 orig) :arg1 (ins-arg1 orig)
-                               :ctx (ins-ctx orig)))
+                               :ctx (ins-ctx orig) :xargs (copy-list (ins-xargs orig))))
              (rf -1) (skip nil))
         (push i *emitted*)                    ; emiti(*--i1); i = curi
         (block dispatch
@@ -300,6 +302,12 @@ the run's first index (rega.c dopm)."
                    (when (tmp-p (mem-ref-base a)) (ra-insert-operand ra (list (tmp-id (mem-ref-base a)) :base a)))
                    (when (tmp-p (mem-ref-index a)) (ra-insert-operand ra (list (tmp-id (mem-ref-index a)) :index a))))
                   ((tmp-p a) (ra-insert-operand ra (list (tmp-id a) (car spec) i))))))
+            ;; qbcl #27 option (c): a list op's values past two are uses at
+            ;; the op, allocated with its operands (so each holds its own
+            ;; register there)
+            (loop for a in (ins-xargs i) for n from 0
+                  when (tmp-p a)
+                    do (ra-insert-operand ra (list (tmp-id a) :xarg (cons i n))))
             (let ((allocd '()))
               (loop for e across ra do
                 (let ((nr (ra-ralloc cur (first e))))

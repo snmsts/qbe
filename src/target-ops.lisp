@@ -37,11 +37,17 @@
   targets       ; target names (target-name) that accept the op
   result        ; nil, a result class (:l), or a list of classes ((:w :l))
   args          ; list of argument classes, at most two: :w :l, or :same
-                ; (the instruction's own class)
+                ; (the instruction's own class).  A :list-args op may give
+                ; more (:w or :l): the values past two (see list-args).
   list-args     ; t if the IL writes the arguments as a list, `name (a, b)`.
                 ; For ops whose argument count is open-ended (qbcl #27's error
-                ; traps): producers write lists from the start, and qbe-cl
-                ; accepts at most two until instructions carry longer lists.
+                ; traps).  Up to two values are the op's own operands (any
+                ; count up to two, as before).  An op declared with more than
+                ; two :args takes exactly that many (qbcl #27 option (c)):
+                ; the first two are its operands and the rest ride in `xarg`
+                ; pseudo instructions before it until isel puts them in
+                ; ins-xargs (ir.lisp), where liveness, spill and rega see
+                ; them as uses at the op, each in a register there.
   effect        ; one of *target-op-effects*
   commutes      ; t if the two arguments may be swapped (gvn)
   needs-frame   ; t if the function must keep an rbp frame (fn-dynalloc)
@@ -110,7 +116,16 @@ setthread (:l :e :e :e) (:x :e :e :e)."
   (let ((old (gethash il-name *writable-op*)))
     (when (and old (not (eq old op)))
       (error "qbe: target op ~s: ~s already names ~s" op il-name old)))
-  (multiple-value-bind (a0 a1) (target-op-argcls result args)
+  (when (> (length args) 2)
+    ;; qbcl #27 option (c): the values past two are xargs (see the struct)
+    (unless list-args
+      (error "qbe: target op ~s with ~d arguments: more than 2 needs :list-args" op (length args)))
+    (dolist (a (nthcdr 2 args))
+      (unless (member a '(:w :l))
+        (error "qbe: target op ~s: a value past the second must be of class :w or :l, not ~s" op a)))
+    (when fixed-regs
+      (error "qbe: target op ~s: :fixed-regs with more than 2 arguments" op)))
+  (multiple-value-bind (a0 a1) (target-op-argcls result (subseq args 0 (min 2 (length args))))
     (setf (gethash op *optab*)
           (%make-opdesc :argcls0 a0 :argcls1 a1
                         :canfold nil :hasid nil :idval 0 :commutes (and commutes t) :assoc nil
@@ -148,6 +163,19 @@ registration."
   "True if OP is a declared target op whose IL writes its arguments as a list."
   (let ((d (target-op op)))
     (and d (target-op-list-args d))))
+
+(defun target-op-nxargs (op)
+  "How many values past the first two the declared list op OP takes (its
+xargs, ir.lisp), 0 for any other op."
+  (let ((d (target-op op)))
+    (if (and d (target-op-list-args d))
+        (max 0 (- (length (target-op-args d)) 2))
+        0)))
+
+(defun ins-list-values (i)
+  "Every value of the list op I, in IL order: its operands, then its xargs
+(after isel; before isel they are the `xarg` instructions before it)."
+  (append (remove nil (list (ins-arg0 i) (ins-arg1 i))) (ins-xargs i)))
 
 (defun target-op-writes-memory-p (op)
   "True if OP is a declared target op that writes memory (:mem-write or

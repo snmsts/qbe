@@ -110,7 +110,8 @@ Not upstream: also a declared target op whose :effect is :reads-state
 
 (defun copy-ins (i)
   (make-instance 'ins :op (ins-op i) :cls (ins-cls i) :to (ins-to i)
-                 :arg0 (ins-arg0 i) :arg1 (ins-arg1 i) :ctx (ins-ctx i)))
+                 :arg0 (ins-arg0 i) :arg1 (ins-arg1 i) :ctx (ins-ctx i)
+                 :xargs (copy-list (ins-xargs i))))
 
 ;;; --- schedule early: place each value at its earliest legal (deepest) block
 
@@ -246,6 +247,14 @@ Not upstream: also a declared target op whose :effect is :reads-state
          (loop while (and (> lo 0) (par-op-p (ins-op (aref vec (1- lo))))) do (decf lo))
          (loop while (and (< hi n) (par-op-p (ins-op (aref vec hi)))) do (incf hi))
          (values lo hi)))
+      ;; not upstream (qbcl #27 option (c)): a run of `xarg`s and the list
+      ;; op after it stay together, as args and their call do
+      ((or (eq op :xarg) (and (target-op-list-args-p op) (> idx 0)
+                              (eq (ins-op (aref vec (1- idx))) :xarg)))
+       (let ((lo idx) (hi idx))
+         (loop while (and (> lo 0) (eq (ins-op (aref vec (1- lo))) :xarg)) do (decf lo))
+         (loop while (and (< hi n) (eq (ins-op (aref vec hi)) :xarg)) do (incf hi))
+         (values lo (min n (1+ hi)))))
       ((or (eq op :call) (arg-op-p op))
        (let ((lo idx) (hi idx))
          (loop while (and (> lo 0) (arg-op-p (ins-op (aref vec (1- lo))))) do (decf lo))

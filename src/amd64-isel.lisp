@@ -515,6 +515,20 @@ the instruction that can trap (not upstream, qbcl #31)."
 (defun sel-target-op (i fn d)
   (cond
     ((target-op-isel d) (funcall (target-op-isel d) i fn))
+    ((ins-xargs i)
+     ;; qbcl #27 option (c): each extra value in a temp of its own (a constant
+     ;; or a fast-local slot is copied first), as fixarg does for operands
+     (let ((ic (copy-ins i)) (pre '()))
+       (setf (ins-xargs ic)
+             (mapcar (lambda (a)
+                       (if (and (tmp-p a) (not (rslot a)))
+                           a
+                           (let ((tm (newtmp "isel" :l fn))) (push (cons tm a) pre) tm)))
+                     (ins-xargs ic)))
+       (emit-fix ic fn)
+       (dolist (p pre)
+         (emit :copy :l (car p) (cdr p) nil)
+         (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn)))))
     ((null (target-op-fixed-regs d))
       (sel-emit i fn))
     (t
@@ -623,6 +637,8 @@ the instruction that can trap (not upstream, qbcl #31)."
   (let ((op (ins-op i)) (k (ins-cls i)))
     (cond
       ((eq op :nop))
+      ((eq op :xarg)                    ; folded into its list op (amd64-isel)
+       (error "qbe: an xarg not followed by the list op it belongs to"))
       ((member op *sel-passthrough*) (sel-emit i fn))
       ((target-op op) (sel-target-op i fn (target-op op)))   ; target-ops.lisp
       ((member op '(:div :rem :udiv :urem))
@@ -847,7 +863,22 @@ the instruction that can trap (not upstream, qbcl #31)."
         (let* ((vec (coerce (blk-ins b) 'vector)) (k (1- (length vec))))
           (loop while (>= k 0) do
             (let ((i (aref vec k)))
-              (if (eq (ins-op i) :sel1)
-                  (setf k (1- (selsel fn b vec k)))
-                  (progn (sel i fn) (decf k))))))
+              (cond
+                ((eq (ins-op i) :sel1)
+                 (setf k (1- (selsel fn b vec k))))
+                ;; not upstream (qbcl #27 option (c)): a list op takes the
+                ;; values of the `xarg`s right before it as its xargs
+                ((plusp (target-op-nxargs (ins-op i)))
+                 (let ((nx (target-op-nxargs (ins-op i))))
+                   (unless (and (>= (- k nx) 0)
+                                (loop for j from (- k nx) below k
+                                      always (eq (ins-op (aref vec j)) :xarg)))
+                     (error "qbe: ~a: its ~d values past the second are not right before it"
+                            (op-name (ins-op i)) nx))
+                   (let ((ic (copy-ins i)))
+                     (setf (ins-xargs ic) (loop for j from (- k nx) below k
+                                                collect (ins-arg0 (aref vec j))))
+                     (sel ic fn))
+                   (decf k (1+ nx))))
+                (t (sel i fn) (decf k))))))
         (setf (blk-ins b) *emitted*)))))

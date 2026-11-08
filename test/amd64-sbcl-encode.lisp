@@ -13,6 +13,8 @@
 (handler-bind ((warning #'muffle-warning))
   (asdf:load-system "qbe-cl" :verbose nil))
 (in-package #:qbe)
+;; testtrap4/8, used by the e2e module (qbcl #27 option (c))
+(load (merge-pathnames "sbcl-trap-op.lisp" (directory-namestring *load-truename*)))
 
 (defun sbcl-e2e-module-text ()
   "The IL module of test/amd64-sbcl-e2e.lisp (its *lisp-module* string)."

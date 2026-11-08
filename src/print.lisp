@@ -80,7 +80,9 @@
 
 (defvar *print-blk* nil "The block print-fn is printing (for blkaddr).")
 
-(defun print-ins (i stream)
+(defun print-ins (i stream &optional pending-xargs)
+  "PENDING-XARGS: the values of the `xarg` instructions right before I (qbcl
+#27 option (c)), printed at the end of I's list."
   (write-char #\Tab stream)
   (let ((to (ins-to i)))
     (unless (null to)
@@ -99,6 +101,9 @@
        (unless (null (ins-arg1 i))
          (write-string ", " stream)
          (print-ref (ins-arg1 i) stream))
+       (dolist (x (append pending-xargs (ins-xargs i)))   ; qbcl #27 option (c)
+         (write-string ", " stream)
+         (print-ref x stream))
        (write-char #\) stream))
       (t
        (unless (null (ins-arg0 i))
@@ -147,7 +152,18 @@
   (dolist (b (fn-blocks fn))
     (format stream "@~a~%" (blk-name b))
     (dolist (p (blk-phis b)) (print-phi p stream))
-    (let ((*print-blk* b)) (dolist (i (blk-ins b)) (print-ins i stream)))
+    (let ((*print-blk* b) (pending '()))
+      ;; `xarg`s print inside the list op that follows them, as written
+      ;; (qbcl #27 option (c)); one not followed by a list op prints as is
+      (dolist (i (blk-ins b))
+        (cond ((eq (ins-op i) :xarg) (push i pending))
+              ((and pending (target-op-list-args-p (ins-op i)))
+               (print-ins i stream (mapcar #'ins-arg0 (reverse pending)))
+               (setf pending '()))
+              (t (dolist (x (reverse pending)) (print-ins x stream))
+                 (setf pending '())
+                 (print-ins i stream))))
+      (dolist (x (reverse pending)) (print-ins x stream)))
     (print-jmp b fn stream))
   (format stream "}~%"))
 

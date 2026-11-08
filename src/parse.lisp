@@ -455,9 +455,19 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                (if (eq (car (lx-peek l)) :rparen) (return) (expect l :comma)))
              (expect l :rparen)
              (setf acc (nreverse acc))
-             (when (> (length acc) 2)
-               (error "qbe: ~a takes at most 2 values (~d given); longer lists wait for qbcl #27 option (c)"
-                      (op-name opk) (length acc)))
+             ;; qbcl #27 option (c): an op declared with more than two
+             ;; values takes exactly that many; the values past two become
+             ;; `xarg` instructions right before it (ir.lisp ins-xargs).  An
+             ;; op declared with two or fewer takes at most two, as before.
+             (let ((nx (target-op-nxargs opk)))
+               (cond
+                 ((plusp nx)
+                  (unless (= (length acc) (+ 2 nx))
+                    (error "qbe: ~a takes ~d values (~d given)" (op-name opk) (+ 2 nx) (length acc)))
+                  (dolist (v (nthcdr 2 acc))
+                    (emit (make-instance 'ins :op :xarg :cls :l :arg0 v))))
+                 ((> (length acc) 2)
+                  (error "qbe: ~a takes at most 2 values (~d given)" (op-name opk) (length acc)))))
              (values (first acc) (second acc))))
          (op-args (opk)                     ; the arguments of a plain op
            (if (target-op-list-args-p opk) (parse-list-args opk) (parse-args)))

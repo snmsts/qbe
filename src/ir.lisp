@@ -113,7 +113,15 @@
    ;; instruction that can trap (the SSE op, never a two-address copy); the
    ;; amd64 encoder reports that instruction's start offset and its final
    ;; operand locations as an :ins-context pseudo-fixup.  Other targets ignore it.
-   (ctx  :initarg :ctx  :initform nil :accessor ins-ctx)))
+   (ctx  :initarg :ctx  :initform nil :accessor ins-ctx)
+   ;; not upstream (qbcl #27 option (c)): the values of a declared list op
+   ;; (target-ops.lisp :list-args) past its first two, in order.  Before isel
+   ;; they travel as `xarg` pseudo instructions right before the op, so every
+   ;; mid-end pass sees ordinary uses; isel moves them here.  From then on
+   ;; liveness, fill-cost, spill and rega treat each one as a use at the op
+   ;; (in a register at the op, like arg0/arg1), and the op's emitter and
+   ;; encoder read their final registers here.  NIL for every other ins.
+   (xargs :initarg :xargs :initform nil :accessor ins-xargs)))
 
 (defclass phi ()
   ((to   :initarg :to   :accessor phi-to)

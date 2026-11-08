@@ -213,6 +213,11 @@ by an alias prints that alias."
     (:copy (:w :l :s :d) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 0)
     (:dbgloc (:w :e :e :e) (:w :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:keepalive (:l :l :l :l) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
+    ;; not upstream (qbcl #27 option (c)): one value of the declared list op
+    ;; that follows it, past that op's first two (ir.lisp ins-xargs).  Not
+    ;; written in IL (parse makes it from `name (a, b, c)`); pinned so it
+    ;; keeps its place before the op.
+    (:xarg (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     ;; mkobj is pinned: it tags a fresh allocation inside pseudo-atomic and
     ;; must stay there (gvn.lisp pinned-ins, gcroots.lisp)
     (:mkobj (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)

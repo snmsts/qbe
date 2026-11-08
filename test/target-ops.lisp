@@ -248,11 +248,195 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
                  (blk-ins (fn-start fn))))))
 (let ((msg (handler-case (progn (parse-string (list-module "	testlist2 (%x, %y, %x)")) nil)
              (error (c) (princ-to-string c)))))
-  (check (format nil "three values are refused with a clear error: ~a" msg)
+  (check (format nil "three values for an op declared with two are refused: ~a" msg)
          (and msg (search "testlist2 takes at most 2 values (3 given)" msg))))
 (let ((msg (handler-case (progn (parse-string (list-module "	testlist2 %x, %y")) nil)
              (error (c) (princ-to-string c)))))
   (check (format nil "a list op without parentheses is refused: ~a" msg) msg))
+
+;;; 5. more than two values (qbcl #27 option (c)): an op declared with N > 2
+;;;    :args takes exactly N; values 3..N ride in `xarg`s before it, which
+;;;    gcm keeps next to it and isel folds into ins-xargs; liveness, spill
+;;;    and rega treat them as uses at the op, each in a register there.
+;;;    testtrap4/8 (test/sbcl-trap-op.lisp) write SBCL's trap bytes.
+(load (merge-pathnames "sbcl-trap-op.lisp" (directory-namestring *load-truename*)))
+
+(defun trap-module (params body)
+  (format nil "export lisp function l $f(~a) {~%@s~%~a~%}~%" params body))
+
+;; parse: two operands and the xargs in order, right before the op
+(let* ((fn (first (module-funcs (parse-string (trap-module "l %a, l %b, l %c"
+                                                           "	testtrap4 (%a, %b, %c, 7)
+	hlt")))))
+       (ins (blk-ins (fn-start fn)))
+       (k (position :test-trap4 ins :key #'ins-op))
+       (op (and k (nth k ins))))
+  (check "parse: the op is there" op)
+  (when op
+    (check "parse: values 1 and 2 are the op's operands"
+           (and (tmp-p (ins-arg0 op)) (string= (tmp-name (ins-arg0 op)) "a")
+                (tmp-p (ins-arg1 op)) (string= (tmp-name (ins-arg1 op)) "b")))
+    (check "parse: values 3 and 4 are xargs right before it, in order"
+           (and (>= k 2)
+                (eq (ins-op (nth (- k 2) ins)) :xarg) (eq (ins-op (nth (- k 1) ins)) :xarg)
+                (tmp-p (ins-arg0 (nth (- k 2) ins)))
+                (string= (tmp-name (ins-arg0 (nth (- k 2) ins))) "c")
+                (con-p (ins-arg0 (nth (- k 1) ins)))))
+    (check "parse: no xargs on the op before isel" (null (ins-xargs op)))))
+;; print: the dump shows the list as written and parses back to the same text
+(let* ((src (trap-module "l %a, l %b, l %c" "	testtrap4 (%a, %b, %c, 7)
+	hlt"))
+       (d1 (printed src))
+       (d2 (handler-case
+               (printed (with-output-to-string (s)
+                          ;; the dump's header and `par`s back into a signature
+                          (format s "export lisp function l $f(l %a, l %b, l %c) {~%")
+                          (with-input-from-string (in d1)
+                            (read-line in)
+                            (loop for line = (read-line in nil) while line
+                                  unless (search "=l par" line) do (write-line line s)))))
+             (error (c) (format nil "parse error: ~a" c)))))
+  (check (format nil "print: the list as written: ~a" d1)
+         (search (format nil "~Ctesttrap4 (%a, %b, %c, 7)~%" #\Tab) d1))
+  (check (format nil "print: parses back to the same text~%~a~%--- vs ---~%~a" d1 d2)
+         (string= d1 d2)))
+;; wrong counts
+(dolist (case '(("(%a, %b, %c)" "testtrap4 takes 4 values (3 given)")
+                ("(%a, %b, %c, %a, %b)" "testtrap4 takes 4 values (5 given)")
+                ("(%a, %b)" "testtrap4 takes 4 values (2 given)")))
+  (destructuring-bind (args want) case
+    (let ((msg (handler-case (progn (parse-string (trap-module "l %a, l %b, l %c"
+                                                               (format nil "	testtrap4 ~a~%	hlt" args)))
+                                    nil)
+                 (error (c) (princ-to-string c)))))
+      (check (format nil "~a refused: ~a" args msg) (and msg (search want msg))))))
+;; declarations: more than two values only for a list op, only of class w/l
+(dolist (case '(((:args (:l :l :l)) "more than 2 needs :list-args")
+                ((:args (:l :l :d) :list-args t) "must be of class :w or :l")))
+  (destructuring-bind (opts want) case
+    (let ((msg (handler-case (progn (apply #'register-target-op :test-bad3
+                                           :il-name "testbad3" :targets '("amd64_sbcl") :result nil
+                                           :emit "" :encode (lambda (e i) (declare (ignore e i)))
+                                           opts)
+                                    nil)
+                 (error (c) (princ-to-string c)))))
+      (check (format nil "declaration ~s refused: ~a" opts msg) (and msg (search want msg))))))
+
+;; gcm keeps the xargs next to the op even when it schedules their
+;; definitions late: %c and %d are computed before the trap in the source, in
+;; another block; gcm may sink them, but not between xarg and the op
+(let* ((fn (through-gcm (trap-module "l %a, l %b, l %n" "	%c =l add %a, 5
+	%d =l mul %b, 3
+	jnz %n, @t, @f
+@t
+	%e =l add %c, %d
+	testtrap4 (%a, %e, %c, %d)
+	hlt
+@f
+	ret 0"))))
+  (check "gcm: the xargs stay right before the op"
+         (every (lambda (b)
+                  (let ((ops (mapcar #'ins-op (blk-ins b))))
+                    (let ((k (position :test-trap4 ops)))
+                      (or (null k)
+                          (and (>= k 2) (eq (nth (- k 1) ops) :xarg) (eq (nth (- k 2) ops) :xarg))))))
+                (fn-blocks fn))))
+
+;; gcroots: a derived pointer among the values past two keeps its base alive
+;; through the op, and the keepalive goes after the op, not between an xarg
+;; and it (isel needs them adjacent)
+(let* ((src (trap-module "o %v, l %b" "	%a =l add %v, 8
+	testtrap4 (%b, %b, %a, %b)
+	hlt"))
+       (fn (after-passes src (list #'fill-cfg #'fill-use #'promote #'fill-use #'ssa #'fill-use
+                                   #'fill-alias #'loadopt #'fill-use #'fill-alias #'coalesce
+                                   #'fill-use #'fill-dom #'gvn #'fill-cfg #'simplcfg
+                                   #'fill-use #'fill-dom #'gcm #'fill-use
+                                   #'ifconvert #'fill-cfg #'fill-use #'fill-dom #'gcroots)))
+       (ops (mapcar #'ins-op (blk-ins (fn-start fn))))
+       (k (position :test-trap4 ops)))
+  (check (format nil "gcroots: keepalive right after the op, xargs still before it: ~s" ops)
+         (and k (eq (nth (1+ k) ops) :keepalive)
+              (eq (nth (- k 1) ops) :xarg) (eq (nth (- k 2) ops) :xarg)))
+  (check "gcroots: the function goes through the backend"
+         (handler-case (progn (through-backend src) t) (error () nil))))
+
+;; through the whole backend: the xargs are folded in, every value is in a
+;; register, distinct values in distinct registers, the same temp in the same
+;; one, and no xarg instruction is left
+(defun trap-ins (fn op)
+  (loop for b in (fn-blocks fn) append (remove op (blk-ins b) :key #'ins-op :test-not #'eq)))
+
+(let* ((fn (through-backend (trap-module "l %a, l %b, l %n" "	%c =l add %a, 5
+	%d =l mul %b, 3
+	jnz %n, @t, @f
+@t
+	testtrap4 (%c, %d, %c, 7)
+	hlt
+@f
+	%r =l add %c, %d
+	ret %r")))
+       (op (first (trap-ins fn :test-trap4)))
+       (vals (and op (ins-list-values op))))
+  (check "backend: no xarg left" (null (trap-ins fn :xarg)))
+  (check (format nil "backend: four values, all registers: ~s" vals)
+         (and (= (length vals) 4) (every #'reg-p vals)))
+  (when (and (= (length vals) 4) (every #'reg-p vals))
+    (check "backend: the same temp (values 1 and 3) is in the same register"
+           (= (rhw (first vals)) (rhw (third vals))))
+    (check "backend: different values are in different registers"
+           (= 3 (length (remove-duplicates (mapcar #'rhw vals)))))))
+
+;; register pressure: eight values made before a Lisp call (which clobbers
+;; every register) and used on both paths after it are spilled across it
+;; and reloaded for the trap; the
+;; trap still names eight distinct registers, and its values were loaded from
+;; the slots they were spilled to
+(let* ((fn (through-backend (trap-module "l %a, l %b, l %n" "	%v1 =l add %a, 1
+	%v2 =l add %a, 2
+	%v3 =l add %b, 3
+	%v4 =l add %b, 4
+	%v5 =l mul %a, 5
+	%v6 =l mul %b, 6
+	%v7 =l xor %a, 7
+	%v8 =l xor %b, 8
+	%r =l call lisp $g(l %n)
+	jnz %r, @t, @f
+@t
+	testtrap8 (%v1, %v2, %v3, %v4, %v5, %v6, %v7, %v8)
+	hlt
+@f
+	%s1 =l add %v1, %v2
+	%s2 =l add %v3, %v4
+	%s3 =l add %v5, %v6
+	%s4 =l add %v7, %v8
+	%s5 =l add %s1, %s2
+	%s6 =l add %s3, %s4
+	%s7 =l add %s5, %s6
+	ret %s7")))
+       (op (first (trap-ins fn :test-trap8)))
+       (vals (and op (ins-list-values op)))
+       (reloads (loop for b in (fn-blocks fn)
+                      sum (count-if (lambda (i) (and (eq (ins-op i) :load) (slot-ref-p (ins-arg0 i))))
+                                      (blk-ins b)))))
+  (check (format nil "pressure: eight values in eight registers: ~s" vals)
+         (and (= (length vals) 8) (every #'reg-p vals)
+              (= 8 (length (remove-duplicates (mapcar #'rhw vals))))))
+  (check (format nil "pressure: the values were spilled across the call and reloaded (~d reloads)" reloads)
+         (>= reloads 8))
+  (check "pressure: the encoder writes each value's register in SBCL's sc+offset bytes"
+         (and op (every #'reg-p vals)
+              (equal (test-trap-bytes op)
+                     (list* #xcc (test-trap-code)
+                            (loop for r in vals
+                                  append (let ((v (make-array 4 :element-type '(unsigned-byte 8)
+                                                                :fill-pointer 0 :adjustable t)))
+                                           (sb-c:write-var-integer
+                                            (sb-c:make-sc+offset
+                                             (sb-c:sc-number (sb-c:sc-or-lose 'sb-vm::descriptor-reg))
+                                             (rhw r))
+                                            v)
+                                           (coerce v 'list))))))))
 
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))

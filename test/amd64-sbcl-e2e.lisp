@@ -14,6 +14,8 @@
 (handler-bind ((warning #'muffle-warning))
   (asdf:load-system "qbe-cl" :verbose nil))
 (defpackage #:qbe-sbcl-e2e (:use #:cl)) (in-package #:qbe-sbcl-e2e)
+;; testtrap4/8 (qbcl #27 option (c)): error-trap ops with more than two values
+(load (merge-pathnames "sbcl-trap-op.lisp" (directory-namestring *load-truename*)))
 
 (defparameter *lisp-module* "
 # identity, and plain register arguments
@@ -1728,6 +1730,79 @@ export lisp function l $deep(l %n) {
   %r =l call lisp $deep(l %n1)
   ret %r
 }
+
+# qbcl #27 option (c): traps with more than two values (test/sbcl-trap-op.lisp).
+# The driver's SIGTRAP handler decodes the sc+offsets after the int3 and
+# reads each named register out of the signal context.  trap4: a repeated
+# temp and a constant among the values past two.  trap8: eight values made
+# before a Lisp call (every register clobbered) and used on both paths, so
+# they are spilled across the call and reloaded for the trap.
+export lisp function l $trap4(l %a, l %b, l %n) {
+@start
+  %c =l add %a, 5
+  %d =l mul %b, 3
+  jnz %n, @t, @f
+@t
+  testtrap4 (%c, %d, %c, 77)
+  hlt
+@f
+  %r =l add %c, %d
+  ret %r
+}
+# trap4loop: the values are made before a loop and read only by the trap in
+# it; the loop's call clobbers every register, so they live in slots around
+# the back edge (the liveness of the xargs must reach the loop header).
+export lisp function l $trap4loop(l %a, l %b, l %n) {
+@start
+  %c =l add %a, 5
+  %d =l mul %b, 3
+  %e0 =l xor %a, 9
+  %f0 =l add %b, 11
+  # through calls, so that gcm cannot sink them into @trap
+  %e =l call lisp $id(l %e0)
+  %f =l call lisp $id(l %f0)
+  jmp @loop
+@loop
+  %i =l phi @start %n, @body %i1
+  %acc =l phi @start 0, @body %acc1
+  %t =l ceql %i, 2
+  jnz %t, @trap, @body
+@trap
+  testtrap4 (%c, %d, %e, %f)
+  hlt
+@body
+  %r =l call lisp $id(l %i)
+  %acc1 =l add %acc, %r
+  %i1 =l sub %i, 1
+  jnz %i1, @loop, @done
+@done
+  ret %acc1
+}
+export lisp function l $trap8(l %a, l %b, l %n) {
+@start
+  %v1 =l add %a, 1
+  %v2 =l add %a, 2
+  %v3 =l add %b, 3
+  %v4 =l add %b, 4
+  %v5 =l mul %a, 5
+  %v6 =l mul %b, 6
+  %v7 =l xor %a, 7
+  %v8 =l xor %b, 8
+  %r =l call lisp $id(l %n)
+  jnz %r, @t, @f
+@t
+  testtrap8 (%v1, %v2, %v3, %v4, %v5, %v6, %v7, %v8)
+  hlt
+@f
+  %s1 =l add %v1, %v2
+  %s2 =l add %v3, %v4
+  %s3 =l add %v5, %v6
+  %s4 =l add %v7, %v8
+  %s5 =l add %s1, %s2
+  %s6 =l add %s3, %s4
+  %s7 =l add %s5, %s6
+  ret %s7
+}
 ")
 
 (defparameter *driver-asm* "
@@ -1917,6 +1992,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
   ctxarith(), ctxpress(), ctxpresss();
 extern long spillsc(long);
+extern int trap_tests(void);
 extern void mv_return_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
@@ -2113,9 +2189,93 @@ int main(void) {
            ok ? \"ok  \" : \"FAIL\", r, on ? \"on\" : \"NOT on\", canary == 99 ? \"intact\" : \"BROKEN\");
     if (!ok) fails++;
   }
+  printf(\"-- traps with more than two values (qbcl #27 option (c))\\n\");
+  fails += trap_tests();
   return fails;
 }
 ")
+
+;;; The SIGTRAP side of $trap4/$trap8 (a translation unit of its own, for
+;;; _GNU_SOURCE).  ~a is the table of the sc+offset bytes the host SBCL
+;;; writes for a descriptor-reg in each of the 16 registers, and the code byte.
+(defparameter *trap-driver-c* "
+#define _GNU_SOURCE
+#include <signal.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+#include <ucontext.h>
+extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
+extern long trap4(), trap4loop(), trap8();
+~a
+static const int hw2greg[16] = { REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI,
+  REG_RDI, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15 };
+static sigjmp_buf trap_jb;
+static int trap_n, trap_bad, trap_regs[16];
+static long trap_vals[16];
+static void on_trap(int sig, siginfo_t *si, void *ctx) {
+  ucontext_t *uc = ctx;
+  unsigned char *pc = (unsigned char *)uc->uc_mcontext.gregs[REG_RIP];  /* after the CC */
+  unsigned char *p = pc + 1;
+  (void)sig; (void)si;
+  trap_bad = pc[-1] != 0xcc ? 1 : pc[0] != trap_code ? 2 : 0;
+  for (int k = 0; k < trap_n && !trap_bad; k++) {
+    int r = -1;
+    for (int j = 0; j < 16; j++)
+      if (memcmp(p, trap_enc[j], trap_enc_len[j]) == 0) { r = j; break; }
+    if (r < 0) { trap_bad = 3; break; }
+    trap_regs[k] = r;
+    trap_vals[k] = uc->uc_mcontext.gregs[hw2greg[r]];
+    p += trap_enc_len[r];
+  }
+  siglongjmp(trap_jb, 1);
+}
+static int fails;
+static void trap_case(const char *name, void *fn, long a, long b, int n, const long *want, long nontrap,
+                      long n_ok, long n_trap) {
+  long r = call_lisp(fn, a, b, n_ok, 3);
+  int ok = r == nontrap;
+  printf(\"%s %s without the trap => %ld (want %ld)\\n\", ok ? \"ok  \" : \"FAIL\", name, r, nontrap);
+  if (!ok) fails++;
+  trap_n = n; trap_bad = -1;
+  if (sigsetjmp(trap_jb, 1) == 0) {
+    call_lisp(fn, a, b, n_trap, 3);
+    printf(\"FAIL %s: no trap\\n\", name); fails++; return;
+  }
+  ok = trap_bad == 0;
+  for (int k = 0; k < n && ok; k++) ok = trap_vals[k] == want[k];
+  printf(\"%s %s trap: \", ok ? \"ok  \" : \"FAIL\", name);
+  for (int k = 0; k < n; k++) printf(\"%ld@r%d%s\", trap_vals[k], trap_regs[k], k + 1 < n ? \" \" : \"\");
+  printf(\" (bad=%d)\\n\", trap_bad);
+  if (!ok) fails++;
+}
+int trap_tests(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = on_trap; sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGTRAP, &sa, 0);
+  long a = 1000, b = 37;
+  long w4[4] = { a + 5, b * 3, a + 5, 77 };
+  trap_case(\"trap4\", trap4, a, b, 4, w4, a + 5 + b * 3, 0, 1);
+  long w4l[4] = { a + 5, b * 3, a ^ 9, b + 11 };
+  trap_case(\"trap4loop\", trap4loop, a, b, 4, w4l, 1, 1, 5);
+  long w8[8] = { a + 1, a + 2, b + 3, b + 4, a * 5, b * 6, a ^ 7, b ^ 8 };
+  long s8 = 0; for (int k = 0; k < 8; k++) s8 += w8[k];
+  trap_case(\"trap8\", trap8, a, b, 8, w8, s8, 0, 1);
+  signal(SIGTRAP, SIG_DFL);
+  return fails;
+}
+")
+
+(defun trap-table-c ()
+  "The C table of sc+offset bytes per register (test/sbcl-trap-op.lisp)."
+  (with-output-to-string (s)
+    (format s "static const int trap_code = ~d;~%" (qbe::test-trap-code))
+    (format s "static const unsigned char trap_enc[16][8] = {~{~a~^, ~}};~%"
+            (loop for r below 16
+                  collect (format nil "{~{~d~^, ~}}" (qbe::test-trap-sc+offset-bytes r))))
+    (format s "static const int trap_enc_len[16] = {~{~d~^, ~}};~%"
+            (loop for r below 16 collect (length (qbe::test-trap-sc+offset-bytes r))))))
 
 (defun write-file (path text)
   (with-open-file (s path :direction :output :if-exists :supersede) (write-string text s))
@@ -2311,11 +2471,13 @@ int main(void) {
          (lisp-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-lisp.s") asm))
          (drv-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-drv.s") *driver-asm*))
          (drv-c (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-main.c") *driver-c*))
+         (trap-c (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-trap.c")
+                             (format nil *trap-driver-c* (trap-table-c))))
          (exe (uiop:tmpize-pathname #p"/tmp/sbcl-e2e.out")))
     (check-not-folded asm)
     (uiop:run-program (list "cc" "-O0" "-fno-omit-frame-pointer"
                             (namestring lisp-s) (namestring drv-s) (namestring drv-c)
-                            "-o" (namestring exe))
+                            (namestring trap-c) "-o" (namestring exe))
                       :output t :error-output t)
     (multiple-value-bind (out err code)
         (uiop:run-program (list (namestring exe)) :output :string :error-output :string

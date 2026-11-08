@@ -158,7 +158,7 @@ use as one) or of a declared target op."
   (let ((op (ins-op i)))
     (cond ((isload-op op) (= n 0))
           ((isstore-op op) (= n 1))
-          ((member op '(:call :arg :blit0 :blit1 :salloc)) t)
+          ((member op '(:call :arg :blit0 :blit1 :salloc :xarg)) t)
           ((target-op op) t))))
 
 (defun gcroots (fn)
@@ -284,6 +284,10 @@ use as one) or of a declared target op."
                              (when (arg-op-p (ins-op i))
                                (setf at (or (position :call ins :key #'ins-op :start k) k)))
                              (when (eq (ins-op i) :call) (setf at k))
+                             ;; a list op's extra value (qbcl #27 option
+                             ;; (c)) is used at the op after its xarg run
+                             (when (eq (ins-op i) :xarg)
+                               (setf at (or (position :xarg ins :key #'ins-op :start k :test-not #'eq) k)))
                              (loop while (and (< (1+ at) (length ins))
                                               (member (ins-op (aref ins (1+ at))) '(:lispval :lispcount :lispmvstart :blit1)))
                                    do (incf at))
