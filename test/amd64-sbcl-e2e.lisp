@@ -704,6 +704,53 @@ export lisp function l $undefcopy(l %c, l %x) {
 @skip
   ret %d
 }
+# float operations on constants are not folded on amd64_sbcl (qbcl #31): the
+# instruction runs, so its trap and rounding follow the run-time MXCSR as in
+# stock SBCL.  The result comes back as its bits.  Constants as literals and
+# as a cast of integer bits (the form qbcl's spike emits).
+export lisp function l $fdivc() {
+@start
+  %q =s div s_1, s_2
+  %k =w cast %q
+  %r =l extuw %k
+  ret %r
+}
+export lisp function l $fcastdiv() {
+@start
+  %ka =w copy 1065353216
+  %kb =w copy 1073741824
+  %a =s cast %ka
+  %b =s cast %kb
+  %q =s div %a, %b
+  %k =w cast %q
+  %r =l extuw %k
+  ret %r
+}
+export lisp function l $dcastadd() {
+@start
+  %ka =l copy 4607182418800017408
+  %kb =l copy 4611686018427387904
+  %a =d cast %ka
+  %b =d cast %kb
+  %s =d add %a, %b
+  %r =l cast %s
+  ret %r
+}
+export lisp function l $fcastlt() {
+@start
+  %ka =w copy 3212836864
+  %kb =w copy 1065353216
+  %a =s cast %ka
+  %b =s cast %kb
+  %c =w clts %a, %b
+  %r =l extuw %c
+  ret %r
+}
+export lisp function l $dtoic() {
+@start
+  %r =l dtosi d_-7.5
+  ret %r
+}
 # imul with a spill-slot source under register pressure: `imulq -40(%rbp), %r15`,
 # which the encoder lacked (0F AF over memory).  A qbcl P3 component in
 # alieneval.lisp fell back to stock with enc: TODO.  Compiled (and encoded) only.
@@ -1561,7 +1608,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
-  pushcall(), pushmv(), undefcopy();
+  pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic();
 extern void mv_return_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
@@ -1665,6 +1712,12 @@ static void run_all(void) {
   check_mv(\"argument count\", call(argc, 1, 2, 3, 3), 6, 2, 0);
   check(\"UNDEF on the path that does not read it\", call(undefcopy, 2, 10, 0, 2), 11 + 15);
   check(\"UNDEF path not taken\", call(undefcopy, 0, 10, 0, 2), 15);
+  /* float ops on constants run, not folded (qbcl #31); bits of the result */
+  check(\"float: 1.0/2.0 literals\", call(fdivc, 0, 0, 0, 0), 0x3f000000);
+  check(\"float: 1.0/2.0 cast of bits\", call(fcastdiv, 0, 0, 0, 0), 0x3f000000);
+  check(\"double: 1.0+2.0 cast of bits\", call(dcastadd, 0, 0, 0, 0), 0x4008000000000000L);
+  check(\"float: -1.0 < 1.0 cast of bits\", call(fcastlt, 0, 0, 0, 0), 1);
+  check(\"double: dtosi -7.5\", call(dtoic, 0, 0, 0, 0), -7);
   /* tail calls: constant stack depth, more and fewer stack args, via a register */
   check(\"tail calls: even(10000000)\", call(even, 10000000, 0, 0, 1), 1);
   check(\"tail calls: odd(7)\", call(odd, 7, 0, 0, 1), 1);
@@ -1784,6 +1837,22 @@ int main(void) {
               (t (format t "FAIL refused: ~a (~:[compiled~;~:*~a~])~%" name err)
                  (uiop:quit 1)))))))
 
+;;; Float operations on constants that must stay instructions on amd64_sbcl
+;;; (gvn's float-fold-off-p, qbcl #31): (function mnemonic).
+(defparameter *unfolded-float-ops*
+  '(("fdivc" "divss") ("fcastdiv" "divss") ("dcastadd" "addsd")
+    ("fcastlt" "ucomiss") ("dtoic" "cvttsd2si")))
+
+(defun check-not-folded (asm)
+  (dolist (f *unfolded-float-ops*)
+    (destructuring-bind (name mnemonic) f
+      (let* ((start (search (format nil "~%~a:~%" name) asm))
+             (end (and start (search (format nil "/* end function ~a */" name) asm :start2 start))))
+        (cond ((and end (search mnemonic asm :start2 start :end2 end))
+               (format t "ok   not folded: ~a keeps ~a~%" name mnemonic))
+              (t (format t "FAIL not folded: ~a has no ~a~%" name mnemonic)
+                 (uiop:quit 1)))))))
+
 (defun run ()
   (check-refused)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
@@ -1791,6 +1860,7 @@ int main(void) {
          (drv-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-drv.s") *driver-asm*))
          (drv-c (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-main.c") *driver-c*))
          (exe (uiop:tmpize-pathname #p"/tmp/sbcl-e2e.out")))
+    (check-not-folded asm)
     (uiop:run-program (list "cc" "-O0" "-fno-omit-frame-pointer"
                             (namestring lisp-s) (namestring drv-s) (namestring drv-c)
                             "-o" (namestring exe))

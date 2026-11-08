@@ -376,9 +376,30 @@
              (:cast (bits->single (con-ibits cl))))
            'single-float)))))
 
+;;; Not upstream (qbcl #31): no float folding for SBCL.  Stock SBCL's float
+;;; VOPs never fold: addss/divss/ucomiss run at run time, so the trap
+;;; (FLOATING-POINT-OVERFLOW, DIVISION-BY-ZERO, INVALID) and the rounding
+;;; follow the run-time MXCSR.  SBCL's IR1 has already folded every constant
+;;; float operation that does not trap, so what reaches qbe-cl with constant
+;;; arguments is mostly the trapping ones, e.g. (* 1f30 1f30).  So in a `lisp`
+;;; function, or anywhere on the amd64_sbcl target (its SysV functions run
+;;; under SBCL's MXCSR too), float arithmetic, int<->float conversions and
+;;; float compares are left to run time.  `cast` is an exact bit
+;;; reinterpretation and still folds, as do integer operations.  Other
+;;; targets fold as upstream.
+(defun float-fold-off-p (fn)
+  (or (lisp-target-p) (lisp-fn-p fn)))
+
+(defun float-op-p (op cls)
+  "Does OP of class CLS compute on floats (and so trap or round)?"
+  (or (flt-cmp-p op)
+      (member op '(:stosi :stoui :dtosi :dtoui))
+      (and (member cls '(:s :d)) (not (eq op :cast)))))
+
 (defun opfold (op cls cl cr fn)
   "fold.c opfold: fold OP to a con Ref, or NIL if non-foldable."
   (cond
+    ((and (float-op-p op cls) (float-fold-off-p fn)) nil)
     ((member cls '(:w :l))
      (multiple-value-bind (ok x typ sym symt) (foldint op (eq cls :l) cl cr)
        (when ok
