@@ -258,7 +258,8 @@ the run's first index (rega.c dopm)."
       (decf i1)
       (let* ((orig (aref vec i1))
              (i (make-instance 'ins :op (ins-op orig) :cls (ins-cls orig)
-                               :to (ins-to orig) :arg0 (ins-arg0 orig) :arg1 (ins-arg1 orig)))
+                               :to (ins-to orig) :arg0 (ins-arg0 orig) :arg1 (ins-arg1 orig)
+                               :ctx (ins-ctx orig)))
              (rf -1) (skip nil))
         (push i *emitted*)                    ; emiti(*--i1); i = curi
         (block dispatch

@@ -110,7 +110,7 @@ Not upstream: also a declared target op whose :effect is :reads-state
 
 (defun copy-ins (i)
   (make-instance 'ins :op (ins-op i) :cls (ins-cls i) :to (ins-to i)
-                 :arg0 (ins-arg0 i) :arg1 (ins-arg1 i)))
+                 :arg0 (ins-arg0 i) :arg1 (ins-arg1 i) :ctx (ins-ctx i)))
 
 ;;; --- schedule early: place each value at its earliest legal (deepest) block
 

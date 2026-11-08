@@ -751,6 +751,120 @@ export lisp function l $dtoic() {
   %r =l dtosi d_-7.5
   ret %r
 }
+# context marks (qbcl #31, ins-ctx): each marked instruction reports its SSE
+# instruction's start and final operand locations (check-contexts below); the
+# code is the same as without the marks (amd64-sbcl-encode compares it with `as`).
+# A constant arg0 (div) is loaded by the two-address copy, a constant arg1 (mul)
+# stays a RIP operand; the compare's mark goes on its ucomisd.
+export lisp function l $ctxarith(l %x) {
+@start
+  %a =d sltof %x ctx 1
+  %b =d div d_1, %a ctx 2
+  %c =d mul %a, d_3 ctx 3
+  %d =d sub %c, %b ctx 4
+  %e =s truncd %d ctx 5
+  %f =d exts %e ctx 6
+  %g =w ceqd %f, %d ctx 7
+  %h =l dtosi %f ctx 8
+  %gl =l extuw %g
+  %r =l add %h, %gl
+  ret %r
+}
+# eighteen live doubles: some mulsd read a spill slot directly (a :frame operand)
+export lisp function l $ctxpress(l %x) {
+@start
+  %i0 =l add %x, 1
+  %v0 =d sltof %i0
+  %i1 =l add %x, 2
+  %v1 =d sltof %i1
+  %i2 =l add %x, 3
+  %v2 =d sltof %i2
+  %i3 =l add %x, 4
+  %v3 =d sltof %i3
+  %i4 =l add %x, 5
+  %v4 =d sltof %i4
+  %i5 =l add %x, 6
+  %v5 =d sltof %i5
+  %i6 =l add %x, 7
+  %v6 =d sltof %i6
+  %i7 =l add %x, 8
+  %v7 =d sltof %i7
+  %i8 =l add %x, 9
+  %v8 =d sltof %i8
+  %i9 =l add %x, 10
+  %v9 =d sltof %i9
+  %i10 =l add %x, 11
+  %v10 =d sltof %i10
+  %i11 =l add %x, 12
+  %v11 =d sltof %i11
+  %i12 =l add %x, 13
+  %v12 =d sltof %i12
+  %i13 =l add %x, 14
+  %v13 =d sltof %i13
+  %i14 =l add %x, 15
+  %v14 =d sltof %i14
+  %i15 =l add %x, 16
+  %v15 =d sltof %i15
+  %i16 =l add %x, 17
+  %v16 =d sltof %i16
+  %i17 =l add %x, 18
+  %v17 =d sltof %i17
+  %q0 =d mul %v0, %v7 ctx 20
+  %q1 =d mul %v1, %v8 ctx 21
+  %q2 =d mul %v2, %v9 ctx 22
+  %q3 =d mul %v3, %v10 ctx 23
+  %q4 =d mul %v4, %v11 ctx 24
+  %q5 =d mul %v5, %v12 ctx 25
+  %q6 =d mul %v6, %v13 ctx 26
+  %q7 =d mul %v7, %v14 ctx 27
+  %q8 =d mul %v8, %v15 ctx 28
+  %q9 =d mul %v9, %v16 ctx 29
+  %q10 =d mul %v10, %v17 ctx 30
+  %q11 =d mul %v11, %v0 ctx 31
+  %q12 =d mul %v12, %v1 ctx 32
+  %q13 =d mul %v13, %v2 ctx 33
+  %q14 =d mul %v14, %v3 ctx 34
+  %q15 =d mul %v15, %v4 ctx 35
+  %q16 =d mul %v16, %v5 ctx 36
+  %q17 =d mul %v17, %v6 ctx 37
+  %a1 =d add %q0, %q1
+  %a2 =d add %a1, %q2
+  %a3 =d add %a2, %q3
+  %a4 =d add %a3, %q4
+  %a5 =d add %a4, %q5
+  %a6 =d add %a5, %q6
+  %a7 =d add %a6, %q7
+  %a8 =d add %a7, %q8
+  %a9 =d add %a8, %q9
+  %a10 =d add %a9, %q10
+  %a11 =d add %a10, %q11
+  %a12 =d add %a11, %q12
+  %a13 =d add %a12, %q13
+  %a14 =d add %a13, %q14
+  %a15 =d add %a14, %q15
+  %a16 =d add %a15, %q16
+  %a17 =d add %a16, %q17
+  %b0 =d add %a17, %v0
+  %b1 =d add %b0, %v1
+  %b2 =d add %b1, %v2
+  %b3 =d add %b2, %v3
+  %b4 =d add %b3, %v4
+  %b5 =d add %b4, %v5
+  %b6 =d add %b5, %v6
+  %b7 =d add %b6, %v7
+  %b8 =d add %b7, %v8
+  %b9 =d add %b8, %v9
+  %b10 =d add %b9, %v10
+  %b11 =d add %b10, %v11
+  %b12 =d add %b11, %v12
+  %b13 =d add %b12, %v13
+  %b14 =d add %b13, %v14
+  %b15 =d add %b14, %v15
+  %b16 =d add %b15, %v16
+  %b17 =d add %b16, %v17
+  %r =l dtosi %b17
+  ret %r
+}
 # imul with a spill-slot source under register pressure: `imulq -40(%rbp), %r15`,
 # which the encoder lacked (0F AF over memory).  A qbcl P3 component in
 # alieneval.lisp fell back to stock with enc: TODO.  Compiled (and encoded) only.
@@ -1608,7 +1722,8 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
-  pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic();
+  pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
+  ctxarith(), ctxpress();
 extern void mv_return_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
@@ -1718,6 +1833,8 @@ static void run_all(void) {
   check(\"double: 1.0+2.0 cast of bits\", call(dcastadd, 0, 0, 0, 0), 0x4008000000000000L);
   check(\"float: -1.0 < 1.0 cast of bits\", call(fcastlt, 0, 0, 0, 0), 1);
   check(\"double: dtosi -7.5\", call(dtoic, 0, 0, 0, 0), -7);
+  check(\"ctx marks: arithmetic, compare, conversions\", call(ctxarith, 2, 0, 0, 1), 6);
+  check(\"ctx marks: spilled operands\", call(ctxpress, 1, 0, 0, 1), 1965);
   /* tail calls: constant stack depth, more and fewer stack args, via a register */
   check(\"tail calls: even(10000000)\", call(even, 10000000, 0, 0, 1), 1);
   check(\"tail calls: odd(7)\", call(odd, 7, 0, 0, 1), 1);
@@ -1818,6 +1935,12 @@ int main(void) {
   lispsetcount %n
   ret %n
 }")
+    ("ctx on an integer op" "ctx on"
+     "export lisp function l $ctxint(l %n) {
+@start
+  %r =l add %n, 1 ctx 1
+  ret %r
+}")
     ("lispsetcount for 4 values" "lispsetcount"
      "export lisp function l $four(l %n) {
 @start
@@ -1853,8 +1976,99 @@ int main(void) {
               (t (format t "FAIL not folded: ~a has no ~a~%" name mnemonic)
                  (uiop:quit 1)))))))
 
+;;; Context marks (qbcl #31, ins-ctx): every :ins-context pseudo-fixup must
+;;; name the start of its SSE instruction, and its operands must be what that
+;;; instruction's bytes say (decoded here, independently of the encoder):
+;;; ModRM reg = the first operand, r/m = the second -- a register, an rbp
+;;; slot (disp8/disp32), or a RIP constant whose pool entry has the reported
+;;; bits.  (function (ctx opcode-byte operand-kinds)...), and the functions
+;;; that must report at least one :frame operand.
+(defparameter *context-expect*
+  '(("ctxarith" (1 #x2a (:xmm :gpr)) (2 #x5e (:xmm :xmm)) (3 #x59 (:xmm :const))
+     (4 #x5c (:xmm :xmm)) (5 #x5a (:xmm :xmm)) (6 #x5a (:xmm :xmm))
+     (7 #x2e (:xmm :xmm)) (8 #x2c (:gpr :xmm)))))
+
+(defun decode-sse (code off fixups)
+  "Operands (kind n-or-disp-or-bits) of the SSE instruction at OFF, and its opcode."
+  (let ((p off) (rex 0))
+    (when (member (aref code p) '(#x66 #xf2 #xf3)) (incf p))
+    (when (= (logand (aref code p) #xf0) #x40) (setf rex (aref code p)) (incf p))
+    (assert (= (aref code p) #x0f) () "no 0F at ~d" p)
+    (let* ((opc (aref code (+ p 1))) (m (aref code (+ p 2)))
+           (md (ash m -6)) (reg (logior (ash (logand rex 4) 1) (logand (ash m -3) 7)))
+           (rm (logior (ash (logand rex 1) 3) (logand m 7)))
+           (dpos (+ p 3)))
+      (flet ((reg-op (n) (list :reg n))
+             (s8 (b) (if (>= b 128) (- b 256) b))
+             (s32 (k) (let ((v (loop for j below 4 sum (ash (aref code (+ k j)) (* 8 j)))))
+                        (if (>= v #x80000000) (- v #x100000000) v))))
+        (values opc
+                (reg-op reg)
+                (cond ((= md 3) (reg-op rm))
+                      ((and (= md 0) (= (logand m 7) 5))
+                       (let ((f (find-if (lambda (f) (and (= (getf f :offset) dpos) (eq (getf f :kind) :pc32)))
+                                         fixups)))
+                         (list :rip (and f (qbe::fp-pool-con-bits
+                                            (qbe::make-con :kind :addr :symname (getf f :symbol)))))))
+                      ((and (= (logand m 7) 5) (= (logand rex 1) 0))
+                       (list :rbp (if (= md 1) (s8 (aref code dpos)) (s32 dpos))))
+                      (t (list :other))))))))
+
+(defun operand-matches (reported decoded)
+  (destructuring-bind (kind cls x &optional fp) reported
+    (ecase kind
+      ((:xmm :gpr) (equal decoded (list :reg x)))
+      (:frame (and (eql fp 5) (equal decoded (list :rbp x))))
+      (:const (and (eq (first decoded) :rip) (second decoded)
+                   (= x (ldb (byte (if (member cls '(:l :d)) 64 32) 0) (second decoded))))))))
+
+(defun check-contexts ()
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*) (frames 0))
+    (qbe::reset-stash)
+    (dolist (fn (qbe::module-funcs (qbe:parse-string *lisp-module*)))
+      (when (member (qbe::fn-name fn) '("ctxarith" "ctxpress") :test #'string=)
+        (qbe::be-backend-pipeline fn)
+        (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+          (declare (ignore syms))
+          (let ((ctxs (remove :ins-context fixups :key (lambda (f) (getf f :kind)) :test-not #'eq))
+                (expect (cdr (assoc (qbe::fn-name fn) *context-expect* :test #'string=))))
+            (flet ((fail (fmt &rest args)
+                     (format t "FAIL context: ~a: ~?~%" (qbe::fn-name fn) fmt args) (uiop:quit 1)))
+              (dolist (f ctxs)
+                (destructuring-bind (ctx op1 op2) (getf f :addend)
+                  (multiple-value-bind (opc d1 d2) (decode-sse code (getf f :offset) fixups)
+                    (unless (and (operand-matches op1 d1) (operand-matches op2 d2))
+                      (fail "ctx ~d reports ~s ~s, the bytes say ~s ~s" ctx op1 op2 d1 d2))
+                    (when (eq (first op2) :frame) (incf frames))
+                    (let ((e (assoc ctx expect)))
+                      (when (and e (not (and (= opc (second e))
+                                             (equal (third e) (list (first op1) (first op2))))))
+                        (fail "ctx ~d: opcode ~x ~s, expected ~x ~s" ctx opc
+                              (list (first op1) (first op2)) (second e) (third e)))))))
+              (let ((want (if expect (mapcar #'first expect) (loop for k from 20 below 38 collect k)))
+                    (got (mapcar (lambda (f) (first (getf f :addend))) ctxs)))
+                (unless (equal (sort (copy-list got) #'<) want)
+                  (fail "contexts ~s, expected ~s" (sort (copy-list got) #'<) want)))
+              (format t "ok   contexts: ~a (~d, operands match the bytes)~%"
+                      (qbe::fn-name fn) (length ctxs)))))))
+    (if (plusp frames)
+        (format t "ok   contexts: ~d spill-slot operands~%" frames)
+        (progn (format t "FAIL contexts: no spill-slot operand~%") (uiop:quit 1)))
+    ;; the mark prints, and only on what it marks
+    (let ((text (with-output-to-string (s)
+                  (dolist (fn (qbe::module-funcs (qbe:parse-string *lisp-module*)))
+                    (when (string= (qbe::fn-name fn) "ctxarith") (qbe::print-fn fn s))))))
+      (if (and (search "div d_1.000000, %a ctx 2" text) (= 8 (count-substr " ctx " text)))
+          (format t "ok   contexts: printed~%")
+          (progn (format t "FAIL contexts: printed as~%~a~%" text) (uiop:quit 1))))))
+
+(defun count-substr (needle hay)
+  (loop with start = 0 for p = (search needle hay :start2 start)
+        while p count t do (setf start (1+ p))))
+
 (defun run ()
   (check-refused)
+  (check-contexts)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-lisp.s") asm))
          (drv-s (write-file (uiop:tmpize-pathname #p"/tmp/sbcl-e2e-drv.s") *driver-asm*))

@@ -197,6 +197,19 @@
 
 (defun word= (tok str) (and (eq (car tok) :word) (string= (cdr tok) str)))
 
+;;; not upstream (qbcl #31): the instructions a `ctx N` mark may go on (ir.lisp
+;;; ins-ctx).  Each is one SSE instruction after amd64 isel: float arithmetic,
+;;; a float compare (its ucomis), and the single-instruction conversions.  An
+;;; op that isel expands (stoui, ultof, ...) or that has no SSE instruction
+;;; would leave the mark nowhere definite, so it is refused.
+(defparameter *ctx-float-compares*
+  '(:ceqs :cges :cgts :cles :clts :cnes :cos :cuos
+    :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod))
+(defun ctx-op-p (op cls)
+  (or (and (member op '(:add :sub :mul :div)) (member cls '(:s :d)))
+      (member op *ctx-float-compares*)
+      (member op '(:exts :truncd :stosi :dtosi :swtof :sltof))))
+
 (defun align-log2 (n)
   "parsetyp: an alignment N (power of two) as its log2 (parse.c `/=2` loop)."
   (integer-length (1- n)))
@@ -509,8 +522,18 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                     (unless opk (error "qbe: unknown instruction ~s" op))
                     (multiple-value-bind (a0 a1) (op-args opk)
                       (emit (make-instance 'ins :op opk :cls k :to to
-                                                :arg0 a0 :arg1 a1)))))
+                                                :arg0 a0 :arg1 a1
+                                                :ctx (parse-ctx opk k))))))
                  (t (error "qbe: instruction expected, got ~s" op))))))
+         (parse-ctx (opk k)
+           ;; not upstream (qbcl #31): `%q =d div %a, %b ctx N` marks the
+           ;; instruction with context N (ir.lisp ins-ctx).  Only the float
+           ;; instructions that are one machine instruction after isel take it.
+           (when (word= (lx-peek l) "ctx")
+             (lx-pop l)
+             (unless (ctx-op-p opk k)
+               (error "qbe: ctx on ~a (class ~a) is not supported" (op-name opk) k))
+             (cdr (expect l :int))))
          (resultless-line (op)
            (let ((name (cdr op)))
              (cond

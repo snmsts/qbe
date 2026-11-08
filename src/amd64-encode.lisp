@@ -218,23 +218,83 @@
          (enc-rm-mem e (rhw a0) to 0 (list #x0f #x11) :prefix pfx))
         (t (error "enc: TODO fcopy ~s <- ~s" to a0))))))
 
+;;; ---- context marks (not upstream, qbcl #31; ir.lisp ins-ctx) --------------
+;;; An instruction with a ctx mark reports, as an :ins-context pseudo-fixup,
+;;; where its SSE instruction starts (the PC a SIMD floating-point exception
+;;; faults at) and where each operand is at that moment, in Intel order (the
+;;; ModRM reg operand, then the r/m operand):
+;;;   (:offset start :symbol nil :kind :ins-context :addend (ctx operand...))
+;;; with each operand one of
+;;;   (:xmm cls n)          xmm register n
+;;;   (:gpr cls n)          general register, hardware number n
+;;;   (:frame cls disp fp)  memory at disp(fp) -- a stack slot; fp is the frame
+;;;                         register's hardware number (rbp, or rsp in a
+;;;                         frameless SysV function)
+;;;   (:const cls bits)     a floating-point constant from the pool (RIP-relative)
+;;;   (:mem cls)            any other memory operand
+;;; CLS is the operand's class (:w :l :s :d).  The pseudo-fixup goes through the
+;;; chunk relocation like any fixup (emit-items), so OFFSET is the function's.
+;;; It is not a relocation: a consumer that does not know it must drop it.
+(defun fp-pool-con-bits (c)
+  "The bits of the fp-pool entry that isel's rip-relative con C names (fixarg [A]),
+or NIL if C names something else."
+  (let* ((name (con-symname c)) (pre (format nil "\"~afp" (tg-asloc))))
+    (when (and (stringp name) (> (length name) (length pre))
+               (string= pre name :end2 (length pre)))
+      (let ((n (parse-integer name :start (length pre) :end (1- (length name)) :junk-allowed t)))
+        (and n (< n (fill-pointer *stash*)) (car (aref *stash* n)))))))
+
+(defun ctx-operand (ref cls es)
+  (cond
+    ((xmm-ref-p ref) (list :xmm cls (rhw ref)))
+    ((reg-p ref) (list :gpr cls (rhw ref)))
+    ((slot-ref-p ref) (list :frame cls (be-slot ref es) (aref *reg-hw* (es-fp es))))
+    ((and (mem-p ref) (null (mem-base ref)) (null (mem-index ref))
+          (mem-offset ref) (eq (con-kind (mem-offset ref)) :addr)
+          (fp-pool-con-bits (mem-offset ref)))
+     (list :const cls (ldb (byte (if (kwide cls) 64 32) 0) (fp-pool-con-bits (mem-offset ref)))))
+    ((and (mem-p ref) (slot-ref-p (mem-base ref)) (null (mem-index ref))
+          (or (null (mem-offset ref)) (member (con-kind (mem-offset ref)) '(:undef :bits))))
+     (list :frame cls (+ (be-slot (mem-base ref) es)
+                         (if (and (mem-offset ref) (eq (con-kind (mem-offset ref)) :bits))
+                             (con-rawbits (mem-offset ref)) 0))
+           (aref *reg-hw* (es-fp es))))
+    (t (list :mem cls))))
+
+(defun enc-note-ctx (e i reg-ref reg-cls rm-ref rm-cls)
+  "Report I's context mark, if any, for the instruction about to be encoded at
+(here E), whose operands are REG-REF and RM-REF."
+  (when (ins-ctx i)
+    (push (list :offset (here e) :symbol nil :kind :ins-context
+                :addend (list (ins-ctx i)
+                              (ctx-operand reg-ref reg-cls (enc-es e))
+                              (ctx-operand rm-ref rm-cls (enc-es e))))
+          (enc-fixups e))))
+
 (defun enc-fbin (e i op commutative)
   "addss/subss/mulss/divss and the sd forms: copy arg0->to, then op %arg1,%to.
 For sub/div with to = arg1 (and arg0 another register) the copy would
 overwrite arg1 first: arg1 goes to xmm15 before it, as be-emit-div does
 (the emitter's text was right and these bytes computed arg0 op arg0; found by
-qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
-  (when (and commutative (ref= (ins-arg1 i) (ins-to i))) (rotatef (ins-arg0 i) (ins-arg1 i)))
-  (when (and (not commutative) (ref= (ins-arg1 i) (ins-to i)) (not (ref= (ins-arg0 i) (ins-to i))))
-    (let ((x15 (rg (+ +xmm0+ 15))))
-      (enc-fcopy e x15 (ins-to i) (ins-cls i))
-      (setf (ins-arg1 i) x15)))
-  (enc-fcopy e (ins-to i) (ins-arg0 i) (ins-cls i))
-  (sse-op e (fpfx (ins-cls i)) op (ins-to i) (ins-arg1 i)))
+qbcl P3, (- (/ x y) ...) on single-floats gave x/x).
+The instruction is left as it is (the operands are local): encoding the same
+function again, or emitting its text after, sees what isel and rega made."
+  (let ((to (ins-to i)) (a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (ins-cls i)))
+    (when (and commutative (ref= a1 to)) (rotatef a0 a1))
+    (when (and (not commutative) (ref= a1 to) (not (ref= a0 to)))
+      (let ((x15 (rg (+ +xmm0+ 15))))
+        (enc-fcopy e x15 to cls)
+        (setf a1 x15)))
+    (enc-fcopy e to a0 cls)
+    ;; after the two-address copy: the context is the op's, not the copy's
+    (enc-note-ctx e i to cls a1 cls)
+    (sse-op e (fpfx cls) op to a1)))
 
 (defun enc-fconv (e i)
   "int<->float and float<->float conversions (omap cvt* family)."
   (let ((cls (ins-cls i)) (to (ins-to i)) (a0 (ins-arg0 i)))
+    (enc-note-ctx e i to cls a0 (ecase (ins-op i)
+                                  (:swtof :w) (:sltof :l) ((:stosi :exts) :s) ((:dtosi :truncd) :d)))
     (ecase (ins-op i)
       (:swtof  (sse-op e (fpfx cls) #x2a to a0 0))          ; cvtsi2s*  (32-bit src)
       (:sltof  (sse-op e (fpfx cls) #x2a to a0 1))          ; cvtsi2s*  (64-bit src)
@@ -338,6 +398,7 @@ qbcl P3, (- (/ x y) ...) on single-floats gave x/x)."
   (let ((a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (ins-cls i)))
     (cond
       ((fcls-p cls)                                         ; ucomiss/ucomisd %0, %1
+       (enc-note-ctx e i a1 cls a0 cls)
        (sse-op e (if (eq cls :d) #x66 nil) #x2e a1 a0 0))
       ((and (reg-p a0) (reg-p a1))      (rr e #x39 a0 a1 cls))
       ((and (con-bits-p a0) (reg-p a1)) (enc-alu-imm e 7 (con-rawbits a0) a1 cls))

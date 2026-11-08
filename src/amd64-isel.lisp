@@ -194,11 +194,14 @@
         ((con-p arg0) 1)
         (t 0)))
 
-(defun selcmp (a0 a1 k swap fn)
-  "Emit the xcmp for a comparison of A0,A1 at class K (amd64/isel.c selcmp)."
+(defun selcmp (a0 a1 k swap fn &optional ctx)
+  "Emit the xcmp for a comparison of A0,A1 at class K (amd64/isel.c selcmp).
+CTX, the compare's context mark (ins-ctx), goes on the xcmp: the ucomis is
+the instruction that can trap (not upstream, qbcl #31)."
   (when (= swap 1) (rotatef a0 a1))
   (emit :xcmp k nil a1 a0)                    ; note: xcmp reverses the operands
   (let ((icmp (car *emitted*)))
+    (setf (ins-ctx icmp) ctx)
     (when (con-p a0)
       (let ((tm (newtmp "isel" k fn)))
         (setf (ins-arg1 icmp) tm)
@@ -641,7 +644,7 @@
            (let* ((swap (cmpswap c (ins-arg0 i)))
                   (cc (if (= swap 1) (aref *cmpop-swap* c) c)))
              (emit (aref *flag-ops* cc) k to nil nil)
-             (selcmp (ins-arg0 i) (ins-arg1 i) kc swap fn)))))
+             (selcmp (ins-arg0 i) (ins-arg1 i) kc swap fn (ins-ctx i))))))
       ((member op '(:xselieq :xseline :xselisge :xselisgt :xselisle :xselislt
                     :xseliuge :xseliugt :xseliule :xseliult
                     :xselfeq :xselfge :xselfgt :xselfle :xselflt :xselfne
@@ -685,7 +688,7 @@
                        (let* ((swap (cmpswap c (ins-arg0 fi)))
                               (cc (if (= swap 1) (aref *cmpop-swap* c) c)))
                          (when (= 1 (tmp-nuse tm))
-                           (selcmp (ins-arg0 fi) (ins-arg1 fi) kc swap fn)
+                           (selcmp (ins-arg0 fi) (ins-arg1 fi) kc swap fn (ins-ctx fi))
                            (setf (ins-op fi) :nop (ins-to fi) nil
                                  (ins-arg0 fi) nil (ins-arg1 fi) nil))
                          (setf (blk-jmp-type b) (aref *jf-jumps-vec* cc)))
@@ -711,7 +714,7 @@
     (let* ((sel0 (aref vec i0))
            (r (ins-arg0 sel0)) (rt r)
            (fi (flagi (coerce (subseq vec 0 i0) 'list)))
-           (cr0 nil) (cr1 nil) (gencmp nil) (gencpy nil) (swap 0) (kc :w) (c +cine+))
+           (cr0 nil) (cr1 nil) (cctx nil) (gencmp nil) (gencpy nil) (swap 0) (kc :w) (c +cine+))
       (cond
         ((or (null fi) (not (eq (ins-to fi) r)))
          (setf gencmp t cr0 r cr1 (getcon 0 fn)))
@@ -723,7 +726,7 @@
                  (setf swap (cmpswap cc (ins-arg0 fi)))
                  (setf c (if (= swap 1) (aref *cmpop-swap* cc) cc) kc k2)
                  (when (= 1 (tmp-nuse rt))
-                   (setf gencmp t cr0 (ins-arg0 fi) cr1 (ins-arg1 fi))
+                   (setf gencmp t cr0 (ins-arg0 fi) cr1 (ins-arg1 fi) cctx (ins-ctx fi))
                    (setf (ins-op fi) :nop (ins-to fi) nil
                          (ins-arg0 fi) nil (ins-arg1 fi) nil))))))
         ((and (eq (ins-op fi) :and) (= 1 (tmp-nuse rt))
@@ -735,7 +738,7 @@
       (loop for j from k downto (1+ i0) do
         (setf (ins-op (aref vec j)) (aref *xsel-ops* c))
         (sel (aref vec j) fn))
-      (when gencmp (selcmp cr0 cr1 kc swap fn))
+      (when gencmp (selcmp cr0 cr1 kc swap fn cctx))
       (when gencpy (emit :copy :w nil r nil))
       i0)))
 

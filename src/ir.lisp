@@ -106,7 +106,14 @@
    (cls  :initarg :cls  :initform :w :accessor ins-cls)
    (to   :initarg :to   :initform nil :accessor ins-to)
    (arg0 :initarg :arg0 :initform nil :accessor ins-arg0)
-   (arg1 :initarg :arg1 :initform nil :accessor ins-arg1)))
+   (arg1 :initarg :arg1 :initform nil :accessor ins-arg1)
+   ;; not upstream (qbcl #31): a context mark, `... ctx N` in the IL (parse.lisp).
+   ;; An integer the producer gives meaning to.  It stays on the instruction
+   ;; through every pass (copy-ins, rega) and isel moves it onto the machine
+   ;; instruction that can trap (the SSE op, never a two-address copy); the
+   ;; amd64 encoder reports that instruction's start offset and its final
+   ;; operand locations as an :ins-context pseudo-fixup.  Other targets ignore it.
+   (ctx  :initarg :ctx  :initform nil :accessor ins-ctx)))
 
 (defclass phi ()
   ((to   :initarg :to   :accessor phi-to)

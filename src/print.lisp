@@ -107,6 +107,7 @@
        (unless (null (ins-arg1 i))
          (write-string ", " stream)
          (print-ref (ins-arg1 i) stream))))
+    (when (ins-ctx i) (format stream " ctx ~d" (ins-ctx i)))   ; not upstream (qbcl #31)
     (write-char #\Newline stream)))
 
 (defun print-jmp (b fn stream)
