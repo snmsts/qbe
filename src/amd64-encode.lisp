@@ -210,6 +210,16 @@ any slot or DISP-ADD part)."
   (unless (or (null to) (null a0) (ref= to a0))
     (cond
       ((and (reg-p to) (con-bits-p a0)) (enc-load-imm e (con-rawbits a0) to cls))
+      ;; an `abs` constant: movq $s (C7 /0, sign-extended) or movl $s (B8+r),
+      ;; the forms `as` gives `mov%k $s, %reg`, both with a 4-byte field
+      ((and (reg-p to) (abscon-p a0))
+       (let ((dr (rhw to)))
+         (if (kwide cls)
+             (progn (maybe-rex e 1 0 0 (ash dr -3)) (e8 e #xc7) (e8 e (modrm 3 0 dr)))
+             (progn (maybe-rex e 0 0 0 (ash dr -3)) (e8 e (logior #xb8 (logand dr 7)))))
+         (enc-abs32 e a0)))
+      ((and (mem-operand-p to) (abscon-p a0))
+       (enc-store-imm e (if (kwide cls) :storel :storew) a0 to))
       ((and (reg-p to) (con-p a0) (eq (con-kind a0) :addr))          ; lea sym(%rip), %to
        (enc-rm-mem e (rhw to) a0 (wbit cls) '(#x8d)))
       ((and (reg-p to) (reg-p a0))          (rr e #x89 a0 to cls))
@@ -361,13 +371,14 @@ function again, or emitting its text after, sees what isel and rega made."
 
 (defun enc-alu-imm (e digit imm dst cls)
   "op $imm, %dst  ->  83 /digit ib (imm8), the accumulator short form (op %rAX,
-   imm32, opcode (digit<<3)|5, no ModRM -- what `as` picks for rAX), or 81 /digit."
+   imm32, opcode (digit<<3)|5, no ModRM -- what `as` picks for rAX), or 81 /digit.
+   IMM is an integer, or an `abs` con: then always the imm32 forms (enc-abs32)."
   (let ((w (wbit cls)) (dr (rhw dst)))
     (maybe-rex e w 0 0 (ash dr -3))
-    (cond ((<= -128 imm 127)
+    (cond ((and (integerp imm) (<= -128 imm 127))
            (e8 e #x83) (e8 e (modrm 3 digit dr)) (e8 e (logand imm #xff)))
-          ((zerop dr) (e8 e (logior (ash digit 3) 5)) (e32 e imm))   ; op %rAX, imm32
-          (t (e8 e #x81) (e8 e (modrm 3 digit dr)) (e32 e imm)))))
+          ((zerop dr) (e8 e (logior (ash digit 3) 5)) (enc-abs32 e imm))   ; op %rAX, imm32
+          (t (e8 e #x81) (e8 e (modrm 3 digit dr)) (enc-abs32 e imm)))))
 
 (defun enc-alu (e i)
   (multiple-value-bind (rop dig commutative) (alu-codes (ins-op i))
@@ -377,6 +388,7 @@ function again, or emitting its text after, sees what isel and rega made."
     (let ((a1 (ins-arg1 i)))
       (cond ((reg-p a1)      (rr e rop a1 (ins-to i) (ins-cls i)))
             ((con-bits-p a1) (enc-alu-imm e dig (con-rawbits a1) (ins-to i) (ins-cls i)))
+            ((abscon-p a1)   (enc-alu-imm e dig a1 (ins-to i) (ins-cls i)))
             ((mem-operand-p a1)                              ; op mem, %to  (r,r/m form = rop+2)
              (enc-rm-mem e (rhw (ins-to i)) a1 (wbit (ins-cls i)) (list (+ rop 2))))
             (t (error "enc: TODO alu ~s arg1 ~s" (ins-op i) a1))))))
@@ -389,6 +401,7 @@ function again, or emitting its text after, sees what isel and rega made."
         (maybe-rex e w 0 0 (ash dr -3)) (e8 e #xf7) (e8 e (modrm 3 3 dr))   ; neg %to
         (cond ((reg-p a0)          (rr e #x01 a0 (ins-to i) (ins-cls i)))   ; add %arg0, %to
               ((con-bits-p a0)     (enc-alu-imm e 0 (con-rawbits a0) (ins-to i) (ins-cls i)))
+              ((abscon-p a0)       (enc-alu-imm e 0 a0 (ins-to i) (ins-cls i)))
               ((mem-operand-p a0)  (enc-rm-mem e dr a0 w '(#x03)))
               (t (error "enc: TODO sub arg0 ~s" a0))))
       (enc-alu e i)))
@@ -445,6 +458,8 @@ function again, or emitting its text after, sees what isel and rega made."
       ((and (reg-p a0) (reg-p a1))      (rr e #x39 a0 a1 cls))
       ((and (con-bits-p a0) (reg-p a1)) (enc-alu-imm e 7 (con-rawbits a0) a1 cls))
       ((and (reg-p a0) (con-bits-p a1)) (enc-alu-imm e 7 (con-rawbits a1) a0 cls))
+      ((and (abscon-p a0) (reg-p a1)) (enc-alu-imm e 7 a0 a1 cls))
+      ((and (reg-p a0) (abscon-p a1)) (enc-alu-imm e 7 a1 a0 cls))
       ((and (reg-p a0) (mem-operand-p a1)) (enc-rm-mem e (rhw a0) a1 (wbit cls) '(#x39)))
       ((and (mem-operand-p a0) (reg-p a1)) (enc-rm-mem e (rhw a1) a0 (wbit cls) '(#x3b)))
       ;; cmp $imm, mem (83 /7 ib, 81 /7 id): a spilled operand compared with
@@ -454,6 +469,8 @@ function again, or emitting its text after, sees what isel and rega made."
          (if (<= -128 imm 127)
              (progn (enc-rm-mem e 7 a1 (wbit cls) '(#x83) :tail 1) (e8 e (logand imm #xff)))
              (progn (enc-rm-mem e 7 a1 (wbit cls) '(#x81) :tail 4) (e32 e imm)))))
+      ((and (abscon-p a0) (mem-operand-p a1))              ; cmp $s, mem: 81 /7 + field
+       (enc-rm-mem e 7 a1 (wbit cls) '(#x81) :tail 4) (enc-abs32 e a0))
       (t (error "enc: TODO cmp ~s ~s" a0 a1)))))
 
 ;;; condition-suffix -> setcc/jcc opcode low nibble.
@@ -513,7 +530,13 @@ function again, or emitting its text after, sees what isel and rega made."
       (:loadub (enc-rm-mem e dst src (wbit cls) '(#x0f #xb6))))))      ; movzb%k
 
 (defun enc-store-imm (e op imm mem)
-  "Store an immediate into a memory operand: movb/w/l/q $imm, mem (C6/C7 /0)."
+  "Store an immediate into a memory operand: movb/w/l/q $imm, mem (C6/C7 /0).
+IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
+  (when (abscon-p imm)
+    (ecase op
+      (:storew (enc-rm-mem e 0 mem 0 '(#xc7) :tail 4) (enc-abs32 e imm))
+      (:storel (enc-rm-mem e 0 mem 1 '(#xc7) :tail 4) (enc-abs32 e imm)))
+    (return-from enc-store-imm))
   (ecase op
     (:storeb (enc-rm-mem e 0 mem 0 '(#xc6) :tail 1) (e8 e (logand imm #xff)))
     (:storeh (enc-rm-mem e 0 mem 0 '(#xc7) :prefix #x66 :tail 2) (e16 e imm))
@@ -533,6 +556,7 @@ function again, or emitting its text after, sees what isel and rega made."
   (let ((a0 (ins-arg0 i)) (mem (ins-arg1 i)) (op (ins-op i)))
     (cond
       ((con-bits-p a0) (enc-store-imm e op (con-rawbits a0) mem))
+      ((abscon-p a0) (enc-store-imm e op a0 mem))     ; storel/storew only (isel)
       ((and (xmm-ref-p a0) (member op '(:storel :storew)))
        (if (eq op :storel)
            (enc-rm-mem e (rhw a0) mem 0 '(#x0f #xd6) :prefix #x66)        ; movq %xmm, m64
@@ -562,16 +586,19 @@ function again, or emitting its text after, sees what isel and rega made."
 
 ;;; test (omap "test%k %0, %1"): 85 /r; an immediate -> A9 id (rAX) or F7 /0 id.
 (defun enc-test-imm (e imm dst cls)
+  "IMM is an integer or an `abs` con (enc-abs32); the field is always 4 bytes."
   (let ((w (wbit cls)) (dr (rhw dst)))
     (maybe-rex e w 0 0 (ash dr -3))
-    (cond ((zerop dr) (e8 e #xa9) (e32 e imm))                        ; test %rAX, imm32
-          (t (e8 e #xf7) (e8 e (modrm 3 0 dr)) (e32 e imm)))))        ; test /0
+    (cond ((zerop dr) (e8 e #xa9) (enc-abs32 e imm))                    ; test %rAX, imm32
+          (t (e8 e #xf7) (e8 e (modrm 3 0 dr)) (enc-abs32 e imm)))))    ; test /0
 (defun enc-test (e i)
   (let ((a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (ins-cls i)))
     (cond
       ((and (reg-p a0) (reg-p a1))         (rr e #x85 a0 a1 cls))
       ((and (con-bits-p a1) (reg-p a0))    (enc-test-imm e (con-rawbits a1) a0 cls))
       ((and (con-bits-p a0) (reg-p a1))    (enc-test-imm e (con-rawbits a0) a1 cls))
+      ((and (abscon-p a1) (reg-p a0))      (enc-test-imm e a1 a0 cls))
+      ((and (abscon-p a0) (reg-p a1))      (enc-test-imm e a0 a1 cls))
       ((and (reg-p a0) (mem-operand-p a1)) (enc-rm-mem e (rhw a0) a1 (wbit cls) '(#x85)))
       ((and (mem-operand-p a0) (reg-p a1)) (enc-rm-mem e (rhw a1) a0 (wbit cls) '(#x85)))
       (t (error "enc: TODO test ~s ~s" a0 a1)))))
@@ -673,7 +700,7 @@ function again, or emitting its text after, sees what isel and rega made."
   (when (asmcall-p i)                    ; call *disp32(%r12) [; setcc %al; movzbl %al,%eax]
     (let ((cc (asmcall-cc (call-ref-val (ins-arg1 i)))))
       (e8 e #x41) (e8 e #xff) (e8 e (modrm 2 2 4)) (e8 e #x24)
-      (e32 e (ldb (byte 32 0) (con-value (ins-arg0 i))))
+      (enc-abs32 e (ins-arg0 i))        ; an integer, or `abs $name` (qbcl fasl step 3)
       (when cc
         (e8 e #x0f) (e8 e (+ #x90 cc)) (e8 e #xc0)
         (e8 e #x0f) (e8 e #xb6) (e8 e #xc0)))
@@ -731,6 +758,9 @@ way `as` encodes `movq $imm, %reg` -- C7 /0 imm32, or movabs past 32 bits --
 not through enc-copy, which would pick the shorter movl."
   (cond
     ((reg-p src) (rr-hw e #x89 (rhw src) (hwid glob) 1))
+    ((abscon-p src)                     ; movq $s, %glob: C7 /0 + a 4-byte field
+     (let ((hw (hwid glob)))
+       (maybe-rex e 1 0 0 (ash hw -3)) (e8 e #xc7) (e8 e (modrm 3 0 hw)) (enc-abs32 e src)))
     ((con-bits-p src)
      (let ((v (con-rawbits src)) (hw (hwid glob)))
        (if (<= (- (ash 1 31)) (norm-i64 v) (1- (ash 1 31)))
@@ -788,7 +818,7 @@ not through enc-copy, which would pick the shorter movl."
     ;; Lisp convention (be-emit-epilogue): no callee-saves; CF from the mask
     (when (and (lisp-fn-p fn) retref (lisp-mask-asmjmp-p (call-ref-val retref)))
       (e8 e #x41) (e8 e #xff) (e8 e (modrm 2 4 4)) (e8 e #x24)    ; jmpq *disp32(%r12)
-      (e32 e (ldb (byte 32 0) (asmjmp-disp (call-ref-val retref))))
+      (enc-abs32 e (or (call-ref-con retref) (asmjmp-disp (call-ref-val retref))))
       (return-from enc-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
       (enc-rm-mem e 6 (rbp-mem 8) 0 '(#xff))                     ; pushq 8(%rbp)

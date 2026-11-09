@@ -42,7 +42,9 @@
 ;;;               RCX = count (fixnum), the values at [RBX-8], [RBX-16], ...
 ;;;   bit 10      (return) leave by jumping to an SBCL assembly routine
 ;;;               (`lispretasm`): bits 16-31 the GPRs it reads (`lispsetreg`),
-;;;               bits 32-63 its NIL-relative displacement; no `leave`
+;;;               bits 32-63 its NIL-relative displacement; no `leave`.  An
+;;;               `abs $name` displacement (fixed at load time) is the
+;;;               call-ref's con instead, and bits 32-63 are 0
 (defconstant +lisp-call-bit+ 13)
 (defconstant +lisp-mvrecv-bit+ 11)
 (defconstant +lisp-asmjmp-bit+ 10)
@@ -111,7 +113,8 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 ;;;   bit 15      (call) assembly-routine call; bit 13 stays clear
 ;;;   bits 4-5    number of register arguments (RDI, RSI)
 ;;;   bits 16-20  0: result in RDI; else the x86 condition code + 1 for setcc
-;;;   arg0        the NIL-relative displacement, a constant
+;;;   arg0        the NIL-relative displacement, a constant: an integer, or
+;;;               `abs $name` when it is fixed at load time (qbcl fasl step 3)
 (defconstant +lisp-asmcall-bit+ 15)
 
 (defun asmcall-mask (nargs &optional cc)
@@ -263,7 +266,11 @@ jump to the routine, which takes the frame down itself."
         (when (or setvals setcount) (lisp-unsupported "lispretasm with lispsetval/lispsetcount"))
         (dolist (sr setregs)
           (emit :copy :l (rg (car sr)) (cdr sr) nil))
-        (setf (blk-jmp-arg b) (make-call-ref (asmjmp-mask (mapcar #'car setregs) retasm)))
+        ;; an `abs` displacement rides beside the mask, whose field is 0
+        (setf (blk-jmp-arg b)
+              (if (abscon-p retasm)
+                  (make-call-ref (asmjmp-mask (mapcar #'car setregs) 0) retasm)
+                  (make-call-ref (asmjmp-mask (mapcar #'car setregs) retasm))))
         (return-from sel-ret-lisp))
       (when setregs (lisp-unsupported "lispsetreg without lispretasm"))
       (unless (or (eq j :retl) (and (eq j :ret0) setcount))
@@ -331,9 +338,12 @@ Returns (values vec setvals setcount setregs retasm); setvals is
              (lisp-unsupported (format nil "lispsetreg register ~s" r)))
            (push (cons r (ins-arg1 i)) setregs)))
         (:lispretasm
-         (unless (and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
+         ;; an integer, or `abs $name`: the routine's cell is known only at
+         ;; load time (qbcl fasl step 3)
+         (unless (or (and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
+                     (abscon-p (ins-arg0 i)))
            (lisp-unsupported "lispretasm without a constant displacement"))
-         (setf retasm (con-value (ins-arg0 i))))
+         (setf retasm (if (abscon-p (ins-arg0 i)) (ins-arg0 i) (con-value (ins-arg0 i)))))
         (t (push i out))))
     (when (and (not lispfn) (or setvals setcount setregs retasm))
       (lisp-unsupported "lispsetval/lispsetcount/lispsetreg/lispretasm outside a lisp function"))

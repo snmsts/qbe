@@ -135,9 +135,26 @@ reached only that way, and only in `lisp` functions. A cleanup entry that the
 unwinder calls ends in `nlxreturn`, a bare `ret`. The unwinder itself is not
 part of qbe-cl.
 
+Values fixed at load time (qbcl fasl step 3): `abs $name` is a constant that
+is not an address but a 32-bit integer, the symbol's value, known only when
+the code is loaded (SBCL's `:abs32` fixups: a layout, a TLS index, an
+assembly routine's cell). `amd64_sbcl` takes it as the immediate of
+`add`/`sub`/`and`/`or`/`xor`, a comparison or `test`, `copy`, the value of a
+`storel`/`storew`, a memory displacement beside any base and index register,
+the displacement of `lispretasm`, and an operand of a declared target op;
+elsewhere it is loaded into a register first. The encoder always gives it a
+4-byte field, left 0, and records an `(:offset :symbol :kind :abs32
+:addend)` fixup; the text emitter writes `$name` / `name(%reg)`, which `as`
+relocates with `R_X86_64_32S` or `R_X86_64_32`. A target op's encoder writes
+such a field with `enc-abs32` and records a pseudo-fixup with
+`enc-note-fixup`. The other targets refuse `abs` in isel (`target-abs-cons`).
+`test/amd64-sbcl-abs.lisp` checks every form against `as`, bytes and
+relocations both.
+
 This covers fixed arguments only; `&more` is not done yet. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
 checks that the encoded bytes of every function in the e2e module match
-what `as` makes of the text emitter's output.
+what `as` makes of the text emitter's output, and that the encoder's fixups
+are `as`'s relocations.
 `test/amd64-sbcl-e2e.lisp` enters compiled Lisp functions through an assembly
 stub that builds the frame the way SBCL's `call_into_lisp` does, and checks
 these:

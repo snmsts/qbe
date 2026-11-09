@@ -183,7 +183,10 @@
   id                         ; QBE register id (RAX=1 .. XMM15=32)
   name                       ; asm mnemonic (for emit)
   cls)
-(defstruct (call-ref (:constructor make-call-ref (val))) val)  ; RCall bitmask
+(defstruct (call-ref (:constructor make-call-ref (val &optional con)))
+  val      ; RCall bitmask
+  con)     ; not upstream: an `abs` con the mask cannot hold (amd64_sbcl's
+           ; `lispretasm abs $name`, whose displacement is fixed at load time)
 (defstruct (slot-ref (:constructor make-slot-ref (n))) n)      ; RSlot
 
 ;;; RMem: an amd64 addressing mode `[offset + base + scale*index]` (Addr in

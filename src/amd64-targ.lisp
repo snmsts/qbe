@@ -123,7 +123,9 @@
    :retregs #'sbcl-retregs
    :argregs #'sbcl-argregs
    :memargs #'amd64-memargs
-   :cansel t)
+   :cansel t
+   ;; `abs $name` (qbcl fasl step 3): SBCL's :abs32 fixups
+   :abs-cons t)
   "amd64 SysV + SBCL's Lisp calling convention (not upstream QBE).")
 
 ;;; Default the active target to amd64 SysV so passes invoked directly (the

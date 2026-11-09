@@ -118,7 +118,8 @@
     (when (and off (not (eq (con-kind off) :undef))) (be-emitcon off e)))
   (write-char #\( (es-stream e))
   (cond ((mem-base m) (es-out e "%~a" (regtoa (reg-id (mem-base m)) +slong+)))
-        ((let ((o (mem-offset m))) (and o (eq (con-kind o) :addr)))
+        ;; an `abs` displacement is absolute, never RIP-relative
+        ((let ((o (mem-offset m))) (and o (eq (con-kind o) :addr) (not (abscon-p o))))
          (es-out e "%~a" "rip")))
   (when (mem-index m)
     (es-out e ", %~a, ~d" (regtoa (reg-id (mem-index m)) +slong+) (mem-scale m)))
@@ -139,7 +140,7 @@
     ((mem-p ref) (emit-addr ref e))
     ((slot-ref-p ref) (es-out e "~d(%~a)" (be-slot ref e) (regtoa (es-fp e) +slong+)))
     ((con-p ref) (be-emitcon ref e)
-     (when (eq (con-kind ref) :addr) (es-out e "(%~a)" "rip")))
+     (when (and (eq (con-kind ref) :addr) (not (abscon-p ref))) (es-out e "(%~a)" "rip")))
     ((reg-p ref) (es-out e "(%~a)" (regtoa (reg-id ref) +slong+)))
     (t (error "emit-mem: unhandled ~s" ref))))
 
@@ -269,7 +270,9 @@
                                 e)))
                (half (s32 (ldb (byte 32 0) v)) "movl %0, %=")
                (half (s32 (ldb (byte 32 32) v)) "movl %0, 4+%="))))
-          ((and (reg-p to) (con-p t0) (eq (con-kind t0) :addr))
+          ;; an `abs` constant is an integer, not an address: `mov%k $s` (the
+          ;; t case), which `as` encodes with a 4-byte field
+          ((and (reg-p to) (con-p t0) (eq (con-kind t0) :addr) (not (abscon-p t0)))
            (be-win-check-sym t0)
            (be-emitf "lea%k %M0, %=" i e))
           ;; slot<-slot/mem: x86 has no mem->mem mov; bounce through xmm15
@@ -374,11 +377,21 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
   "The receive sequence after an unknown-values call (be-emit-call); its bytes
 are *mv-receive-bytes* (amd64-encode.lisp).")
 
+(defun asm-disp-out (d e)
+  "Print an assembly routine's NIL-relative displacement D: an integer, a :bits
+con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
+  (cond ((integerp d) (es-out e "~d" d))
+        ((abscon-p d) (be-emitcon d e))
+        ((and (con-p d) (eq (con-kind d) :bits)) (es-out e "~d" (con-value d)))
+        (t (error "emit: assembly routine displacement ~s" d))))
+
 (defun be-emit-call (i e)
   (when (nlx-entry-call-p i) (return-from be-emit-call))   ; emits nothing
   (when (asmcall-p i)                    ; SBCL assembly routine (amd64-sbcl.lisp)
     (let ((cc (asmcall-cc (call-ref-val (ins-arg1 i)))))
-      (es-out e "~Ccallq *~d(%r12)~%" #\Tab (con-value (ins-arg0 i)))
+      (es-out e "~Ccallq *" #\Tab)
+      (asm-disp-out (ins-arg0 i) e)
+      (es-out e "(%r12)~%")
       (when cc
         (es-out e "~Cset~a %al~%~Cmovzbl %al, %eax~%" #\Tab
                 (aref #("o" "no" "b" "ae" "e" "ne" "be" "a" "s" "ns" "p" "np" "l" "ge" "le" "g") cc)
@@ -469,7 +482,9 @@ are *mv-receive-bytes* (amd64-encode.lisp).")
     (when (and (lisp-fn-p fn) retref (lisp-mask-asmjmp-p (call-ref-val retref)))
       ;; a return through an SBCL assembly routine (qbcl #14): it takes the
       ;; frame down itself (return-multiple, tail-call-variable, unwind)
-      (format s "~Cjmpq *~d(%r12)~%" #\Tab (asmjmp-disp (call-ref-val retref)))
+      (format s "~Cjmpq *" #\Tab)
+      (asm-disp-out (or (call-ref-con retref) (asmjmp-disp (call-ref-val retref))) e)
+      (format s "(%r12)~%")
       (return-from be-emit-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
       ;; a tail call (amd64-sbcl.lisp): the callee reuses this frame

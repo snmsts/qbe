@@ -93,6 +93,19 @@
 
 ;;; ------------------------------------------------------------------ fixarg
 
+(defun abs-imm-ok-p (op argn)
+  "May an `abs` constant stay operand ARGN of OP (amd64_sbcl, qbcl fasl step 3)?
+Yes where the encoder has an imm32 form, which it always takes for `abs`: the
+group-1 ALU ops, cmp, test, copy, the value of a 4- or 8-byte store.  A
+declared target op gets it as it is: its encoder writes the field
+(enc-abs32).  Not as a load/store address, a call target, nor a byte or
+halfword store: those are 4-byte fields only as a displacement, which
+seladdr builds."
+  (cond ((member op '(:copy :add :sub :and :or :xor :xcmp :xtest)) t)
+        ((member op '(:storel :storew)) (eql argn 0))
+        ((target-op op) t)
+        (t nil)))
+
 (defun fixarg (r op k fn &optional argn icls)
   "Fix operand R (arg ARGN, class K) of an OP instruction, emitting any load it
    needs, and return the ref to use (amd64/isel.c fixarg).  Branch order mirrors
@@ -105,6 +118,17 @@
   (let ((s (rslot r)))
     (cond
       ((null r) r)
+      ;; [abs] not upstream (qbcl fasl step 3): an `abs` constant is a 32-bit
+      ;; integer fixed at load time, never an address, so [E]/[F] must not
+      ;; touch it.  It stays an operand where the encoder writes a 4-byte
+      ;; immediate (abs-imm-ok-p); elsewhere it goes into a temporary first,
+      ;; like a constant past 32 bits ([C]).
+      ((abscon-p r)
+       (cond ((= (cls-base k) 1)
+              (abi-unsupported (format nil "abs $~a as a floating-point operand"
+                                       (con-symname r))))
+             ((abs-imm-ok-p op argn) r)
+             (t (let ((tm (newtmp "isel" k fn))) (emit :copy k tm r nil) tm))))
       ;; [A] a constant in a float-class slot is loaded from a .Lfp memory slot
       ;; (x86 has no fp immediates); stash its bits and address them rip-relative
       ((and (con-p r) (= (cls-base k) 1))
@@ -171,12 +195,18 @@
             (not (eq op :call)) (not (isload-op op))
             (not (and (isstore-op op) (eql argn 1))))
        (let ((tm (newtmp "isel" :l fn))) (emit :addr :l tm r nil) tm))
-      ;; [G] eliminate a memory operand of the form $foo(%rip, ...)
+      ;; [G] eliminate a memory operand of the form $foo(%rip, ...).  An
+      ;; `abs` displacement takes any base and index (disp32 + fixup); with
+      ;; neither it would be an absolute address, so it moves into a base
+      ;; register, as the `abs` operand of a load or store does ([abs]).
       ((mem-p r)
        (when (and (null (mem-base r)) (mem-offset r)
-                  (eq (con-kind (mem-offset r)) :addr))
+                  (eq (con-kind (mem-offset r)) :addr)
+                  (or (not (abscon-p (mem-offset r))) (null (mem-index r))))
          (let ((tm (newtmp "isel" :l fn)))
-           (emit :addr :l tm (newcon (mem-offset r) fn) nil)
+           (if (abscon-p (mem-offset r))
+               (emit :copy :l tm (newcon (mem-offset r) fn) nil)
+               (emit :addr :l tm (newcon (mem-offset r) fn) nil))
            (setf (mem-offset r) (make-con :kind :undef :value 0)
                  (mem-base r) tm)))
        r)
@@ -413,9 +443,11 @@ the instruction that can trap (not upstream, qbcl #31)."
             r
             (progn
               ;; a symbol offset combined with a base register: rewrite
-              ;; $foo(%base) into $foo(,%base,1), or bail if impossible
+              ;; $foo(%base) into $foo(,%base,1), or bail if impossible.  An
+              ;; `abs` displacement is not RIP-relative: base and index stay.
               (when (and (mem-base a) (mem-offset a)
-                         (eq (con-kind (mem-offset a)) :addr))
+                         (eq (con-kind (mem-offset a)) :addr)
+                         (not (abscon-p (mem-offset a))))
                 (if (or (mem-index a) (not (tmp-p (mem-base a))))
                     (return-from seladdr r)
                     (setf (mem-index a) (mem-base a) (mem-scale a) 1 (mem-base a) nil)))
