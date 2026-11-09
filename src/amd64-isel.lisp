@@ -839,6 +839,8 @@ the instruction that can trap (not upstream, qbcl #31)."
 
 (defun amd64-isel (fn)
   "amd64 instruction selection (M3/B3 + slice d: addressing modes / fast locals)."
+  ;; `abs $x` only where the target takes it (amd64_sbcl; target.lisp)
+  (check-abs-cons fn)
   ;; declared target ops that need an rbp frame: getfp reads this function's
   ;; rbp (a Lisp frame always has one); setsp moves rsp under the function's
   ;; feet, so like salloc it needs an epilogue that does not trust rsp

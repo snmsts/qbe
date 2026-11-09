@@ -854,6 +854,8 @@ merged) entry when present, else the site's own."
 ;;; -------------------------------------------------------------- functions
 (defun wa-emit-fn (fn stream sigs)
   "Emit one function (module signature table SIGS in hand)."
+  (let ((c (fn-abs-con fn)))            ; not taken by this target (target.lisp)
+    (when c (wa-unsupported (format nil "abs $~a (abs constants)" (con-symname c)))))
   (let* ((body (make-string-output-stream))
          (f (make-waf :fn fn :stream body :sigs sigs)))
     (wa-layout f)

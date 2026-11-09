@@ -218,6 +218,7 @@ into stack slots (NAlign == 3, so slot units are 4 bytes)."
 
 (defun arm64-isel (fn)
   "arm64/isel.c arm64_isel: instruction selection.  Rewrites FN."
+  (check-abs-cons fn)                   ; `abs $x` is not taken here (target.lisp)
   (a64-assign-fast-allocs fn)
   (dolist (b (fn-blocks fn))
     (let ((*emitted* nil))

@@ -194,6 +194,7 @@ TODO (upstream): replace cmp+jnz with beq/bne/blt[u]/bge[u]."
 
 (defun rv64-isel (fn)
   "rv64/isel.c rv64_isel: instruction selection.  Rewrites FN."
+  (check-abs-cons fn)                   ; `abs $x` is not taken here (target.lisp)
   (rv-assign-fast-allocs fn)
   (dolist (b (fn-blocks fn))
     (let ((*emitted* nil))

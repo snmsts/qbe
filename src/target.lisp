@@ -64,6 +64,11 @@
                        ; probe before moving sp; NIL = the platform has none
   (objfmt :elf)        ; object format: :macho | :coff | :elf -- decides how an
                        ; extern symbol's address is reached (GOT / .refptr / ...)
+  (abs-cons nil)       ; not upstream (qbcl fasl step 3): does this target take
+                       ; `abs $name` constants (ir.lisp con)?  Its isel keeps
+                       ; them as 4-byte immediate/displacement fields and its
+                       ; encoder records an :abs32 fixup for each; a target
+                       ; without it refuses them in isel (check-abs-cons)
   litsec)              ; arm64 emitfin: read-only literal sections by log2 size-4
 
 ;;; The active target.  Bound (usually let-bound per compile) by the driver.
@@ -128,3 +133,25 @@ platform's rule would be a silent miscompile."
 
 ;;; KWIDE (Kl/Kd occupy 8 bytes) is target-independent; it is defined once in
 ;;; gvn.lisp (cls-code variant) and used across the mid-end and backend.
+
+;;; ------------------------------------------------------------ abs constants
+(defun fn-abs-con (fn)
+  "The first `abs` constant FN uses (an instruction operand, an extra list
+operand, a phi argument or a jump argument), or NIL."
+  (flet ((chk (r) (when (abscon-p r) (return-from fn-abs-con r))))
+    (dolist (b (fn-blocks fn))
+      (dolist (p (blk-phis b)) (dolist (a (phi-args p)) (chk (cdr a))))
+      (dolist (i (blk-ins b))
+        (chk (ins-arg0 i)) (chk (ins-arg1 i)) (mapc #'chk (ins-xargs i)))
+      (chk (blk-jmp-arg b)))
+    nil))
+
+(defun check-abs-cons (fn)
+  "Refuse FN if it uses an `abs` constant and the current target does not take
+them (target-abs-cons).  Called first thing by each target's isel, so an IL
+that does not use `abs` is selected exactly as before."
+  (unless (target-abs-cons *target*)
+    (let ((c (fn-abs-con fn)))
+      (when c
+        (error "qbe: abs $~a in ~a: target ~a does not support abs constants"
+               (con-symname c) (fn-name fn) (target-name *target*))))))

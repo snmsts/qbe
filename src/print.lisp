@@ -31,6 +31,7 @@
     (:addr
      (when (member :ext (con-symtype c)) (write-string "extern " stream))
      (when (member :thr (con-symtype c)) (write-string "thread " stream))
+     (when (member :abs (con-symtype c)) (write-string "abs " stream))
      (format stream "$~a" (con-symname c))
      (unless (zerop (con-off c)) (format stream "~@d" (con-off c))))
     (:undef (write-string "UNDEF" stream))))
