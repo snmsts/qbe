@@ -37,8 +37,8 @@
     (nth 0 (multiple-value-list (amd64-winabi-argregs (ash 1 12)))) (list +rax+))
 
 ;;; --------------------------------------------- argument classification
-(defun mkins (op cls &optional a0 to) (make-instance (quote ins) :op op :cls cls :to to :arg0 a0 :arg1 nil))
-(defun mkty (size &optional dark) (let ((ty (make-instance (quote typ)))) (setf (typ-size ty) size (typ-isdark ty) dark (typ-align ty) 3) ty))
+(defun mkins (op cls &optional a0 to) (make-ins :op op :cls cls :to to :arg0 a0 :arg1 nil))
+(defun mkty (size &optional dark) (let ((ty (make-typ))) (setf (typ-size ty) size (typ-isdark ty) dark (typ-align ty) 3) ty))
 (defun styles (args) (let ((u (make-wusage))) (multiple-value-bind (acs env) (winabi-classify u args) (declare (ignore env)) (values (map (quote list) (function warg-style) acs) u))))
 
 ;; ONE counter: f(int, double) -> RCX and XMM1 (XMM0 skipped)
