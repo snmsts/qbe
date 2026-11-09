@@ -17,7 +17,17 @@
 
 (in-package #:qbe)
 
-(defstruct (module (:constructor make-module) (:copier nil) (:predicate nil))
+;;; The nodes print as the CLOS objects did, #<QBE:INS {1001...}>, not with
+;;; the default structure printer: that prints every slot, and the graph is
+;;; cyclic (tmp def -> ins to -> tmp), so it does not terminate.  In an SBCL
+;;; that has no CLOS yet, :print-object methods are deferred until PCL boots
+;;; (qbcl decision 12); callers that print qbe-cl objects in that window bound
+;;; *print-level* / *print-length*.
+(defun print-node (node stream)
+  (print-unreadable-object (node stream :type t :identity t)))
+
+(defstruct (module (:constructor make-module) (:copier nil) (:predicate nil)
+                (:print-object print-node))
   (funcs nil)                         ; functions, in source order
   (types (make-hash-table :test 'equal)) ; aggregate type name -> typ
   (data  nil))                        ; data definitions, in source order
@@ -27,7 +37,8 @@
 (defstruct (dat (:constructor make-dat))
   name export thread (align 8) items)
 
-(defstruct (typ (:constructor make-typ) (:copier nil) (:predicate nil))
+(defstruct (typ (:constructor make-typ) (:copier nil) (:predicate nil)
+                (:print-object print-node))
   (name    nil)
   ;; aggregate layout (parse.c parsetyp), needed by the amd64 SysV classifier.
   (isdark  nil)                       ; opaque (size only)
@@ -40,7 +51,8 @@
   ;; referenced typ object for :typ).
   (fields  nil))
 
-(defstruct (fn (:constructor make-fn) (:copier nil) (:predicate nil))
+(defstruct (fn (:constructor make-fn) (:copier nil) (:predicate nil)
+                (:print-object print-node))
   (name     nil)
   (export   nil)
   ;; Return class: one of :w :l :s :d :sb :ub :sh :uh :c, or :0 for void.
@@ -76,7 +88,8 @@
 
 (defun fn-ntmp (fn) (fill-pointer (fn-tmp fn)))
 
-(defstruct (blk (:constructor make-blk) (:copier nil) (:predicate nil))
+(defstruct (blk (:constructor make-blk) (:copier nil) (:predicate nil)
+                (:print-object print-node))
   (name     nil)
   (phis     nil)                      ; list of phi, in order
   (ins      nil)                      ; list of ins, in order
@@ -103,7 +116,8 @@
   (visit    0))                       ; scratch for phiins
 
 ;;; (:copier nil): copy-ins is gcm.lisp's (it copies field by field).
-(defstruct (ins (:constructor make-ins) (:copier nil) (:predicate nil))
+(defstruct (ins (:constructor make-ins) (:copier nil) (:predicate nil)
+                (:print-object print-node))
   (op   nil)                          ; opcode keyword
   (cls  :w)
   (to   nil)
@@ -125,7 +139,8 @@
   ;; encoder read their final registers here.  NIL for every other ins.
   (xargs nil))
 
-(defstruct (phi (:constructor make-phi) (:copier nil) (:predicate nil))
+(defstruct (phi (:constructor make-phi) (:copier nil) (:predicate nil)
+                (:print-object print-node))
   (to    nil)
   (cls   nil)
   (args  nil)                         ; list of (blk . ref)
