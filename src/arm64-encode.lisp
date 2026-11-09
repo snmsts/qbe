@@ -575,7 +575,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
     (loop for rc across *arm64-rclob*
           when (logbitp rc (fn-reg fn))
           do (decf sc 2)
-             (aenc-ins e (make-instance 'ins
+             (aenc-ins e (make-ins
                            :op (if (>= rc +a64-v0+) :stored :storel) :cls :w
                            :to nil :arg0 (a64rg rc) :arg1 (make-slot-ref sc))))))
 
@@ -584,7 +584,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
     (loop for rc across *arm64-rclob*
           when (logbitp rc (fn-reg fn))
           do (decf sc 2)
-             (aenc-ins e (make-instance 'ins
+             (aenc-ins e (make-ins
                            :op :load :cls (if (>= rc +a64-v0+) :d :l)
                            :to (a64rg rc) :arg0 (make-slot-ref sc) :arg1 nil))))
   (when (fn-dynalloc fn)                                            ; mov sp, x29

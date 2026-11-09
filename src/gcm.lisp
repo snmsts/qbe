@@ -38,7 +38,7 @@
     (when (= 1 (length (blk-preds b)))
       (let ((bb (first (blk-preds b))))
         (dolist (p (blk-phis b))
-          (let ((cpy (make-instance 'ins :op :copy :cls (phi-cls p)
+          (let ((cpy (make-ins :op :copy :cls (phi-cls p)
                                     :to (phi-to p)
                                     :arg0 (cdr (assoc bb (phi-args p) :test #'eq)))))
             (setf (blk-ins bb) (nconc (blk-ins bb) (list cpy)))))
@@ -109,7 +109,7 @@ Not upstream: also a declared target op whose :effect is :reads-state
         (and d (eq (target-op-effect d) :reads-state)))))
 
 (defun copy-ins (i)
-  (make-instance 'ins :op (ins-op i) :cls (ins-cls i) :to (ins-to i)
+  (make-ins :op (ins-op i) :cls (ins-cls i) :to (ins-to i)
                  :arg0 (ins-arg0 i) :arg1 (ins-arg1 i) :ctx (ins-ctx i)
                  :xargs (copy-list (ins-xargs i))))
 

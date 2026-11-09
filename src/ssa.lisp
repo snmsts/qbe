@@ -208,7 +208,7 @@ S's phi args coming from B (also recorded in B's gen)."
                 (let ((seen (blk-visit a)))
                   (incf (blk-visit a))
                   (when (and (= seen 0) (bs-has (blk-in a) tid))
-                    (push (make-instance 'phi :to self :cls kcls :args nil)
+                    (push (make-phi :to self :cls kcls :args nil)
                           (blk-phis a))
                     (unless (or (bs-has defs (blk-id a)) (bs-has u (blk-id a)))
                       (bs-set u (blk-id a))

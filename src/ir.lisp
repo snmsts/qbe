@@ -1,7 +1,11 @@
 ;;;; ir.lisp --- IR data model
 ;;;;
-;;;; DESIGN.md §4: structural graph nodes are CLOS classes (later passes
-;;;; dispatch / extend on them); leaf value objects (tmp, con) are structs.
+;;;; DESIGN.md §4: the structural graph nodes (module, typ, fn, blk, ins, phi)
+;;;; and the leaf value objects (tmp, con) are all structs.  The nodes were
+;;;; CLOS classes; no generic dispatch was ever written on them, and as structs
+;;;; qbe-cl loads into an SBCL that has no CLOS yet (early in SBCL's own
+;;;; make-target-2, qbcl decision 9 (A)).  Slots that had no initform are NIL
+;;;; when not given, where an unbound-slot error used to be.
 ;;;;
 ;;;; Operands ("Ref" in QBE) are represented directly as Lisp values, not as
 ;;;; tagged array indices:
@@ -13,121 +17,119 @@
 
 (in-package #:qbe)
 
-(defclass module ()
-  ((funcs :initform nil :accessor module-funcs
-          :documentation "Functions, in source order.")
-   (types :initform (make-hash-table :test 'equal) :accessor module-types
-          :documentation "Aggregate type name -> typ.")
-   (data  :initform nil :accessor module-data
-          :documentation "Data definitions, in source order.")))
+(defstruct (module (:constructor make-module) (:copier nil) (:predicate nil))
+  (funcs nil)                         ; functions, in source order
+  (types (make-hash-table :test 'equal)) ; aggregate type name -> typ
+  (data  nil))                        ; data definitions, in source order
 
 ;;; A `data $name = [align N] { items }` definition (parse.c Dat).  Each item is
 ;;; a list: (:int size value) | (:str "quoted") | (:ref size name off) | (:zero n).
 (defstruct (dat (:constructor make-dat))
   name export thread (align 8) items)
 
-(defclass typ ()
-  ((name    :initarg :name :accessor typ-name)
-   ;; aggregate layout (parse.c parsetyp), needed by the amd64 SysV classifier.
-   (isdark  :initform nil :accessor typ-isdark)   ; opaque (size only)
-   (isunion :initform nil :accessor typ-isunion)
-   (align   :initform -1  :accessor typ-align)    ; log2 alignment
-   (size    :initform 0   :accessor typ-size)
-   (nunion  :initform 0   :accessor typ-nunion)
-   ;; fields: vector of NUNION variants; each variant a vector of (ftype . len)
-   ;; where ftype is :b/:h/:w/:l/:s/:d/:pad/:typ and len is a byte count (or the
-   ;; referenced typ object for :typ).
-   (fields  :initform nil :accessor typ-fields)))
+(defstruct (typ (:constructor make-typ) (:copier nil) (:predicate nil))
+  (name    nil)
+  ;; aggregate layout (parse.c parsetyp), needed by the amd64 SysV classifier.
+  (isdark  nil)                       ; opaque (size only)
+  (isunion nil)
+  (align   -1)                        ; log2 alignment
+  (size    0)
+  (nunion  0)
+  ;; fields: vector of NUNION variants; each variant a vector of (ftype . len)
+  ;; where ftype is :b/:h/:w/:l/:s/:d/:pad/:typ and len is a byte count (or the
+  ;; referenced typ object for :typ).
+  (fields  nil))
 
-(defclass fn ()
-  ((name     :initarg :name     :accessor fn-name)
-   (export   :initarg :export   :initform nil :accessor fn-export)
-   ;; Return class: one of :w :l :s :d :sb :ub :sh :uh :c, or :0 for void.
-   (retclass :initarg :retclass :initform :0  :accessor fn-retclass)
-   (rettyp   :initarg :rettyp   :initform nil :accessor fn-rettyp) ; typ when retclass :c
-   (vararg   :initarg :vararg   :initform nil :accessor fn-vararg)
-   ;; Calling convention: :sysv (the target's C ABI) or :lisp (SBCL's Lisp
-   ;; convention, `lisp function`, amd64_sbcl only -- see amd64-sbcl.lisp).
-   (conv     :initarg :conv     :initform :sysv :accessor fn-conv)
-   ;; :lisp only: number of incoming stack arguments (they live below rbp).
-   (lispstk  :initform 0 :accessor fn-lispstk)
-   ;; :lisp only: N when the function has `moreargs N` (qbcl #17): the
-   ;; prologue moves the arguments past the N-th below the frame.
-   (lispmore :initform nil :accessor fn-lispmore)
-   (blocks   :initform nil :accessor fn-blocks :documentation "Blocks in order.")
-   (start    :initform nil :accessor fn-start)
-   ;; temp registry: adjustable vector, id -> tmp (fill-pointer = ntmp).
-   (tmp      :initform nil :accessor fn-tmp)
-   ;; constant intern table: con-key -> con (shared with parse; getcon interns).
-   (cons     :initform nil :accessor fn-cons)
-   (ncon     :initform 0   :accessor fn-ncon)
-   ;; analysis (filled by cfg.lisp)
-   (rpo      :initform nil :accessor fn-rpo  :documentation "Vector: rpo-id -> blk.")
-   (nblk     :initform 0   :accessor fn-nblk)
-   ;; backend (spill/rega): stack-slot bytes, used-register mask, RMem table
-   (slot     :initform 0   :accessor fn-slot)
-   (reg      :initform 0   :accessor fn-reg)
-   (mem      :initform nil :accessor fn-mem)
-   (salign   :initform 0   :accessor fn-salign)
-   (dynalloc :initform nil :accessor fn-dynalloc)
-   (retr     :initform nil :accessor fn-retr)   ; hidden struct-return pointer (abi)
-   (regs?    :initform nil :accessor fn-regs? :documentation "materialize-regs done?")))
+(defstruct (fn (:constructor make-fn) (:copier nil) (:predicate nil))
+  (name     nil)
+  (export   nil)
+  ;; Return class: one of :w :l :s :d :sb :ub :sh :uh :c, or :0 for void.
+  (retclass :0)
+  (rettyp   nil)                      ; typ when retclass :c
+  (vararg   nil)
+  ;; Calling convention: :sysv (the target's C ABI) or :lisp (SBCL's Lisp
+  ;; convention, `lisp function`, amd64_sbcl only -- see amd64-sbcl.lisp).
+  (conv     :sysv)
+  ;; :lisp only: number of incoming stack arguments (they live below rbp).
+  (lispstk  0)
+  ;; :lisp only: N when the function has `moreargs N` (qbcl #17): the
+  ;; prologue moves the arguments past the N-th below the frame.
+  (lispmore nil)
+  (blocks   nil)                      ; blocks in order
+  (start    nil)
+  ;; temp registry: adjustable vector, id -> tmp (fill-pointer = ntmp).
+  (tmp      nil)
+  ;; constant intern table: con-key -> con (shared with parse; getcon interns).
+  (cons     nil)
+  (ncon     0)
+  ;; analysis (filled by cfg.lisp)
+  (rpo      nil)                      ; vector: rpo-id -> blk
+  (nblk     0)
+  ;; backend (spill/rega): stack-slot bytes, used-register mask, RMem table
+  (slot     0)
+  (reg      0)
+  (mem      nil)
+  (salign   0)
+  (dynalloc nil)
+  (retr     nil)                      ; hidden struct-return pointer (abi)
+  (regs?    nil))                     ; materialize-regs done?
 
 (defun fn-ntmp (fn) (fill-pointer (fn-tmp fn)))
 
-(defclass blk ()
-  ((name     :initarg :name :accessor blk-name)
-   (phis     :initform nil :accessor blk-phis)   ; list of phi, in order
-   (ins      :initform nil :accessor blk-ins)    ; list of ins, in order
-   ;; Terminator: jmp-type is a keyword (:jmp :jnz :hlt or a :ret* form).
-   (jmp-type :initform nil :accessor blk-jmp-type)
-   (jmp-arg  :initform nil :accessor blk-jmp-arg)
-   (s1       :initform nil :accessor blk-s1)      ; successor blks
-   (s2       :initform nil :accessor blk-s2)
-   (link     :initform nil :accessor blk-link)    ; next block in layout order
-   ;; analysis (filled by cfg.lisp)
-   (id       :initform -1  :accessor blk-id       :documentation "Reverse-postorder index.")
-   (preds    :initform nil :accessor blk-preds)
-   (idom     :initform nil :accessor blk-idom)
-   (doms     :initform nil :accessor blk-doms     :documentation "Immediate-dominated children.")
-   (fron     :initform nil :accessor blk-fron     :documentation "Dominance frontier.")
-   ;; GCM: dominator-tree depth + loop weight (cfg.c filldepth/fillloop).
-   (depth    :initform -1  :accessor blk-depth)
-   (loop     :initform 1   :accessor blk-loop)
-   ;; liveness (filled by fill-live, ssa.lisp): temp-id bitsets + counts.
-   (in       :initform nil :accessor blk-in)
-   (out      :initform nil :accessor blk-out)
-   (gen      :initform nil :accessor blk-gen)
-   (nlive    :initform nil :accessor blk-nlive)
-   (visit    :initform 0   :accessor blk-visit    :documentation "Scratch for phiins.")))
+(defstruct (blk (:constructor make-blk) (:copier nil) (:predicate nil))
+  (name     nil)
+  (phis     nil)                      ; list of phi, in order
+  (ins      nil)                      ; list of ins, in order
+  ;; Terminator: jmp-type is a keyword (:jmp :jnz :hlt or a :ret* form).
+  (jmp-type nil)
+  (jmp-arg  nil)
+  (s1       nil)                      ; successor blks
+  (s2       nil)
+  (link     nil)                      ; next block in layout order
+  ;; analysis (filled by cfg.lisp)
+  (id       -1)                       ; reverse-postorder index
+  (preds    nil)
+  (idom     nil)
+  (doms     nil)                      ; immediate-dominated children
+  (fron     nil)                      ; dominance frontier
+  ;; GCM: dominator-tree depth + loop weight (cfg.c filldepth/fillloop).
+  (depth    -1)
+  (loop     1)
+  ;; liveness (filled by fill-live, ssa.lisp): temp-id bitsets + counts.
+  (in       nil)
+  (out      nil)
+  (gen      nil)
+  (nlive    nil)
+  (visit    0))                       ; scratch for phiins
 
-(defclass ins ()
-  ((op   :initarg :op   :accessor ins-op)     ; opcode keyword
-   (cls  :initarg :cls  :initform :w :accessor ins-cls)
-   (to   :initarg :to   :initform nil :accessor ins-to)
-   (arg0 :initarg :arg0 :initform nil :accessor ins-arg0)
-   (arg1 :initarg :arg1 :initform nil :accessor ins-arg1)
-   ;; not upstream (qbcl #31): a context mark, `... ctx N` in the IL (parse.lisp).
-   ;; An integer the producer gives meaning to.  It stays on the instruction
-   ;; through every pass (copy-ins, rega) and isel moves it onto the machine
-   ;; instruction that can trap (the SSE op, never a two-address copy); the
-   ;; amd64 encoder reports that instruction's start offset and its final
-   ;; operand locations as an :ins-context pseudo-fixup.  Other targets ignore it.
-   (ctx  :initarg :ctx  :initform nil :accessor ins-ctx)
-   ;; not upstream (qbcl #27 option (c)): the values of a declared list op
-   ;; (target-ops.lisp :list-args) past its first two, in order.  Before isel
-   ;; they travel as `xarg` pseudo instructions right before the op, so every
-   ;; mid-end pass sees ordinary uses; isel moves them here.  From then on
-   ;; liveness, fill-cost, spill and rega treat each one as a use at the op
-   ;; (in a register at the op, like arg0/arg1), and the op's emitter and
-   ;; encoder read their final registers here.  NIL for every other ins.
-   (xargs :initarg :xargs :initform nil :accessor ins-xargs)))
+;;; (:copier nil): copy-ins is gcm.lisp's (it copies field by field).
+(defstruct (ins (:constructor make-ins) (:copier nil) (:predicate nil))
+  (op   nil)                          ; opcode keyword
+  (cls  :w)
+  (to   nil)
+  (arg0 nil)
+  (arg1 nil)
+  ;; not upstream (qbcl #31): a context mark, `... ctx N` in the IL (parse.lisp).
+  ;; An integer the producer gives meaning to.  It stays on the instruction
+  ;; through every pass (copy-ins, rega) and isel moves it onto the machine
+  ;; instruction that can trap (the SSE op, never a two-address copy); the
+  ;; amd64 encoder reports that instruction's start offset and its final
+  ;; operand locations as an :ins-context pseudo-fixup.  Other targets ignore it.
+  (ctx  nil)
+  ;; not upstream (qbcl #27 option (c)): the values of a declared list op
+  ;; (target-ops.lisp :list-args) past its first two, in order.  Before isel
+  ;; they travel as `xarg` pseudo instructions right before the op, so every
+  ;; mid-end pass sees ordinary uses; isel moves them here.  From then on
+  ;; liveness, fill-cost, spill and rega treat each one as a use at the op
+  ;; (in a register at the op, like arg0/arg1), and the op's emitter and
+  ;; encoder read their final registers here.  NIL for every other ins.
+  (xargs nil))
 
-(defclass phi ()
-  ((to   :initarg :to   :accessor phi-to)
-   (cls  :initarg :cls  :accessor phi-cls)
-   (args :initarg :args :accessor phi-args)   ; list of (blk . ref)
-   (visit :initform 0   :accessor phi-visit))) ; scratch for copy.c width analysis
+(defstruct (phi (:constructor make-phi) (:copier nil) (:predicate nil))
+  (to    nil)
+  (cls   nil)
+  (args  nil)                         ; list of (blk . ref)
+  (visit 0))                          ; scratch for copy.c width analysis
 
 (defstruct (tmp (:constructor make-tmp (name &optional id)))
   name

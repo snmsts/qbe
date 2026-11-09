@@ -163,7 +163,7 @@ drop unreachable blocks from the layout list."
 
 (defun simpljmp (fn)
   (let* ((nblk (fn-nblk fn))
-         (ret (make-instance 'blk :name "ret"))
+         (ret (make-blk :name "ret"))
          (uf (make-array (1+ nblk) :initial-element nil))
          ;; Not in cfg.c: a Lisp function (amd64-sbcl.lisp) keeps each return,
          ;; whose RCall mask says how its epilogue sets CF (single/multiple

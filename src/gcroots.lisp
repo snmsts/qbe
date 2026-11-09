@@ -300,7 +300,7 @@ use as one) or of a declared target op."
                              (maphash (lambda (base at)
                                         (when (= at k)
                                           (incf *gcr-stat-keepalives*)
-                                          (push (make-instance 'ins :op :keepalive :cls :w :arg0 base) out)))
+                                          (push (make-ins :op :keepalive :cls :w :arg0 base) out)))
                                       last))
                     (setf (blk-ins b) (nreverse out))))))))))
     ;; 6. lower: from here on an object is a word

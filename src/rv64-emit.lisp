@@ -384,7 +384,7 @@ range, is materialized into t6 first.  Returns the operand to use."
                  (rotatef (blk-s1 b) (blk-s2 b))
                  (setf neg t))
                (when (slot-ref-p (blk-jmp-arg b))
-                 (let ((ii (make-instance 'ins :op :loadsw :cls :w :to nil
+                 (let ((ii (make-ins :op :loadsw :cls :w :to nil
                                           :arg0 (blk-jmp-arg b) :arg1 nil)))
                    (rv-emitf "lw t6, %M0" ii e))
                  (setf (blk-jmp-arg b) (rvrg +rv-t6+)))

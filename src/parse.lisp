@@ -158,11 +158,11 @@
 
 (defun intern-type (mod name)
   (or (gethash name (module-types mod))
-      (setf (gethash name (module-types mod)) (make-instance 'typ :name name))))
+      (setf (gethash name (module-types mod)) (make-typ :name name))))
 
 (defun parse-string (text)
   (let ((l (make-lexer text))
-        (mod (make-instance 'module)))
+        (mod (make-module)))
     (loop
       (let ((export nil) (thread nil) (lisp nil) tok)
         ;; leading linkage
@@ -366,7 +366,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
 ;;; ---------------------------------------------------------------- function
 
 (defun parse-fn (l mod export)
-  (let ((fn (make-instance 'fn :name nil :export export))
+  (let ((fn (make-fn :name nil :export export))
         (tmps (make-hash-table :test 'equal))
         (blks (make-hash-table :test 'equal))
         (cons (make-hash-table :test 'equal))
@@ -389,7 +389,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
          (blk-for (name)
            (or (gethash name blks)
                (setf (gethash name blks)
-                     (make-instance 'blk :name name))))
+                     (make-blk :name name))))
          (parse-ref ()
            (let ((tok (lx-pop l)))
              (case (car tok)
@@ -432,18 +432,18 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
              (let ((p (lx-peek l)))
                (cond
                  ((word= p "...") (lx-pop l)
-                  (emit (make-instance 'ins :op :argv :cls :w)))
+                  (emit (make-ins :op :argv :cls :w)))
                  ((word= p "env") (lx-pop l)
-                  (emit (make-instance 'ins :op :arge :cls :l :arg0 (parse-ref))))
+                  (emit (make-ins :op :arge :cls :l :arg0 (parse-ref))))
                  (t (multiple-value-bind (k ty) (parse-class l mod)
                       (let ((r (parse-ref)))
                         (cond
                           ((eq k :c)
-                           (emit (make-instance 'ins :op :argc :cls :l :arg0 ty :arg1 r)))
+                           (emit (make-ins :op :argc :cls :l :arg0 ty :arg1 r)))
                           ((assoc k *subword-arg*)
-                           (emit (make-instance 'ins :op (cdr (assoc k *subword-arg*))
+                           (emit (make-ins :op (cdr (assoc k *subword-arg*))
                                                      :cls :w :arg0 r)))
-                          (t (emit (make-instance 'ins :op :arg :cls k :arg0 r)))))))))
+                          (t (emit (make-ins :op :arg :cls k :arg0 r)))))))))
              (if (eq (car (lx-peek l)) :rparen) (return) (expect l :comma)))
            (expect l :rparen))
          (parse-list-args (opk)             ; not upstream: `name (a, b)` (target-ops.lisp)
@@ -465,7 +465,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                   (unless (= (length acc) (+ 2 nx))
                     (error "qbe: ~a takes ~d values (~d given)" (op-name opk) (+ 2 nx) (length acc)))
                   (dolist (v (nthcdr 2 acc))
-                    (emit (make-instance 'ins :op :xarg :cls :l :arg0 v))))
+                    (emit (make-ins :op :xarg :cls :l :arg0 v))))
                  ((> (length acc) 2)
                   (error "qbe: ~a takes at most 2 values (~d given)" (op-name opk) (length acc)))))
              (values (first acc) (second acc))))
@@ -501,7 +501,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
              (parse-arglist)               ; emits arg* ins
              (let ((cls (cond ((eq k :c) :l) ((assoc k *subword-par*) :w) (t k)))
                    (arg1 (cond (lispp lispp) ((eq k :c) ty))))
-               (emit (make-instance 'ins :op :call :cls cls :to to
+               (emit (make-ins :op :call :cls cls :to to
                                          :arg0 callee :arg1 arg1)))))
          (result-line (to)
            (expect l :eq)
@@ -514,7 +514,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                       (let ((lbl (expect l :lbl)))
                         (push (cons (blk-for (cdr lbl)) (parse-ref)) args))
                       (if (eq (car (lx-peek l)) :comma) (lx-pop l) (return)))
-                    (push (make-instance 'phi :to to :cls k :args (nreverse args))
+                    (push (make-phi :to to :cls k :args (nreverse args))
                           cur-phis)))
                  ((word= op "call") (do-call to k ty))
                  ;; not upstream QBE (qbcl #18): `%pc =l blkaddr @L` closes
@@ -524,14 +524,14 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                  ((word= op "blkaddr")
                   (let ((target (blk-for (cdr (expect l :lbl))))
                         (next (blk-for (format nil "~a.nlx~d" (blk-name cur) (incf nlx-count)))))
-                    (emit (make-instance 'ins :op :blkaddr :cls k :to to))
+                    (emit (make-ins :op :blkaddr :cls k :to to))
                     (setf (blk-jmp-type cur) :nlx (blk-s1 cur) next (blk-s2 cur) target)
                     (begin-block (blk-name next))))
                  ((eq (car op) :word)
                   (let ((opk (writable-op (cdr op))))
                     (unless opk (error "qbe: unknown instruction ~s" op))
                     (multiple-value-bind (a0 a1) (op-args opk)
-                      (emit (make-instance 'ins :op opk :cls k :to to
+                      (emit (make-ins :op opk :cls k :to to
                                                 :arg0 a0 :arg1 a1
                                                 :ctx (parse-ctx opk k))))))
                  (t (error "qbe: instruction expected, got ~s" op))))))
@@ -550,7 +550,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                ((string= name "call")
                 (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
                   (parse-arglist)
-                  (emit (make-instance 'ins :op :call :cls :w :arg0 callee
+                  (emit (make-ins :op :call :cls :w :arg0 callee
                                             :arg1 lispp))))
                ((string= name "blit")
                 (let ((src (parse-ref)))
@@ -558,20 +558,20 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                   (let ((dst (parse-ref)))
                     (expect l :comma)
                     (let ((sz (con-int (parse-ref))))
-                      (emit (make-instance 'ins :op :blit0 :arg0 src :arg1 dst))
-                      (emit (make-instance 'ins :op :blit1 :arg0 sz))))))
+                      (emit (make-ins :op :blit0 :arg0 src :arg1 dst))
+                      (emit (make-ins :op :blit1 :arg0 sz))))))
                ((string= name "vastart")
-                (emit (make-instance 'ins :op :vastart :arg0 (parse-ref))))
+                (emit (make-ins :op :vastart :arg0 (parse-ref))))
                ((string= name "dbgloc")
                 (let ((line (cdr (expect l :int))) (col 0))
                   (when (eq (car (lx-peek l)) :comma)
                     (lx-pop l) (setf col (cdr (expect l :int))))
-                  (emit (make-instance 'ins :op :dbgloc :arg0 line :arg1 col))))
+                  (emit (make-ins :op :dbgloc :arg0 line :arg1 col))))
                (t
                 (let ((opk (writable-op name)))
                   (unless opk (error "qbe: unknown instruction ~s" op))
                   (multiple-value-bind (a0 a1) (op-args opk)
-                    (emit (make-instance 'ins :op opk :cls :w :arg0 a0 :arg1 a1))))))))
+                    (emit (make-ins :op opk :cls :w :arg0 a0 :arg1 a1))))))))
          (terminator (op)
            (let ((name (cdr op)))
              (cond
@@ -609,16 +609,16 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
           (cond
             ((word= p "...") (lx-pop l) (setf (fn-vararg fn) t))
             ((word= p "env") (lx-pop l)
-             (push (make-instance 'ins :op :pare :cls :l :to (parse-ref)) param-ins))
+             (push (make-ins :op :pare :cls :l :to (parse-ref)) param-ins))
             (t (multiple-value-bind (k ty) (parse-class l mod)
                  (let ((r (parse-ref)))
                    (cond
                      ((eq k :c)
-                      (push (make-instance 'ins :op :parc :cls :l :to r :arg0 ty) param-ins))
+                      (push (make-ins :op :parc :cls :l :to r :arg0 ty) param-ins))
                      ((assoc k *subword-par*)
-                      (push (make-instance 'ins :op (cdr (assoc k *subword-par*))
+                      (push (make-ins :op (cdr (assoc k *subword-par*))
                                                 :cls :w :to r) param-ins))
-                     (t (push (make-instance 'ins :op :par :cls k :to r) param-ins))))))))
+                     (t (push (make-ins :op :par :cls k :to r) param-ins))))))))
         (if (eq (car (lx-peek l)) :rparen) (return) (expect l :comma)))
       (expect l :rparen)
       (setf param-ins (nreverse param-ins))

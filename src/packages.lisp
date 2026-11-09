@@ -5,6 +5,8 @@
   (:export
    ;; ir
    #:module #:module-funcs #:module-types
+   ;; constructors of the structure nodes (structs, not CLOS: DESIGN.md §4)
+   #:make-module #:make-typ #:make-fn #:make-blk #:make-ins #:make-phi
    #:fn #:fn-name #:fn-export #:fn-retclass #:fn-rettyp #:fn-vararg #:fn-blocks #:fn-start
    #:blk #:blk-name #:blk-phis #:blk-ins #:blk-jmp-type #:blk-jmp-arg #:blk-s1 #:blk-s2 #:blk-link
    #:blk-id #:blk-preds #:blk-idom #:blk-doms #:blk-fron #:fn-rpo #:fn-nblk

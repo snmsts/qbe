@@ -582,11 +582,11 @@ a second allocation's slow path, which can collect.)"
                         (if (and (eq (ins-cls i) :w) (usewidthle fn (ins-to i) 16))
                             (let* ((op (if (usewidthle fn (ins-to i) 8) :extub :extuh))
                                    (r (newtmp "vw" (ins-cls i) fn))
-                                   (ext (make-instance 'ins :op op :cls (ins-cls i)
+                                   (ext (make-ins :op op :cls (ins-cls i)
                                                        :to (ins-to i) :arg0 r :arg1 nil)))
                               (setf (ins-to i) r)
                               ext)
-                            (make-instance 'ins :op :nop)))
+                            (make-ins :op :nop)))
                       pars)))
           (setf (blk-ins start) (append pars slots rest)))))))
 

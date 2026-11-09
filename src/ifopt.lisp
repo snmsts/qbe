@@ -56,10 +56,10 @@
     (unless (eq thenb ifb) (setf ins (nconc ins (ins-not-nop (blk-ins thenb)))))
     (unless (eq elseb ifb) (setf ins (nconc ins (ins-not-nop (blk-ins elseb)))))
     (when (blk-phis joinb)
-      (setf ins (nconc ins (list (make-instance 'ins :op :sel0 :cls :w
+      (setf ins (nconc ins (list (make-ins :op :sel0 :cls :w
                                                 :arg0 (blk-jmp-arg ifb))))))
     (dolist (p (blk-phis joinb))
-      (setf ins (nconc ins (list (make-instance 'ins :op :sel1 :cls (phi-cls p)
+      (setf ins (nconc ins (list (make-ins :op :sel1 :cls (phi-cls p)
                                    :to (phi-to p)
                                    :arg0 (cdr (assoc thenb (phi-args p) :test #'eq))
                                    :arg1 (cdr (assoc elseb (phi-args p) :test #'eq)))))))

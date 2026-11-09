@@ -225,7 +225,7 @@ so replaying it with PUSH onto *emitted* lands the oldest first.")
   ins)
 
 (defun win-alloc8 (to size fn)
-  (make-instance 'ins :op :alloc8 :cls :l :to to :arg0 (getcon size fn) :arg1 nil))
+  (make-ins :op :alloc8 :cls :l :to to :arg0 (getcon size fn) :arg1 nil))
 
 (defun align-up (n a) (logand (+ n a -1) (- a)))
 

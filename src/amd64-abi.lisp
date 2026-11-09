@@ -106,7 +106,7 @@
 (defvar *emitted* nil)
 
 (defun emit (op cls to a0 a1)
-  (push (make-instance 'ins :op op :cls cls :to to :arg0 a0 :arg1 a1) *emitted*))
+  (push (make-ins :op op :cls cls :to to :arg0 a0 :arg1 a1) *emitted*))
 
 ;;; ------------------------------------------------------- float-constant pool
 ;;; emit.c stashbits: floating-point constants can't be x86 immediates, so isel
@@ -332,7 +332,7 @@
 (defun abi-push-ral (fn aret loc)
   "sysv.c RAlloc: stash a struct-return pad alloc (to LOC) for the start block."
   (let ((al (if (>= (aclass-align aret) 2) (- (aclass-align aret) 2) 0)))
-    (push (make-instance 'ins :op (abi-alloc-op al) :cls :l :to loc
+    (push (make-ins :op (abi-alloc-op al) :cls :l :to loc
                          :arg0 (getcon (aclass-size aret) fn) :arg1 nil)
           *abi-ral*)))
 
@@ -398,7 +398,7 @@
 (defun abi-split (fn b)
   "sysv.c split: make the current emit buffer a fresh block linked after B."
   (incf (fn-nblk fn))
-  (let ((bn (make-instance 'blk)))
+  (let ((bn (make-blk)))
     (setf (blk-ins bn) *emitted* *emitted* nil)
     (incf (blk-visit b))
     (setf (blk-visit bn) (blk-visit b)
@@ -457,7 +457,7 @@
             (let ((bstk (abi-split fn b)))
               (setf (blk-jmp-type bstk) :jmp (blk-s1 bstk) b0 (blk-s2 bstk) nil)
               (setf (blk-phis b0)
-                    (list (make-instance 'phi :to loc :cls :l
+                    (list (make-phi :to loc :cls :l
                                          :args (list (cons bstk lstk) (cons breg lreg)))))
               (let ((r0 (newtmp "abi" :l fn)) (r1 (newtmp "abi" :w fn)))
                 (setf (blk-jmp-type b) :jnz (blk-jmp-arg b) r1

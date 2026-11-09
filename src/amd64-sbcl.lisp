@@ -570,17 +570,16 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
               (error "qbe amd64_sbcl: `~(~a~)` must open its jump-in entry @~a (~a)"
                      (ins-op i) (blk-name l) (fn-name fn))))
           (setf (blk-ins l)
-                (list* (make-instance 'ins :op :call :cls :l :to nil :arg0 nil
+                (list* (make-ins :op :call :cls :l :to nil :arg0 nil
                                           :arg1 (make-call-ref
                                                  (logior (lisp-mask :nvals 1)
                                                          (ash 1 +lisp-nlx-bit+))))
                        (append
                         (or (loop for r in readers
-                                  collect (make-instance
-                                           'ins :op :copy :cls :l :to (ins-to r)
+                                  collect (make-ins :op :copy :cls :l :to (ins-to r)
                                            :arg0 (rg (nth (position (ins-op r) *lisp-nlx-entry-ops*)
                                                           *lisp-nlx-entry-regs*))))
-                            (list (make-instance 'ins :op :copy :cls :l :to nil
+                            (list (make-ins :op :copy :cls :l :to nil
                                                       :arg0 (rg (first *lisp-nlx-entry-regs*)))))
                         ins))))))))
 

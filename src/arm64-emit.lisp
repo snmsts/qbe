@@ -233,7 +233,7 @@ register TID (or return t when TID<0 = 'no scratch available')."
       (let ((s (a64-slot r e)))
         (when (> s (* sz 4095))
           (when (< tid 0) (return-from a64-emit-fixarg t))
-          (a64-emitins (make-instance 'ins :op :addr :cls :l :to (a64rg tid) :arg0 r :arg1 nil) e)
+          (a64-emitins (make-ins :op :addr :cls :l :to (a64rg tid) :arg0 r :arg1 nil) e)
           (if (= argn 0) (setf (ins-arg0 i) (a64rg tid)) (setf (ins-arg1 i) (a64rg tid))))))
     nil))
 
@@ -391,7 +391,7 @@ spill slots, and locals."
       (loop for rc across *arm64-rclob*
             when (logbitp rc (fn-reg fn))
             do (decf sc 2)
-               (a64-emitins (make-instance 'ins
+               (a64-emitins (make-ins
                               :op (if (>= rc +a64-v0+) :stored :storel) :cls :w
                               :to nil :arg0 (a64rg rc) :arg1 (make-slot-ref sc)) e)))))
 
@@ -401,7 +401,7 @@ spill slots, and locals."
       (loop for rc across *arm64-rclob*
             when (logbitp rc (fn-reg fn))
             do (decf sc 2)
-               (a64-emitins (make-instance 'ins
+               (a64-emitins (make-ins
                               :op :load :cls (if (>= rc +a64-v0+) :d :l)
                               :to (a64rg rc) :arg0 (make-slot-ref sc) :arg1 nil) e)))
     (when (fn-dynalloc fn) (ae-out e "~Cmov sp, x29~%" #\Tab))

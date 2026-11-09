@@ -213,7 +213,7 @@
   (loop for b in (fn-blocks fn) when (eq (blk-jmp-type b) :nlx) collect (blk-s2 b)))
 
 (defun be-emitcopy (to arg0 cls e)
-  (be-emitins (make-instance 'ins :op :copy :cls cls :to to :arg0 arg0 :arg1 nil) e))
+  (be-emitins (make-ins :op :copy :cls cls :to to :arg0 arg0 :arg1 nil) e))
 
 (defun be-emitins (i e)
   "Emit one instruction (amd64/emit.c emitins), handling special cases."
@@ -263,7 +263,7 @@
            (let ((v (con-rawbits t0)))
              (flet ((s32 (x) (if (>= x #x80000000) (- x #x100000000) x))
                     (half (bits fmt)
-                      (be-emitf fmt (make-instance 'ins :op :copy :cls :w :to to
+                      (be-emitf fmt (make-ins :op :copy :cls :w :to to
                                                         :arg0 (make-con :kind :bits :value bits)
                                                         :arg1 nil)
                                 e)))
@@ -297,7 +297,7 @@
     (setf (ins-arg0 i) (ins-to i))
     (return-from be-emit-sub (be-emitf (omap-match :sub (ins-cls i)) i e)))
   (if (and (ref= (ins-to i) (ins-arg1 i)) (not (ref= (ins-arg0 i) (ins-to i))))
-      (progn (be-emitins (make-instance 'ins :op :neg :cls (ins-cls i)
+      (progn (be-emitins (make-ins :op :neg :cls (ins-cls i)
                                         :to (ins-to i) :arg0 (ins-to i)) e)
              (be-emitf "add%k %0, %=" i e))
       (be-emitf (omap-match :sub (ins-cls i)) i e)))

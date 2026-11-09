@@ -216,7 +216,7 @@ Returns the ins (caller hoists it into the start block, QBE's Insl list)."
   (let* ((al (max 0 (- (typ-align (a64class-ty c)) 2)))   ; NAlign == 3
          (sz (if (logtest (a64class-class c) +a64-cptr+)
                  (typ-size (a64class-ty c)) (a64class-size c))))
-    (make-instance 'ins :op (a64-alloc-op al) :cls :l :to r
+    (make-ins :op (a64-alloc-op al) :cls :l :to r
                    :arg0 (getcon sz fn) :arg1 nil)))
 
 (defun a64-alloc-op (al)
@@ -593,7 +593,7 @@ phi in the continuation (@b0) joins:
             (let ((bstk (abi-split fn b)))
               (setf (blk-jmp-type bstk) :jmp (blk-s1 bstk) b0 (blk-s2 bstk) nil)
               (setf (blk-phis b0)
-                    (list (make-instance 'phi :to loc :cls :l
+                    (list (make-phi :to loc :cls :l
                                          :args (list (cons bstk lstk) (cons breg lreg)))))
               (let ((r0 (newtmp "abi" :l fn)) (r1 (newtmp "abi" :w fn)))
                 (setf (blk-jmp-type b) :jnz (blk-jmp-arg b) r1

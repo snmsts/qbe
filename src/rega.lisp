@@ -259,7 +259,7 @@ the run's first index (rega.c dopm)."
     (loop while (> i1 0) do
       (decf i1)
       (let* ((orig (aref vec i1))
-             (i (make-instance 'ins :op (ins-op orig) :cls (ins-cls orig)
+             (i (make-ins :op (ins-op orig) :cls (ins-cls orig)
                                :to (ins-to orig) :arg0 (ins-arg0 orig) :arg1 (ins-arg1 orig)
                                :ctx (ins-ctx orig) :xargs (copy-list (ins-xargs orig))))
              (rf -1) (skip nil))
@@ -481,7 +481,7 @@ vector; bubbles t* left while it should precede its left neighbour."
             (let ((*emitted* nil))
               (ra-pmgen)
               (when *emitted*
-                (let ((b1 (make-instance 'blk :name (format nil "~a_~a" (blk-name b) (blk-name s)))))
+                (let ((b1 (make-blk :name (format nil "~a_~a" (blk-name b) (blk-name s)))))
                   (setf (blk-loop b1) (floor (+ (blk-loop b) (blk-loop s)) 2))
                   (push b1 blist)
                   (incf (fn-nblk fn))

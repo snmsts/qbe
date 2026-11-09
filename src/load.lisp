@@ -198,7 +198,7 @@
 (defun iins (cls op a0 a1 l)
   "load.c iins: log a fresh scalar instruction at location L, return its temp."
   (let* ((to (newtmp "ld" cls *curf*))
-         (i (make-instance 'ins :op op :cls cls :to to :arg0 a0 :arg1 a1)))
+         (i (make-ins :op op :cls cls :to to :arg0 a0 :arg1 a1)))
     (vector-push-extend
      (make-insert :isphi nil :num *inum* :bid (blk-id (loc-blk l)) :off (loc-off l) :ins i)
      *ilog*)
@@ -368,7 +368,7 @@
 
           ;; multiple predecessors: synthesize a phi
           (let* ((r (newtmp "ld" (slice-cls sl) fn))
-                 (p (make-instance 'phi :to r :cls (slice-cls sl) :args nil))
+                 (p (make-phi :to r :cls (slice-cls sl) :args nil))
                  (ist (make-insert :isphi t :num *inum* :bid (blk-id b)
                                    :phi-slice sl :phi p)))
             (vector-push-extend ist *ilog*)

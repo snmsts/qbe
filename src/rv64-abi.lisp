@@ -270,7 +270,7 @@ for the hidden aggregate-return pointer.  Returns (values cty class-vector)."
 Returned to the caller, who hoists it into the start block (QBE's Insl list)."
   (let* ((al (max 0 (- (typ-align ty) 2)))       ; specific to NAlign == 3
          (sz (logand (+ (typ-size ty) 7) -8)))
-    (make-instance 'ins :op (aref #(:alloc4 :alloc8 :alloc16) al) :cls :l
+    (make-ins :op (aref #(:alloc4 :alloc8 :alloc16) al) :cls :l
                         :to r :arg0 (getcon sz fn) :arg1 nil)))
 
 ;;; ------------------------------------------------------------------ selcall
