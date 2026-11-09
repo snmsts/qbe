@@ -12,6 +12,28 @@
 (defun module-asm-string (module)
   (with-output-to-string (s) (emit-module module s)))
 
+;;; build-exe, compile-and-run and a64-compile-and-run run cc and the built
+;;; program through UIOP.  Without UIOP (packages.lisp, :qbe-cl-uiop) they are
+;;; still defined, so the export list holds either way, but they only signal
+;;; an error.  Only qbe-cl's own tests (m1, arm64-m1) call them.
+#-qbe-cl-uiop
+(defun driver-needs-uiop (name)
+  (error "qbe-cl: ~s runs cc and the built program through UIOP, but UIOP was ~
+not loaded when qbe-cl was compiled" name))
+
+#-qbe-cl-uiop
+(defun build-exe (module exe-path &key cc)
+  "Needs UIOP (see above)."
+  (declare (ignore module exe-path cc))
+  (driver-needs-uiop 'build-exe))
+
+#-qbe-cl-uiop
+(defun compile-and-run (source &key cc)
+  "Needs UIOP (see above)."
+  (declare (ignore source cc))
+  (driver-needs-uiop 'compile-and-run))
+
+#+qbe-cl-uiop
 (defun build-exe (module exe-path &key (cc "cc"))
   "Assemble+link MODULE into EXE-PATH via the C compiler driver."
   (uiop:with-temporary-file (:pathname asm :type "s" :keep nil)
@@ -21,6 +43,7 @@
                       :error-output :string)
     exe-path))
 
+#+qbe-cl-uiop
 (defun compile-and-run (source &key (cc "cc"))
   "Parse SOURCE (a pathname or an IL string), build an executable, run it, and
 return (values exit-code stdout asm-string)."
@@ -51,6 +74,13 @@ return (values exit-code stdout asm-string)."
 (defun a64-module-asm-string (module)
   (with-output-to-string (s) (a64-emit-module module s)))
 
+#-qbe-cl-uiop
+(defun a64-compile-and-run (source &key cc)
+  "Needs UIOP (see build-exe)."
+  (declare (ignore source cc))
+  (driver-needs-uiop 'a64-compile-and-run))
+
+#+qbe-cl-uiop
 (defun a64-compile-and-run (source &key (cc "cc"))
   "Like compile-and-run but via the naive arm64 (Apple) code generator.
 Returns (values exit-code stdout asm-string)."

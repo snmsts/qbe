@@ -1,4 +1,17 @@
 ;;;; packages.lisp
+
+;;; :qbe-cl-uiop is on *features* when UIOP is in the image as qbe-cl is
+;;; compiled and loaded.  UIOP pushes no feature of its own, so qbe-cl looks
+;;; for the package.  Under ASDF it is always there (qbe-cl.asd depends on
+;;; "uiop").  Without it -- qbe-cl loaded with plain LOAD into an SBCL that has
+;;; no ASDF, e.g. early in SBCL's own make-target-2 (qbcl decision 9 (A)) --
+;;; getenv falls back to the implementation's (gcroots.lisp), and the driver
+;;; functions that run cc and the built program (driver.lisp) signal an error.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (if (find-package "UIOP")
+      (pushnew :qbe-cl-uiop *features*)
+      (setf *features* (remove :qbe-cl-uiop *features*))))
+
 (defpackage #:qbe
   (:use #:cl)
   (:documentation "QBE IL: data model, parser, printer.")
