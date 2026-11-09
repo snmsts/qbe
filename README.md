@@ -239,9 +239,12 @@ export QBE_BIN=$PWD/qbe
 
 ## Design
 
-- **CLOS for structure, data tables for opcodes.** `module` / `fn` / `blk` /
-  `phi` / `ins` / `typ` are classes; the ~80 opcodes are keywords plus a
-  property table derived from `ops.h`, not a class hierarchy.
+- **Structs for structure, data tables for opcodes.** `module` / `fn` / `blk` /
+  `phi` / `ins` / `typ` are structs; the ~80 opcodes are keywords plus a
+  property table derived from `ops.h`, not a class hierarchy. (They began as
+  CLOS classes. No generic dispatch was ever written on them, and as structs
+  qbe-cl loads into an SBCL that has no CLOS yet, early in SBCL's own build;
+  see DESIGN.md §4.1.)
 - **Refs are real object references.** A temporary is a `tmp`, a constant a
   `con`, an addressing mode a `mem`. Liveness and interference still go through
   each temp's stable id as a bitset, the way QBE does.

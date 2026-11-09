@@ -150,7 +150,7 @@ emitfn                   ; asm text output (per-target)
 
 ---
 
-## 4. The IR data model (CLOS)
+## 4. The IR data model (planned as CLOS; now structs, see 4.1)
 
 ### 4.1 The key decision: "CLOS for structure nodes, data tables for opcodes"
 
@@ -173,6 +173,22 @@ their own weight). Instead:
 
 This matches QBE's own design, and it is idiomatic in CL too (table-driven code
 alongside generic functions).
+
+> **Superseded — the structure nodes are structs, not CLOS classes.** `module`,
+> `typ`, `fn`, `blk`, `ins` and `phi` are `defstruct`s (`src/ir.lisp`), with
+> the same accessor names (`fn-name`, `blk-ins`, …) and the same defaults;
+> they are made with `make-module`, `make-fn`, `make-ins`, … in place of
+> `make-instance`. The half of this decision that mattered held: opcodes are
+> keywords plus a table, not classes. The other half never came to be used:
+> no generic function was ever written on a node, and passes branch on the
+> opcode, not on the node's class. The reason for the change is loading:
+> qbcl compiles SBCL's own build with qbe-cl, and needs qbe-cl loaded early
+> in SBCL's make-target-2, before CLOS (PCL) exists there (qbcl decision
+> 9 (A), 2026-11-09). One difference from the classes: a slot that had no
+> initform (`typ-name`, `fn-name`, `blk-name`, `ins-op`, `phi-to`,
+> `phi-cls`, `phi-args`) is NIL when not given, where reading it used to
+> signal unbound-slot. For the same reason qbe-cl loads without UIOP: UIOP
+> is used when it is present (feature `:qbe-cl-uiop`, `src/packages.lisp`).
 
 ### 4.2 Class hierarchy (skeleton)
 
@@ -199,8 +215,8 @@ becomes keywords.
 > function pointers, and mirroring that 1:1 keeps the source correspondence with
 > `targ.c` while staying lighter than a class hierarchy. The generic backend
 > passes read the register model through thin `tg-*` accessors over `*target*`
-> instead of through generic-function dispatch. Every other class above landed
-> as described.
+> instead of through generic-function dispatch. The other classes above landed
+> as described, and later became structs too (see 4.1).
 
 ### 4.3 Representing values (Ref) — an idiomatic divergence
 
@@ -254,7 +270,7 @@ the flat layout below: one file per pass, per-target files carrying an
 ```
 qbe-cl.asd
 src/
-  packages.lisp ops.lisp ir.lisp        ; the §4 CLOS classes + ops.h table + ref
+  packages.lisp ops.lisp ir.lisp        ; the §4 structure nodes + ops.h table + ref
   target.lisp                           ; the per-target protocol
   parse.lisp print.lisp                 ; IL text <-> module (byte-exact vs -dP)
   cfg.lisp                              ; rpo/preds/dom/fron + depth/loop

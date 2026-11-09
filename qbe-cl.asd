@@ -1,6 +1,6 @@
 ;;;; qbe-cl.asd --- QBE compiler backend, reimplemented in Common Lisp
 ;;;;
-;;;; M0: IR data model (CLOS) + ops table + IL parser + IL printer.
+;;;; M0: IR data model (structs) + ops table + IL parser + IL printer.
 ;;;; Correctness oracle: real QBE `-dP` dump (see test/harness.lisp).
 
 (asdf:defsystem "qbe-cl"
