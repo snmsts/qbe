@@ -6,7 +6,10 @@
 ;;;; calls, multiple values, thread/nil and their setters, the IL entry from C)
 ;;;; is encoded to bytes by amd64-encode and assembled from the text emitter by
 ;;;; `as`; the two .text images must be byte-identical (as test/encode-corpus
-;;;; does for the upstream corpus).  The e2e test proves the code runs; this
+;;;; does for the upstream corpus), and the encoder's fixups must be `as`'s
+;;;; relocations (readelf -rW: offset, kind, symbol, addend) -- the bytes alone
+;;;; cannot see a dropped symbol, whose field `as` leaves 0 too (qbcl
+;;;; docs/fasl-path-design.md 1.5).  The e2e test proves the code runs; this
 ;;;; proves the assembler is not needed for it.
 (require :asdf)
 (push (truename (merge-pathnames "../" (directory-namestring *load-pathname*))) asdf:*central-registry*)
@@ -31,8 +34,49 @@
     (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8))))
       (read-sequence v s) v)))
 
+(defun split-ws (line)
+  (let ((out '()) (cur '()))
+    (loop for ch across line do
+      (if (member ch '(#\Space #\Tab))
+          (when cur (push (coerce (nreverse cur) 'string) out) (setf cur '()))
+          (push ch cur)))
+    (when cur (push (coerce (nreverse cur) 'string) out))
+    (nreverse out)))
+
+(defun reloc-kind (type)
+  (cond ((member type '("R_X86_64_32S" "R_X86_64_32") :test #'string=) :abs32)
+        ((string= type "R_X86_64_PC32") :pc32)
+        ((string= type "R_X86_64_PLT32") :plt32)
+        (t (intern type :keyword))))
+
+(defun unquote (name)
+  "The fp-pool labels are quoted in qbe-cl (\".Lfp0\"); readelf shows them bare."
+  (string-trim "\"" name))
+
+(defun parse-relocs (text)
+  "readelf -rW -> ((offset kind symbol addend) ...), sorted by offset."
+  (let ((out '()))
+    (with-input-from-string (s text)
+      (loop for line = (read-line s nil) while line do
+        (let ((f (split-ws line)))
+          (when (and (>= (length f) 5) (search "R_X86_64_" (third f)))
+            (push (list (parse-integer (first f) :radix 16) (reloc-kind (third f)) (fifth f)
+                        (if (>= (length f) 7)
+                            (* (if (string= (sixth f) "-") -1 1) (parse-integer (seventh f) :radix 16))
+                            0))
+                  out)))))
+    (sort (nreverse out) #'< :key #'first)))
+
+(defun our-relocs (fixups)
+  "The encoder's relocations (pseudo-fixups such as :ins-context dropped)."
+  (sort (loop for f in fixups
+              when (member (getf f :kind) '(:abs32 :pc32 :plt32))
+                collect (list (getf f :offset) (getf f :kind) (unquote (getf f :symbol)) (getf f :addend)))
+        #'< :key #'first))
+
 (defun as-text-bytes (fn)
-  "FN (already pipelined) through the text emitter and `as`: its .text bytes."
+  "FN (already pipelined) through the text emitter and `as`: its .text bytes,
+and its relocations as a second value."
   (reset-stash)
   (let ((asm (with-output-to-string (s)
                (be-emit-fn fn s 0)
@@ -43,7 +87,8 @@
             (bf (concatenate 'string (namestring sf) ".bin")))
         (uiop:run-program (list "as" (namestring sf) "-o" of))
         (uiop:run-program (list "objcopy" "--only-section=.text" "-O" "binary" of bf))
-        (read-octets bf)))))
+        (values (read-octets bf)
+                (parse-relocs (uiop:run-program (list "readelf" "-rW" of) :output :string)))))))
 
 (defun first-diff (a b)
   (loop for k below (min (length a) (length b))
@@ -55,13 +100,21 @@
     (handler-case
         (progn
           (be-backend-pipeline fn)
-          (let ((eb (nth-value 0 (enc-fn fn))) (tb (as-text-bytes fn)))
-            (if (equalp eb tb)
-                (progn (incf pass) (format t "~&  ok   ~a (~d bytes)~%" (fn-name fn) (length eb)))
-                (push (format nil "~a diff@~s" (fn-name fn) (first-diff eb tb)) fails))))
+          (multiple-value-bind (eb syms fixups) (enc-fn fn)
+            (declare (ignore syms))
+            (multiple-value-bind (tb trel) (as-text-bytes fn)
+              (cond ((not (equalp eb tb))
+                     (push (format nil "~a diff@~s" (fn-name fn) (first-diff eb tb)) fails))
+                    ((not (equal (our-relocs fixups) trel))
+                     (push (format nil "~a relocations differ: ours ~s, as ~s"
+                                   (fn-name fn) (our-relocs fixups) trel)
+                           fails))
+                    (t (incf pass)
+                       (format t "~&  ok   ~a (~d bytes, ~d relocations)~%"
+                               (fn-name fn) (length eb) (length trel)))))))
       (error (c) (push (format nil "~a ERR ~a" (fn-name fn) c) fails))))
   (format t "~&~a  (~d pass, ~d fail)~%"
-          (if (null fails) "=== amd64_sbcl: ALL BYTE-EXACT vs as ===" "=== SOME DIFFER ===")
+          (if (null fails) "=== amd64_sbcl: ALL BYTE-EXACT vs as (and relocations) ===" "=== SOME DIFFER ===")
           pass (length fails))
   (dolist (x (reverse fails)) (format t "  FAIL ~a~%" x))
   (uiop:quit (if (null fails) 0 1)))

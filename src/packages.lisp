@@ -55,6 +55,10 @@
    ;; backend (M4): register materialization, liveness, spill costs
    #:materialize-regs #:be-fill-live #:fill-cost #:ref-tid #:tid-ref #:+tmp0+
    #:spill #:rega #:simpljmp #:be-emit-module #:be-backend-pipeline #:be-emit-fn
+   ;; `abs $name` constants (qbcl fasl step 3): the predicate, and the public
+   ;; entries for a target op's encoder -- write a 4-byte field fixed at load
+   ;; time, record a (pseudo-)fixup (amd64-encode.lisp)
+   #:abscon-p #:enc-abs32 #:enc-note-fixup
    ;; amd64 codegen (M1) + driver
    #:emit-fn #:emit-module #:module-asm-string
    #:build-exe #:compile-and-run

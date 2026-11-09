@@ -54,6 +54,32 @@
 (defun e32 (e v) (dotimes (k 4) (e8 e (ldb (byte 8 (* 8 k)) v))))
 (defun here (e)  (fill-pointer (enc-buf e)))
 
+;;; ---- 4-byte fields fixed at load time (qbcl fasl step 3) -----------------
+;;; An `abs $name` constant (ir.lisp con) is a 32-bit integer known only at load
+;;; time.  Wherever the encoder writes one -- an immediate or a displacement --
+;;; it takes the instruction form with a 4-byte field (never imm8 / disp8),
+;;; leaves the field 0 and records
+;;;   (:offset field :symbol name :kind :abs32 :addend off)
+;;; as `as` does with a RELA R_X86_64_32S / R_X86_64_32 (which of the two
+;;; depends only on the operand size; both are :abs32 here).  The consumer
+;;; (qbcl) writes the value in the field.
+(defun enc-note-fixup (e offset symbol kind addend)
+  "Record a fixup or pseudo-fixup at byte OFFSET of E's buffer (a function's
+chunk: emit-items moves it to the function's offsets).  The public way for a
+target op's encoder to report one (target-ops.lisp)."
+  (push (list :offset offset :symbol symbol :kind kind :addend addend) (enc-fixups e)))
+
+(defun enc-abs32 (e x)
+  "Write a 4-byte field at (here E): X an integer or a :bits con is written as
+it is (its low 32 bits); X an `abs` con leaves 0 and records an :abs32 fixup
+for it.  The public entry for a target op's encoder."
+  (cond ((integerp x) (e32 e x))
+        ((abscon-p x)
+         (enc-note-fixup e (here e) (con-symname x) :abs32 (con-off x))
+         (e32 e 0))
+        ((and (con-p x) (eq (con-kind x) :bits)) (e32 e (con-rawbits x)))
+        (t (error "enc-abs32: not an integer or an abs constant: ~s" x))))
+
 ;;; ---- primitive x86-64 encoding ------------------------------------------
 (defun modrm (mod reg rm)
   (logior (ash mod 6) (ash (logand reg 7) 3) (logand rm 7)))
@@ -114,12 +140,14 @@
 
 (defun resolve-mem (ref es)
   "Decode a memory r/m operand -> (values disp base-hw index-hw scale rip? sym-con).
-   Mirrors emit-addr/be-slot: a slot base folds into a frame-relative disp."
+   Mirrors emit-addr/be-slot: a slot base folds into a frame-relative disp.
+   SYM-CON is the operand's symbol whatever the form: RIP-relative only for a
+   plain symbol with neither base nor index, an absolute disp32 otherwise."
   (cond
     ((slot-ref-p ref) (values (be-slot ref es) (aref *reg-hw* (es-fp es)) nil 1 nil nil))
     ((reg-p ref)      (values 0 (rhw ref) nil 1 nil nil))          ; (%reg)
     ((con-p ref) (if (eq (con-kind ref) :addr)
-                     (values (con-off ref) nil nil 1 t ref)          ; sym(%rip)
+                     (values (con-off ref) nil nil 1 (not (abscon-p ref)) ref) ; sym(%rip)
                      (values (con-rawbits ref) nil nil 1 nil nil)))  ; absolute disp32
     ((mem-p ref)
      (let ((disp 0) (base nil) (index (mem-index ref)) (sym nil) (off (mem-offset ref)))
@@ -129,7 +157,7 @@
        (when off (ecase (con-kind off)
                    (:undef) (:bits (incf disp (con-rawbits off)))
                    (:addr (setf sym off) (incf disp (con-off off)))))
-       (let ((rip (and sym (null base) (null index))))
+       (let ((rip (and sym (null base) (null index) (not (abscon-p sym)))))
          (values disp base (and index (rhw index)) (mem-scale ref) rip sym))))
     (t (error "enc: bad mem operand ~s" ref))))
 
@@ -138,7 +166,10 @@
    r/m operand.  RIP-relative operands record a PC32 fixup (disp32 left 0); TAIL
    is the count of instruction bytes that follow the disp (e.g. a trailing imm),
    which the RIP addend must skip.  DISP-ADD is added to the displacement (the
-   high half of a two-movl store, `4+slot`)."
+   high half of a two-movl store, `4+slot`).  Any other operand with a symbol
+   (an `abs` constant, or a plain symbol beside a base or index register) takes
+   a disp32, left 0, with an :abs32 fixup -- as `as` gives R_X86_64_32S; the
+   symbol was dropped here before (qbcl docs/fasl-path-design.md 1.5)."
   (multiple-value-bind (disp base index scale rip sym) (resolve-mem rm-ref (enc-es e))
    (incf disp disp-add)
     (when prefix (e8 e prefix))
@@ -154,13 +185,24 @@
              (push (list :offset pos :symbol (con-symname sym) :kind :pc32 :addend (- disp 4 tail))
                    (enc-fixups e))))
       ((null base)                                      ; index-only: SIB base=101 + disp32
-       (e8 e (modrm 0 reg-hw 4)) (e8 e (sib scale (or index 4) 5)) (e32 e disp))
+       (e8 e (modrm 0 reg-hw 4)) (e8 e (sib scale (or index 4) 5))
+       (if sym (enc-sym-disp32 e sym disp) (e32 e disp)))
       (t (let* ((b7 (logand base 7))
-                (md (cond ((and (zerop disp) (/= b7 5)) 0) ((<= -128 disp 127) 1) (t 2))))
+                (md (cond (sym 2)                     ; a symbol: always the 4-byte field
+                          ((and (zerop disp) (/= b7 5)) 0) ((<= -128 disp 127) 1) (t 2))))
            (cond (index (e8 e (modrm md reg-hw 4)) (e8 e (sib scale (logand index 7) b7)))
                  ((= b7 4) (e8 e (modrm md reg-hw 4)) (e8 e (sib 1 4 b7)))  ; rsp/r12 base
                  (t (e8 e (modrm md reg-hw b7))))
-           (case md (1 (e8 e (logand disp #xff))) (2 (e32 e disp))))))))
+           (case md
+             (1 (e8 e (logand disp #xff)))
+             (2 (if sym (enc-sym-disp32 e sym disp) (e32 e disp)))))))))
+
+(defun enc-sym-disp32 (e sym disp)
+  "The disp32 field of a non-RIP memory operand with symbol SYM: 0 and an
+:abs32 fixup whose addend is the whole displacement DISP (SYM's offset plus
+any slot or DISP-ADD part)."
+  (enc-note-fixup e (here e) (con-symname sym) :abs32 disp)
+  (e32 e 0))
 
 (defun mem-operand-p (r) (or (mem-p r) (slot-ref-p r)))
 
