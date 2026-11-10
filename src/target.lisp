@@ -64,6 +64,13 @@
                        ; probe before moving sp; NIL = the platform has none
   (objfmt :elf)        ; object format: :macho | :coff | :elf -- decides how an
                        ; extern symbol's address is reached (GOT / .refptr / ...)
+  ;; not upstream (qbcl #31, target2-study decision 7): a target that emits a
+  ;; prologue for the Lisp convention (fn-conv :lisp) reports, per Lisp
+  ;; function, where that prologue has saved the return address, as a
+  ;; (:offset n :symbol nil :kind :frame-ready :addend nil) pseudo-fixup of
+  ;; its encoder.  amd64_sbcl: after `popq 8(%rbp)` (amd64-encode.lisp,
+  ;; enc-prologue).  No other target has the Lisp convention, so none reports
+  ;; it; a consumer must treat a missing report as "not known", never guess.
   (abs-cons nil)       ; not upstream (qbcl fasl step 3): does this target take
                        ; `abs $name` constants (ir.lisp con)?  Its isel keeps
                        ; them as 4-byte immediate/displacement fields and its

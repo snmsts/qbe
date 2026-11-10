@@ -946,6 +946,13 @@ not through enc-copy, which would pick the shorter movl."
       (e8 e #xf3) (e8 e #x0f) (e8 e #x1e) (e8 e #xfa))    ; endbr64 (be-emit-fn)
     (when (lisp-fn-p fn)                                  ; Lisp frame (be-emit-fn)
       (enc-rm-mem e 0 (rbp-mem 8) 0 '(#x8f))              ; popq 8(%rbp)
+      ;; not upstream (qbcl #31, target2-study decision 7): where the Lisp
+      ;; prologue has stored the return address in the frame -- right after
+      ;; the popq, on every path (the `&more` prologue comes after it).  A
+      ;; debugger that replaces the return address (SBCL's :fun-end
+      ;; breakpoints) must start from here.  Reported as a :frame-ready
+      ;; pseudo-fixup; it writes no byte.
+      (enc-note-fixup e (here e) nil :frame-ready nil)
       (if (fn-lispmore fn)                                ; `&more` (qbcl #17): sets rsp itself
           (loop for x across (lisp-more-prologue-bytes (es-fsz es) (fn-lispmore fn)) do (e8 e x))
           (enc-rm-mem e (hwid +rsp+) (rbp-mem (- (es-fsz es))) 1 '(#x8d)))  ; leaq -fsz(%rbp), %rsp
