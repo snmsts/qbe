@@ -29,12 +29,13 @@
                     (= 2 (length (blk-preds (blk-s1 s1)))))
                (out s1 s2 (blk-s1 s1))))))))))
 
-(defun ok-branch (b)
-  "ifopt.c okbranch: <= 2 real ins and none pinned."
+(defun ok-branch (b fn)
+  "ifopt.c okbranch: <= 2 real ins and none pinned (pinned-ins: on amd64_sbcl
+that keeps a float instruction that can trap out of the speculated arms)."
   (let ((n 0))
     (dolist (i (blk-ins b) (<= n 2))
       (unless (eq (ins-op i) :dbgloc)
-        (when (pinned-ins i) (return nil))
+        (when (pinned-ins i fn) (return nil))
         (unless (eq (ins-op i) :nop) (incf n))))))
 
 (defun ok-join (b)
@@ -44,10 +45,10 @@
       (when (/= 0 (cls-base (phi-cls p))) (return nil))
       (incf n))))
 
-(defun ok-graph (ifb thenb elseb joinb)
+(defun ok-graph (ifb thenb elseb joinb fn)
   (and (= 2 (length (blk-preds joinb))) (ok-join joinb)
-       (or (eq thenb ifb) (ok-branch thenb))
-       (or (eq elseb ifb) (ok-branch elseb))))
+       (or (eq thenb ifb) (ok-branch thenb fn))
+       (or (eq elseb ifb) (ok-branch elseb fn))))
 
 (defun ifconvert-block (ifb thenb elseb joinb)
   "ifopt.c convert: merge then/else ins into IFB and turn JOINB's phis into
@@ -74,5 +75,5 @@
 Needs rpo/pred/use; breaks cfg/use (caller re-runs fill-cfg/fill-use)."
   (dolist (ifb (copy-list (fn-blocks fn)))
     (multiple-value-bind (thenb elseb joinb) (ifgraph ifb)
-      (when (and joinb (ok-graph ifb thenb elseb joinb))
+      (when (and joinb (ok-graph ifb thenb elseb joinb fn))
         (ifconvert-block ifb thenb elseb joinb)))))

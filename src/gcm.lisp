@@ -100,11 +100,13 @@
 (defun isalloc-op (op) (member op '(:alloc4 :alloc8 :alloc16)))
 (defun arg-op-p (op) (member op '(:arg :argsb :argub :argsh :arguh :argc :arge :argv)))
 
-(defun canelim (i)
+(defun canelim (i fn)
   "gcm.c canelim: pinned ins removable when unused (load/alloc/int-div).
 Not upstream: also a declared target op whose :effect is :reads-state
-(target-ops.lisp) -- pinned to keep its place, but harmless to drop."
+(target-ops.lisp) -- pinned to keep its place, but harmless to drop; and
+(qbcl #37 D22) a float instruction pinned because it can trap, as an int-div."
   (or (isload-op (ins-op i)) (isalloc-op (ins-op i)) (isdivwl i)
+      (and (fptrap-ins-p i) (fptrap-pinned-p fn))
       (let ((d (target-op (ins-op i))))
         (and d (eq (target-op-effect d) :reads-state)))))
 
@@ -133,14 +135,14 @@ Not upstream: also a declared target op whose :effect is :reads-state
         (b1 (schedearly fn (ins-arg1 i))))
     (when (< (blk-depth (aref (fn-rpo fn) b0)) (blk-depth (aref (fn-rpo fn) b1)))
       (setf b0 b1))
-    (if (pinned-ins i) (blk-id b) b0)))
+    (if (pinned-ins i fn) (blk-id b) b0)))
 
 (defun earlyblk (fn bid)
   (let ((b (aref (fn-rpo fn) bid)))
     (dolist (p (blk-phis b))
       (dolist (pa (phi-args p)) (schedearly fn (cdr pa))))
     (dolist (i (blk-ins b))
-      (when (pinned-ins i)
+      (when (pinned-ins i fn)
         (schedearly fn (ins-arg0 i)) (schedearly fn (ins-arg1 i))))
     (schedearly fn (blk-jmp-arg b))))
 
@@ -178,8 +180,8 @@ Not upstream: also a declared target op whose :effect is :reads-state
 (defun lateins (fn b i r)
   (declare (ignore r))
   (let ((latebid (schedlate fn (ins-to i))))
-    (cond ((not (pinned-ins i)) latebid)
-          ((and (= latebid -1) (canelim i)) -1)
+    (cond ((not (pinned-ins i fn)) latebid)
+          ((and (= latebid -1) (canelim i fn)) -1)
           (t (blk-id b)))))
 
 (defun schedlate (fn r)
@@ -202,7 +204,7 @@ Not upstream: also a declared target op whose :effect is :reads-state
                                       (:ins (lateins fn b (use-rec-payload u) r))
                                       (:jmp (latejmp b r)))))
                           (setf latebid (lcabid fn latebid ulb))))
-                      (when (and (tmp-def tm) (not (pinned-ins (tmp-def tm))))
+                      (when (and (tmp-def tm) (not (pinned-ins (tmp-def tm) fn)))
                         (setf (tmp-gcmbid tm) (bestbid fn earlybid latebid)))
                       (tmp-gcmbid tm)))))))))
 
@@ -216,7 +218,7 @@ Not upstream: also a declared target op whose :effect is :reads-state
                                 p))
                           (blk-phis b))))
     (dolist (i (blk-ins b))
-      (when (pinned-ins i) (schedlate fn (ins-to i))))))
+      (when (pinned-ins i fn) (schedlate fn (ins-to i))))))
 
 ;;; --- move instructions to their chosen block (appended at the end), then
 ;;;     reorder each block into dependency (DFS) order.
@@ -227,7 +229,7 @@ Not upstream: also a declared target op whose :effect is :reads-state
       (let ((tm (aref (fn-tmp fn) tid)))
         (when (and (tmp-def tm) (/= (tmp-bid tm) (tmp-gcmbid tm)))
           (let ((i (tmp-def tm)))
-            (unless (and (pinned-ins i) (not (canelim i)))
+            (unless (and (pinned-ins i fn) (not (canelim i fn)))
               (when (/= (tmp-gcmbid tm) -1) (push (copy-ins i) vins))
               (setf (ins-op i) :nop (ins-cls i) :w (ins-to i) nil
                     (ins-arg0 i) nil (ins-arg1 i) nil))))))
@@ -315,7 +317,7 @@ Not upstream: also a declared target op whose :effect is :reads-state
       r
       (let ((tm r))
         (if (or (null (tmp-def tm)) (= (tmp-bid tm) (blk-id b))
-                (pinned-ins (tmp-def tm)) (not (cheap (tmp-def tm))))
+                (pinned-ins (tmp-def tm) fn) (not (cheap (tmp-def tm))))
             r
             (let ((nr (newtmp "snk" (tmp-cls tm) fn))
                   (copy (copy-ins (tmp-def tm))))

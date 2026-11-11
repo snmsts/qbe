@@ -455,13 +455,43 @@
   (and (member (ins-op i) '(:div :rem :udiv :urem))
        (= 0 (cls-base (ins-cls i)))))
 
-(defun pinned-ins (i)
+(defun fptrap-ins-p (i)
+  "Not upstream (qbcl #37 D22): can I raise an IEEE floating-point exception?
+Float add/sub/mul/div (addss .. divsd: invalid, overflow, underflow,
+divide-by-zero, inexact), the int<->float and float<->float conversions
+(cvtsi2s*, cvtts*2si, cvtss2sd, cvtsd2ss: invalid, overflow, underflow,
+inexact; the unsigned forms are sequences around the same instructions) and
+the float compares (ucomiss/ucomisd: invalid on a signalling NaN).  Not
+`cast` (a bit move), float `neg` (an xor), copies, loads or stores."
+  (let ((op (ins-op i)))
+    (or (flt-cmp-p op)
+        (member op '(:exts :truncd :stosi :stoui :dtosi :dtoui
+                     :swtof :uwtof :sltof :ultof))
+        (and (member op '(:add :sub :mul :div)) (member (ins-cls i) '(:s :d))))))
+
+(defun fptrap-pinned-p (fn)
+  "Not upstream (qbcl #37 D22): are I's that can raise a float exception pinned
+in FN?  On amd64_sbcl, or in a `lisp` function (as float-fold-off-p): SBCL runs
+with the invalid, overflow and divide-by-zero traps enabled and changes MXCSR
+at run time (with-float-traps-masked), so such an instruction may run only
+where the source runs it.  GVN merging two branches' copies at their dominator,
+GCM's schedule-early / loop hoisting, or if-conversion would run it on a path
+stock SBCL never runs it on -- e.g. a CVTSS2SD of a fixnum's high dword (a
+signalling NaN) ahead of the type test that keeps it to floats.  Pinned the
+same way as an integer div/rem: kept in its block, never CSE'd, but dropped
+when unused (canelim).  Other targets keep upstream's code motion."
+  (or (lisp-target-p) (and fn (lisp-fn-p fn))))
+
+(defun pinned-ins (i fn)
   "gcm.c pinned(): optab pinned flag OR an integer div/rem.  (Not upstream,
 qbcl (ロ): `mkobj` is pinned in the optab.  It tags a fresh allocation inside
 pseudo-atomic; sunk past pa_end, the object would be visible only as its
 untagged address, which the GC does not take as a root -- GCM had sunk it past
-a second allocation's slow path, which can collect.)"
-  (or (op-pinned (ins-op i)) (isdivwl i)))
+a second allocation's slow path, which can collect.)  Not upstream either
+(qbcl #37 D22): on amd64_sbcl, an instruction that can raise a float
+exception (fptrap-ins-p, fptrap-pinned-p)."
+  (or (op-pinned (ins-op i)) (isdivwl i)
+      (and (fptrap-ins-p i) (fptrap-pinned-p fn))))
 
 ;;; gvn.c assoccon: reassociate `(x op c2) op c1` into `x op (c1 fold c2)` for
 ;;; an associative integer op (sub normalized to add), folding the two constants.
@@ -508,7 +538,7 @@ a second allocation's slow path, which can collect.)"
 
 (defun dedupins (fn b i)
   (normins fn i)
-  (when (or (eq (ins-op i) :nop) (pinned-ins i))
+  (when (or (eq (ins-op i) :nop) (pinned-ins i fn))
     (return-from dedupins))
   (assoccon fn b i)
   (let ((r (copyref fn b i)))

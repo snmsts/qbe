@@ -1799,6 +1799,74 @@ export lisp function l $deep(l %n) {
   ret %r
 }
 
+# qbcl #37 D22: an instruction that can raise a float exception runs only on
+# the paths it is on in the source.  SBCL runs with the invalid trap enabled;
+# the driver unmasks it (fptrap_tests) and passes x whose high dword is a
+# signalling NaN, with flags that take no path to the conversion.  Upstream's
+# code motion would run the CVTSS2SD anyway (GVN merging @a's and @c's copies
+# at @start; GCM hoisting out of the loop; if-conversion speculating the arm).
+# GVN + GCM: the same conversion on two branches; the path through @b/@e runs none
+export lisp function l $fpgvn(l %x, l %p, l %q) {
+@start
+  %h =l shr %x, 32
+  %f =s cast %h
+  jnz %p, @a, @b
+@a
+  %d =d exts %f
+  %r =l cast %d
+  ret %r
+@b
+  jnz %q, @c, @e
+@c
+  %d2 =d exts %f
+  %r2 =l cast %d2
+  %r3 =l add %r2, 1
+  ret %r3
+@e
+  ret %x
+}
+# GCM loop hoisting: a conversion in a loop on a branch the loop never takes
+export lisp function l $fploop(l %x, l %n, l %p) {
+@start
+  %h =l shr %x, 32
+  %f =s cast %h
+  jmp @loop
+@loop
+  %i =l phi @start %n, @next %i1
+  %acc =l phi @start 0, @next %acc1
+  jnz %p, @conv, @next0
+@conv
+  %d =d exts %f
+  %k =l cast %d
+  jmp @next
+@next0
+  jmp @next
+@next
+  %v =l phi @conv %k, @next0 %i
+  %acc1 =l add %acc, %v
+  %i1 =l sub %i, 1
+  jnz %i1, @loop, @done
+@done
+  ret %acc1
+}
+# if-conversion: both arms short, so they are merged into @start with a select
+export lisp function l $fpsel(l %x, l %p) {
+@start
+  %h =l shr %x, 32
+  %f =s cast %h
+  jnz %p, @a, @b
+@a
+  %d =d exts %f
+  %r =l cast %d
+  jmp @j
+@b
+  %w =w cast %f
+  %r2 =l extuw %w
+  jmp @j
+@j
+  %v =l phi @a %r, @b %r2
+  ret %v
+}
 # qbcl #27 option (c): traps with more than two values (test/sbcl-trap-op.lisp).
 # The driver's SIGTRAP handler decodes the sc+offsets after the int3 and
 # reads each named register out of the signal context.  trap4: a repeated
@@ -2276,6 +2344,7 @@ int main(void) {
 #include <ucontext.h>
 extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
 extern long trap4(), trap4loop(), trap8();
+extern long fpgvn(), fploop(), fpsel();
 ~a
 static const int hw2greg[16] = { REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI,
   REG_RDI, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15 };
@@ -2318,6 +2387,44 @@ static void trap_case(const char *name, void *fn, long a, long b, int n, const l
   printf(\" (bad=%d)\\n\", trap_bad);
   if (!ok) fails++;
 }
+/* qbcl #37 D22: float conversions with the invalid trap unmasked */
+static sigjmp_buf fpe_jb;
+static void on_fpe(int sig, siginfo_t *si, void *ctx) { (void)sig; (void)si; (void)ctx; siglongjmp(fpe_jb, 1); }
+static unsigned get_mxcsr(void) { unsigned m; __asm__ volatile(\"stmxcsr %0\" : \"=m\"(m)); return m; }
+static void set_mxcsr(unsigned m) { __asm__ volatile(\"ldmxcsr %0\" : : \"m\"(m)); }
+static void fp_case(const char *name, void *fn, long a, long b, long c, int want_trap, long want) {
+  unsigned saved = get_mxcsr();
+  volatile int trapped = 0;
+  volatile long r = 0;
+  if (sigsetjmp(fpe_jb, 1) == 0) {
+    set_mxcsr(saved & ~~0x80u & ~~0x3fu);          /* unmask invalid, clear the flags */
+    r = call_lisp(fn, a, b, c, 3);
+  } else trapped = 1;
+  set_mxcsr(saved);
+  int ok = want_trap ? trapped : (!trapped && r == want);
+  if (want_trap)
+    printf(\"%s %s: %s (want SIGFPE)\\n\", ok ? \"ok  \" : \"FAIL\", name, trapped ? \"SIGFPE\" : \"no trap\");
+  else if (trapped)
+    printf(\"FAIL %s: SIGFPE on a path without the conversion\\n\", name);
+  else
+    printf(\"%s %s => %ld (want %ld, no trap)\\n\", ok ? \"ok  \" : \"FAIL\", name, (long)r, want);
+  if (!ok) fails++;
+}
+static int fptrap_tests(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = on_fpe; sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGFPE, &sa, 0);
+  long snan = 0x7fa00000L << 32;                 /* high dword: a signalling NaN */
+  fp_case(\"fpgvn no conversion\", fpgvn, snan, 0, 0, 0, snan);
+  fp_case(\"fploop no conversion\", fploop, snan, 4, 0, 0, 10);
+  fp_case(\"fpsel no conversion\", fpsel, snan, 0, 0, 0, 0x7fa00000L);
+  fp_case(\"fpgvn converting\", fpgvn, snan, 1, 0, 1, 0);
+  fp_case(\"fploop converting\", fploop, snan, 4, 1, 1, 0);
+  fp_case(\"fpsel converting\", fpsel, snan, 1, 0, 1, 0);
+  signal(SIGFPE, SIG_DFL);
+  return 0;
+}
 int trap_tests(void) {
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
@@ -2332,6 +2439,8 @@ int trap_tests(void) {
   long s8 = 0; for (int k = 0; k < 8; k++) s8 += w8[k];
   trap_case(\"trap8\", trap8, a, b, 8, w8, s8, 0, 1);
   signal(SIGTRAP, SIG_DFL);
+  printf(\"-- float traps only where the source converts (qbcl #37 D22)\\n\");
+  fptrap_tests();
   return fails;
 }
 ")
