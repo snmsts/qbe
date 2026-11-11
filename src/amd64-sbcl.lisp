@@ -113,15 +113,27 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 ;;;   bit 15      (call) assembly-routine call; bit 13 stays clear
 ;;;   bits 4-5    number of register arguments (RDI, RSI)
 ;;;   bits 16-20  0: result in RDI; else the x86 condition code + 1 for setcc
+;;;   bit 21      (qbcl #37 D1) RSI is a second result: the routine returns
+;;;               two values, RDI and RSI (SBCL's %DATA-VECTOR-AND-INDEX and
+;;;               friends, assembly/x86-64/array.lisp).  The op that makes the
+;;;               call is followed by `%w =l asmval %v, 1` (%v its first
+;;;               result), which reads RSI right after the call (amd64-isel).
 ;;;   arg0        the NIL-relative displacement, a constant: an integer, or
 ;;;               `abs $name` when it is fixed at load time (qbcl fasl step 3)
 (defconstant +lisp-asmcall-bit+ 15)
+(defconstant +asmcall-rsi-bit+ 21)
 
-(defun asmcall-mask (nargs &optional cc)
+(defun asmcall-mask (nargs &optional cc rsi)
+  (when (and cc rsi) (error "qbe amd64_sbcl: an assembly-routine call answering in the flags has no second result"))
   (logior (ash 1 +lisp-asmcall-bit+) (ash nargs 4)
-          (if cc (ash (1+ cc) 16) 0)))
+          (if cc (ash (1+ cc) 16) 0)
+          (if rsi (ash 1 +asmcall-rsi-bit+) 0)))
 
 (defun asmcall-mask-p (mask) (logbitp +lisp-asmcall-bit+ mask))
+
+(defun asmcall-rsi-p (mask)
+  "Does the assembly-routine call with MASK return a second result in RSI?"
+  (and (asmcall-mask-p mask) (logbitp +asmcall-rsi-bit+ mask)))
 
 (defun asmcall-cc (mask)
   "The x86 condition code (0-15) the call's setcc reads, or NIL for a value in RDI."
@@ -136,7 +148,9 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 (count); a Lisp return sets RCX and the value registers its mask names."
   (cond
     ((asmcall-mask-p mask)
-     (if (asmcall-cc mask) (values (list +rax+) 1 0) (values (list +rdi+) 1 0)))
+     (cond ((asmcall-cc mask) (values (list +rax+) 1 0))
+           ((asmcall-rsi-p mask) (values (list +rdi+ +rsi+) 2 0))
+           (t (values (list +rdi+) 1 0))))
     ;; a return through an assembly routine: what `lispsetreg` loaded
     ((lisp-mask-asmjmp-p mask) (let ((r (asmjmp-regs mask))) (values r (length r) 0)))
     ;; a jump-in entry's pseudo-call defines what the unwinder passes

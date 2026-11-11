@@ -1799,6 +1799,64 @@ export lisp function l $deep(l %n) {
   ret %r
 }
 
+# qbcl #37 D1: an assembly-routine call with two results (RDI and RSI), as
+# SBCL's %DATA-VECTOR-AND-INDEX.  `tasm2` (test/sbcl-trap-op.lisp) calls the
+# driver's dv2_routine through its NIL-relative cell (fake_nil+2048-1472):
+# RDI = a + 1000, RSI = 3*i, and it clobbers RCX and RAX as SBCL's routine
+# clobbers its temp.  asm2: both results.  asm2live: values made before the
+# call and the second result used after a Lisp call (all live across calls).
+# asm2loop: the pair inside a loop, the second result summed.
+export lisp function l $asm2(l %a, l %i) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  %v =l tasm2 %a, %i
+  %w =l asmval %v, 1
+  setnil %onil
+  %h =l mul %v, 1000000
+  %r =l add %h, %w
+  ret %r
+}
+export lisp function l $asm2live(l %a, l %i) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  %x =l mul %a, 3
+  %y =l add %i, 5
+  %v =l tasm2 %x, %y
+  %w =l asmval %v, 1
+  %z =l call lisp $id(l %v)
+  setnil %onil
+  %s1 =l add %z, %w
+  %s2 =l mul %x, 100
+  %s3 =l add %s1, %s2
+  %s4 =l mul %y, 10000
+  %r =l add %s3, %s4
+  ret %r
+}
+export lisp function l $asm2loop(l %n) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  jmp @loop
+@loop
+  %i =l phi @start %n, @body %i1
+  %acc =l phi @start 0, @body %acc1
+  jnz %i, @body, @done
+@body
+  %v =l tasm2 %i, %i
+  %w =l asmval %v, 1
+  %t =l add %w, %v
+  %acc1 =l add %acc, %t
+  %i1 =l sub %i, 1
+  jmp @loop
+@done
+  setnil %onil
+  ret %acc
+}
 # qbcl #37 D22: an instruction that can raise a float exception runs only on
 # the paths it is on in the source.  SBCL runs with the invalid trap enabled;
 # the driver unmasks it (fptrap_tests) and passes x whose high dword is a
@@ -2055,6 +2113,16 @@ nlx_call:
 	popq %rbp
 	ret
 
+# dv2_routine (qbcl #37 D1): two results, RDI = RDI + 1000 and RSI = 3 * RSI;
+# RCX and RAX are scratch, as SBCL's %DATA-VECTOR-AND-INDEX uses RCX.
+	.globl dv2_routine
+dv2_routine:
+	movq $-1, %rcx
+	movq $-1, %rax
+	addq $1000, %rdi
+	leaq (%rsi,%rsi,2), %rsi
+	ret
+
 # mv_return_routine: SBCL's return-multiple (assembly/x86-64/assem-rtns.lisp,
 # not tls-based-mv-return), with NIL = r12: RCX = count (fixnum), RSI = where
 # the values are ([rsi-8], [rsi-16], ...); the frame to return from is rbp's.
@@ -2123,13 +2191,14 @@ long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); ret
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(), fa_start(),
-  catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
+  catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
   ctxarith(), ctxpress(), ctxpresss();
 extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
+extern void dv2_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
 extern void nlx_jump_mv(long fp, void *pc, long start, long count);
@@ -2252,6 +2321,12 @@ static void run_all(void) {
   check(\"a frame area kept across a million tail calls\", call(fa_start, 1000000, 0, 0, 1), 7000000);
   /* unknown values on the stack (qbcl #14) */
   fake_nil[(2048 - 1480) / 8] = (long)mv_return_routine;
+  /* an assembly routine with two results (qbcl #37 D1) */
+  fake_nil[(2048 - 1472) / 8] = (long)dv2_routine;
+  check(\"asm routine, two results\", call(asm2, 5, 7, 0, 2), 1005L * 1000000 + 21);
+  check(\"asm routine, two results live across calls\", call(asm2live, 5, 7, 0, 2),
+        (15 + 1000) + 3 * 12 + 1500 + 120000);
+  check(\"asm routine, two results in a loop\", call(asm2loop, 10, 0, 0, 1), 4 * 55 + 10 * 1000);
   check(\"mv: 0 values on the stack\", call(mvtest, 0, 0, 0, 1), 0);
   check(\"mv: 1 value\", call(mvtest, 1, 0, 0, 1), 100 + 8000);
   check(\"mv: 3 values\", call(mvtest, 3, 0, 0, 1), 303 + 24000);
@@ -2462,7 +2537,31 @@ int trap_tests(void) {
 ;;; IL qbe-cl must refuse (it would compile it into code that is wrong
 ;;; under a GC or a signal): (name substring-of-the-error il).
 (defparameter *refused-modules*
-  '(("stack arguments beyond framearea's K" "more than framearea"
+  '(;; qbcl #37 D1: asmval reads RSI only right after a two-result routine call
+    ("asmval after a one-result routine call" "no assembly-routine call with a second result"
+     "export lisp function l $asmbad(l %a) {
+@start
+  %v =l tasm2bad %a, 1
+  %w =l asmval %v, 1
+  ret %w
+}")
+    ("asmval not right after its op" "asmval not right after"
+     "export lisp function l $asmapart(l %a) {
+@start
+  %v =l tasm2 %a, 1
+  %x =l call lisp $id(l %a)
+  %w =l asmval %v, 1
+  %r =l add %w, %x
+  ret %r
+}")
+    ("asmval of a Lisp call" "asmval not right after"
+     "export lisp function l $asmlisp(l %a) {
+@start
+  %v =l call lisp $id(l %a)
+  %w =l asmval %v, 1
+  ret %w
+}")
+    ("stack arguments beyond framearea's K" "more than framearea"
      "export lisp framearea 1 2 function l $fabad(l %x) {
 @start
   %r =l call lisp tail $sum5(l 1, l 2, l 3, l 4, l %x)

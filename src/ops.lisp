@@ -47,6 +47,7 @@
     ("alloc2" . :alloc4)
     ;; amd64_sbcl: Lisp multiple values and argument count (amd64-sbcl.lisp)
     ("lispval" . :lispval)
+    ("asmval" . :asmval)
     ("lispcount" . :lispcount)
     ("lispargc" . :lispargc)
     ("lispsetval" . :lispsetval)
@@ -266,6 +267,12 @@ by an alias prints that alias."
     ;; `lispsetval N, %v` / `lispsetcount %n` set a Lisp return's.  Pinned:
     ;; abi1 finds them by position (next to their call / their ret).
     (:lispval      (:e :l :e :e) (:e :l :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; amd64_sbcl (qbcl #37 D1): `%w =l asmval %v, 1` right after the declared
+    ;; target op defining %v reads the second result (RSI) of the
+    ;; assembly-routine call that op becomes (asmcall-mask bit 21).  Pinned,
+    ;; and never dropped: it must stay right after its op through gvn, gcm and
+    ;; gcroots until isel lowers the pair (amd64-isel).
+    (:asmval       (:e :l :e :e) (:e :l :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispcount    (:e :l :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispargc     (:e :x :e :e) (:e :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:lispsetval   (:w :e :e :e) (:l :e :e :e) 0 0 0 0 0 0 0 0 0 1)

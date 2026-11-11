@@ -44,3 +44,25 @@
     :emit (lambda (i e)
             (be-emitf (format nil "int3~%~C.byte ~{~d~^, ~}" #\Tab (cdr (test-trap-bytes i))) i e))
     :encode (lambda (e i) (dolist (b (test-trap-bytes i)) (e8 e b)))))
+
+;;; qbcl #37 D1: a test-only op standing in for qbcl's two-result routine ops
+;;; (sbcl-ops: %DATA-VECTOR-AND-INDEX and friends), declared from outside
+;;; qbe-cl the same way.  `%v =l tasm2 %a, %i` calls the routine whose
+;;; NIL-relative cell is at -1472 (the e2e driver's dv2_routine) with RDI = a,
+;;; RSI = i; RDI comes back as %v, and RSI as `%w =l asmval %v, 1`.
+;;; `tasm2bad` makes the same call without the second-result bit, which isel
+;;; must refuse when an asmval follows.
+(dolist (row '((:test-asm2 "tasm2" t) (:test-asm2-bad "tasm2bad" nil)))
+  (destructuring-bind (op name rsi) row
+    (register-target-op op
+      :il-name name :targets '("amd64_sbcl") :result :l :args '(:l :l)
+      :effect :barrier
+      :isel (lambda (i fn)
+              (emit :copy :l (ins-to i) (rg +rdi+) nil)
+              (emit :call :l nil (getcon -1472 fn) (make-call-ref (asmcall-mask 2 nil rsi)))
+              (emit :copy :l (rg +rsi+) (ins-arg1 i) nil)
+              (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))
+              (emit :copy :l (rg +rdi+) (ins-arg0 i) nil)
+              (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn)))
+      :emit (lambda (i e) (declare (ignore e)) (error "~a reached emit: ~s" name i))
+      :encode (lambda (e i) (declare (ignore e)) (error "~a reached the encoder: ~s" name i)))))

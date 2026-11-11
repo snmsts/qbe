@@ -287,7 +287,8 @@ use as one) or of a declared target op."
                         for i = (aref ins k)
                         do (let ((at k))
                              ;; a call argument lives through the call; a call's
-                             ;; companions (lispval, lispcount) stay next to it
+                             ;; companions (lispval, lispcount; asmval after a
+                             ;; target op, qbcl #37 D1) stay next to it
                              (when (arg-op-p (ins-op i))
                                (setf at (or (position :call ins :key #'ins-op :start k) k)))
                              (when (eq (ins-op i) :call) (setf at k))
@@ -296,7 +297,7 @@ use as one) or of a declared target op."
                              (when (eq (ins-op i) :xarg)
                                (setf at (or (position :xarg ins :key #'ins-op :start k :test-not #'eq) k)))
                              (loop while (and (< (1+ at) (length ins))
-                                              (member (ins-op (aref ins (1+ at))) '(:lispval :lispcount :lispmvstart :blit1)))
+                                              (member (ins-op (aref ins (1+ at))) '(:lispval :lispcount :lispmvstart :blit1 :asmval)))
                                    do (incf at))
                              (need (ins-arg0 i) at) (need (ins-arg1 i) at)))
                   (when (kept (blk-jmp-arg b)) (need (blk-jmp-arg b) (1- (length ins)))))
