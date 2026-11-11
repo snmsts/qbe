@@ -20,12 +20,12 @@
 
 (defun build (asm &optional driver)
   "Assemble ASM (+ optional C DRIVER), return the executable pathname (kept)."
-  (let ((sf (uiop:tmpize-pathname #p"/tmp/e2e.s"))
-        (exe (uiop:tmpize-pathname #p"/tmp/e2e.out")))
+  (let ((sf (uiop:tmpize-pathname (merge-pathnames "e2e.s" (uiop:temporary-directory))))
+        (exe (uiop:tmpize-pathname (merge-pathnames "e2e.out" (uiop:temporary-directory)))))
     (with-open-file (s sf :direction :output :if-exists :supersede) (write-string asm s))
     (let ((args (list "cc" (namestring sf))))
       (when driver
-        (let ((cf (uiop:tmpize-pathname #p"/tmp/e2e.c")))
+        (let ((cf (uiop:tmpize-pathname (merge-pathnames "e2e.c" (uiop:temporary-directory)))))
           (with-open-file (s cf :direction :output :if-exists :supersede) (write-string driver s))
           (setf args (append args (list (namestring cf))))))
       (uiop:run-program (append args (list "-o" (namestring exe))) :error-output :string))

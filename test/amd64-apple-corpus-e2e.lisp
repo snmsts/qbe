@@ -48,9 +48,9 @@
   "cc -arch x86_64 ASM (+ DRIVER when the file has one -- a program whose main
 lives in the .ssa itself, like tls.ssa, links alone); return (values exit-code
 stdout)."
-  (let ((sf (uiop:tmpize-pathname #p"/tmp/aapl-ce2e.s"))
-        (cf (uiop:tmpize-pathname #p"/tmp/aapl-ce2e.c"))
-        (exe (uiop:tmpize-pathname #p"/tmp/aapl-ce2e.out")))
+  (let ((sf (uiop:tmpize-pathname (merge-pathnames "aapl-ce2e.s" (uiop:temporary-directory))))
+        (cf (uiop:tmpize-pathname (merge-pathnames "aapl-ce2e.c" (uiop:temporary-directory))))
+        (exe (uiop:tmpize-pathname (merge-pathnames "aapl-ce2e.out" (uiop:temporary-directory)))))
     (with-open-file (s sf :direction :output :if-exists :supersede) (write-string asm s))
     (when driver
       (with-open-file (s cf :direction :output :if-exists :supersede) (write-string driver s)))

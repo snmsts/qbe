@@ -25,8 +25,8 @@
                   (merge-pathnames (make-pathname :name name :type "out") (minic-dir)))))
     (handler-case
         (let* ((asm (qbe:be-emit-module (qbe:parse-file ssa)))
-               (sf (uiop:tmpize-pathname #p"/tmp/minic.s"))
-               (exe (uiop:tmpize-pathname #p"/tmp/minic.out")))
+               (sf (uiop:tmpize-pathname (merge-pathnames "minic.s" (uiop:temporary-directory))))
+               (exe (uiop:tmpize-pathname (merge-pathnames "minic.out" (uiop:temporary-directory)))))
           (with-open-file (s sf :direction :output :if-exists :supersede) (write-string asm s))
           (uiop:run-program (list "cc" (namestring sf) "-o" (namestring exe) "-lm")
                             :error-output :string)

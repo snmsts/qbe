@@ -187,7 +187,7 @@ int main(void) {
 (let ((ok t))
   ;; 1. natively, against the C compiler
   (let* ((asm (be-emit-module (parse-string *module*)))
-         (dir (uiop:ensure-directory-pathname (format nil "/tmp/qbe-mulh-~d/" (random 1000000 (make-random-state t)))))
+         (dir (merge-pathnames (format nil "qbe-mulh-~d/" (random 1000000 (make-random-state t))) (uiop:temporary-directory)))
          (s (merge-pathnames "m.s" dir)) (c (merge-pathnames "d.c" dir)) (exe (merge-pathnames "t" dir)))
     (ensure-directories-exist dir)
     (with-open-file (o s :direction :output :if-exists :supersede) (write-string asm o))

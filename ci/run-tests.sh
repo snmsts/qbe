@@ -24,7 +24,7 @@ REGA_BASELINE="${REGA_BASELINE:-154}"         # of 180 functions
 pass=0; fail=0; failed=()
 
 run() {                                       # run NAME  -> hard gate (exit 0)
-  local t="$1" f="test/$1.lisp" log="/tmp/ci-$1.log"
+  local t="$1" f="test/$1.lisp" log="${TMPDIR:-/tmp}/ci-$1.log"
   if [ ! -f "$f" ]; then echo "  MISS $t"; failed+=("$t(missing)"); fail=$((fail+1)); return; fi
   if ros -Q run --non-interactive -- --script "$f" >"$log" 2>&1; then
     echo "  PASS $t   $(grep -aE '===|passed|match|BYTE-EXACT' "$log" | tail -1)"
@@ -35,7 +35,7 @@ run() {                                       # run NAME  -> hard gate (exit 0)
 }
 
 rega_metric() {                               # rega: pass iff norm >= baseline
-  local log=/tmp/ci-rega.log
+  local log="${TMPDIR:-/tmp}/ci-rega.log"
   ros -Q run --non-interactive -- --script test/rega.lisp >"$log" 2>&1 || true
   local n
   n=$(grep -aoE 'norm \(structure\): +[0-9]+/[0-9]+' "$log" | grep -oE '[0-9]+/[0-9]+' | cut -d/ -f1)

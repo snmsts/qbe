@@ -180,7 +180,7 @@ export lisp function $retasm(l %x) {
 
 ;;; ------------------------------------------------------------- the oracle
 (defvar *dir*
-  (let ((d (format nil "/tmp/qbe-cl-abs-~d/" (sb-unix:unix-getpid))))
+  (let ((d (namestring (merge-pathnames (format nil "qbe-cl-abs-~d/" (sb-unix:unix-getpid)) (uiop:temporary-directory)))))
     (ensure-directories-exist d) d))
 
 (defun read-octets (path)

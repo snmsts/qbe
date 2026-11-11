@@ -35,9 +35,9 @@
 
 (defun build-run (asm driver)
   "cc ASM + DRIVER into an exe; return (values exit-code stdout) or signal."
-  (let ((sf (uiop:tmpize-pathname #p"/tmp/ce2e.s"))
-        (cf (uiop:tmpize-pathname #p"/tmp/ce2e.c"))
-        (exe (uiop:tmpize-pathname #p"/tmp/ce2e.out")))
+  (let ((sf (uiop:tmpize-pathname (merge-pathnames "ce2e.s" (uiop:temporary-directory))))
+        (cf (uiop:tmpize-pathname (merge-pathnames "ce2e.c" (uiop:temporary-directory))))
+        (exe (uiop:tmpize-pathname (merge-pathnames "ce2e.out" (uiop:temporary-directory)))))
     (with-open-file (s sf :direction :output :if-exists :supersede) (write-string asm s))
     (with-open-file (s cf :direction :output :if-exists :supersede) (write-string driver s))
     (multiple-value-bind (o e code)
