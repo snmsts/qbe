@@ -197,8 +197,18 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 
 (defun lisp-argarea (fn)
   "Bytes between a Lisp function's rbp and its locals: slot 2 ([rbp-8], kept
-free as in SBCL) plus the incoming stack arguments."
-  (* 8 (+ 1 (fn-lispstk fn))))
+free as in SBCL) plus the incoming stack arguments.  With `framearea K N`
+(qbcl #33): slot 2, K words of stack arguments, then the N words of the frame
+area, at rbp-8(1+K+N) up to rbp-8(2+K) whatever the function's own locals.
+Functions that tail-call each other with the same K and N (a tail call keeps
+rbp) see the same area; K must cover every stack argument coming in or sent
+out by a tail call (they are stored at [rbp-16-8j]), or they would land in it."
+  (let ((k (fn-lispframek fn)))
+    (cond ((null k) (* 8 (+ 1 (fn-lispstk fn))))
+          ((> (fn-lispstk fn) k)
+           (error "qbe amd64_sbcl: ~a: ~d stack arguments, more than framearea's ~d"
+                  (fn-name fn) (fn-lispstk fn) k))
+          (t (* 8 (+ 1 k (fn-lispframen fn)))))))
 
 (defun lisp-unsupported (what)
   (error "qbe amd64_sbcl: unsupported ~a (see qbcl #14/#16/#17)" what))

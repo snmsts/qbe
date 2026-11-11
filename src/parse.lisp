@@ -164,7 +164,7 @@
   (let ((l (make-lexer text))
         (mod (make-module)))
     (loop
-      (let ((export nil) (thread nil) (lisp nil) tok)
+      (let ((export nil) (thread nil) (lisp nil) (framearea nil) tok)
         ;; leading linkage
         (loop
           (setf tok (lx-pop-nn l))
@@ -179,6 +179,14 @@
             ((word= tok "thread") (setf thread t))
             ;; not upstream QBE: SBCL's Lisp calling convention (amd64_sbcl)
             ((word= tok "lisp") (setf lisp t))
+            ;; not upstream (qbcl #33): `lisp framearea K N function ...`, a
+            ;; frame area at a fixed offset from rbp (ir.lisp fn-lispframek)
+            ((word= tok "framearea")
+             (unless lisp (error "qbe: framearea without lisp"))
+             (let ((k (cdr (expect l :int))) (n (cdr (expect l :int))))
+               (unless (and (<= 0 k 100000) (<= 0 n 100000))
+                 (error "qbe: framearea ~d ~d out of range" k n))
+               (setf framearea (cons k n))))
             ((word= tok "common"))
             ((word= tok "section")        ; section "name" ["flags"]
              (expect l :str)
@@ -189,7 +197,10 @@
           ((word= tok "function")
            (let ((f (parse-fn l mod export)))
              (when lisp (setf (fn-conv f) :lisp))
+             (when framearea
+               (setf (fn-lispframek f) (car framearea) (fn-lispframen f) (cdr framearea)))
              (push f (module-funcs mod))))
+          (framearea (error "qbe: framearea before ~s, not function" tok))
           ((word= tok "type")  (parse-type l mod))
           ((word= tok "data")  (parse-data l mod export thread))
           ((word= tok "dbgfile") (expect l :str))

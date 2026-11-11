@@ -126,6 +126,15 @@ frame. It writes the stack arguments into its own argument area, which is sized
 for the larger of incoming and outgoing. It re-pushes the return address and
 jumps, the way SBCL does.
 
+A frame area kept across tail calls (qbcl #33): `lisp framearea K N function
+l $f(...)` gives `$f` an incoming stack-argument area of exactly K words, with
+N reserved words below it, at rbp-8(1+K+N) up to rbp-8(2+K) (read it from
+`getfp`). The area is the same in every function that declares the same K and
+N. Since a tail call keeps rbp, the area survives tail calls between such
+functions, the way SBCL keeps a variable's stack slot for the functions of its
+tail set. K must cover every stack argument a function receives or passes in a
+tail call, otherwise qbe-cl refuses the function.
+
 Non-local exits (qbcl #18): `%pc =l blkaddr @L` is the address of `L`, an
 entry an unwinder jumps or calls into with rbp set to the frame, and `%fp =l
 getfp` reads rbp for the unwind block. `blkaddr` ends its block with an edge to

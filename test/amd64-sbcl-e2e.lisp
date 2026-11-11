@@ -1526,6 +1526,74 @@ export lisp function l $loop5_start(l %n) {
   ret %r
 }
 
+# a frame area kept across tail calls (qbcl #33, `framearea K N`): fa_start
+# puts a count and a sum in the area (K=2, N=2: rbp-40 .. rbp-25) and the
+# functions bounce fa_l1 -> fa_l2 -> fa_l1 ... by tail calls, which keep rbp.
+# Each fills locals of its own with 0 (passed to a call, so they are in the
+# frame) and receives a different number of stack arguments (2 and 1); fa_l1
+# adds its stack arguments (3 + 4) to the sum.  Without the reservation the
+# locals land on the area; the guard %g, passed in a register, then ends the
+# loop with -1.  A million rounds also keep the stack flat.
+export lisp framearea 2 2 function l $fa_start(l %n) {
+@start
+  %fp =l getfp
+  %a =l add %fp, -40
+  storel %n, %a
+  %a1 =l add %a, 8
+  storel 0, %a1
+  %g =l add %n, 1
+  %r =l call lisp tail $fa_l1(l %a, l %g, l 2, l 3, l 4)
+  ret %r
+}
+export lisp framearea 2 2 function l $fa_l1(l %a, l %g, l %c, l %d, l %e) {
+@start
+  %x =l alloc8 32
+  storel 0, %x
+  %x1 =l add %x, 8
+  storel 0, %x1
+  %x2 =l add %x, 16
+  storel 0, %x2
+  %x3 =l add %x, 24
+  storel 0, %x3
+  %y =l call lisp $id(l %x)
+  jnz %g, @go, @bad
+@bad
+  ret -1
+@go
+  %n =l load %a
+  jnz %n, @rec, @done
+@done
+  %r =l call lisp tail $fa_end(l %a)
+  ret %r
+@rec
+  %m =l sub %n, 1
+  storel %m, %a
+  %a1 =l add %a, 8
+  %s =l load %a1
+  %de =l add %d, %e
+  %s2 =l add %s, %de
+  storel %s2, %a1
+  %g2 =l sub %g, 1
+  %r2 =l call lisp tail $fa_l2(l %a, l %g2, l 9, l 9)
+  ret %r2
+}
+export lisp framearea 2 2 function l $fa_l2(l %a, l %g, l %c, l %d) {
+@start
+  %x =l alloc8 16
+  storel 0, %x
+  %x1 =l add %x, 8
+  storel 0, %x1
+  %y =l call lisp $id(l %x)
+  %r =l call lisp tail $fa_l1(l %a, l %g, l 2, l 3, l 4)
+  ret %r
+}
+export lisp framearea 2 2 function l $fa_end(l %a) {
+@start
+  %a1 =l add %a, 8
+  %s =l load %a1
+  ret %s
+}
+
 # rsp from the IL (qbcl #18's first step): read it, and run a call on
 # another stack.  A function that writes rsp keeps an rbp frame and its
 # epilogue puts rsp back.
@@ -1986,7 +2054,7 @@ long seen_frame;
 long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); return x * 2; }
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(),
-  even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(),
+  even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(), fa_start(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
@@ -2113,6 +2181,7 @@ static void run_all(void) {
   check(\"tail call, 5 in 1 out\", call(call_from5, 10, 0, 0, 1), 14);
   check(\"tail call through a register\", call(tailreg, 5, 0, 0, 1), 105);
   check(\"a million tail calls with stack args\", call(loop5_start, 1000000, 0, 0, 1), 3000000);
+  check(\"a frame area kept across a million tail calls\", call(fa_start, 1000000, 0, 0, 1), 7000000);
   /* unknown values on the stack (qbcl #14) */
   fake_nil[(2048 - 1480) / 8] = (long)mv_return_routine;
   check(\"mv: 0 values on the stack\", call(mvtest, 0, 0, 0, 1), 0);
@@ -2284,7 +2353,13 @@ int trap_tests(void) {
 ;;; IL qbe-cl must refuse (it would compile it into code that is wrong
 ;;; under a GC or a signal): (name substring-of-the-error il).
 (defparameter *refused-modules*
-  '(("run-time lispsetcount" "lispsetcount"
+  '(("stack arguments beyond framearea's K" "more than framearea"
+     "export lisp framearea 1 2 function l $fabad(l %x) {
+@start
+  %r =l call lisp tail $sum5(l 1, l 2, l 3, l 4, l %x)
+  ret %r
+}")
+    ("run-time lispsetcount" "lispsetcount"
      "export lisp function l $dyncount(l %n) {
 @start
   lispsetcount %n

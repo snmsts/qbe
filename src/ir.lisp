@@ -67,6 +67,15 @@
   ;; :lisp only: N when the function has `moreargs N` (qbcl #17): the
   ;; prologue moves the arguments past the N-th below the frame.
   (lispmore nil)
+  ;; :lisp only, not upstream (qbcl #33, decision (d1b)): `lisp framearea K N
+  ;; function ...` -- the incoming stack-argument area is K words (at least
+  ;; what comes in and what tail calls send out; more is an error), and the N
+  ;; words below it are reserved: a frame area at a fixed offset from rbp,
+  ;; rbp-8(1+K+N) .. rbp-8(2+K), the same in every function that declares the
+  ;; same K and N.  A tail call keeps rbp, so the area survives a tail call
+  ;; between such functions (amd64-sbcl.lisp lisp-argarea).
+  (lispframek nil)
+  (lispframen 0)
   (blocks   nil)                      ; blocks in order
   (start    nil)
   ;; temp registry: adjustable vector, id -> tmp (fill-pointer = ntmp).
