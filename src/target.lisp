@@ -71,6 +71,9 @@
   ;; its encoder.  amd64_sbcl: after `popq 8(%rbp)` (amd64-encode.lisp,
   ;; enc-prologue).  No other target has the Lisp convention, so none reports
   ;; it; a consumer must treat a missing report as "not known", never guess.
+  ;; Likewise (qbcl #11 S2) a non-tail Lisp call marked `ctx N` (parse.lisp
+  ;; call-ctx) reports its return address as (:offset n :symbol nil :kind
+  ;; :call-return :addend N); amd64_sbcl only (amd64-encode.lisp enc-call).
   (abs-cons nil)       ; not upstream (qbcl fasl step 3): does this target take
                        ; `abs $name` constants (ir.lisp con)?  Its isel keeps
                        ; them as 4-byte immediate/displacement fields and its

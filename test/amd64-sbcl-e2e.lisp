@@ -2742,6 +2742,62 @@ int trap_tests(void) {
                   ok name (qbe::target-name target) want (sort (copy-list slots) #'<) (qbe::fn-slot fn))
           (unless ok (uiop:quit 1)))))))
 
+;;; Call return marks (qbcl #11 S2): `call lisp F(...) ctx N` reports the
+;;; return address of the machine call as a :call-return pseudo-fixup with
+;;; addend N: the byte right after a call instruction (E8 rel32 or FF /2),
+;;; before the receive sequence of an unknown-values call or the cmov.
+;;; Encoded only (not run).  A tail call or a C call with ctx is refused.
+(defparameter *call-return-module* "
+export lisp function l $cr1(l %f, l %x) {
+@start
+  %a =l call lisp %f(l %x) ctx 5
+  %b =l call lisp $cr1(l %a, l %x, l %a, l %x, l %a) ctx 6
+  %c =l call lisp %f(env %f, l %b)
+  %st =l lispmvstart %c
+  %d =l call lisp %f(l %b) ctx 7
+  %st2 =l lispmvstart %d
+  %sp =l getsp
+  %p =l sub %sp, 8
+  setsp %p
+  storel %x, %p
+  %e =l call lisp pushed %f(l %sp) ctx 8
+  call lisp %f(l %e) ctx 9
+  ret %e
+}
+")
+
+(defun call-insn-end-p (code end)
+  "Does a call instruction end right before byte END: E8 rel32, or FF /2 on a
+register (with or without REX)?"
+  (or (and (>= end 5) (= (aref code (- end 5)) #xe8))
+      (and (>= end 2) (= (aref code (- end 2)) #xff) (= (logand (aref code (- end 1)) #o370) #o320))))
+
+(defun check-call-returns ()
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*))
+    (qbe::reset-stash)
+    (flet ((fail (fmt &rest args)
+             (format t "FAIL call returns: ~?~%" fmt args) (uiop:quit 1)))
+      (dolist (fn (qbe::module-funcs (qbe:parse-string *call-return-module*)))
+        (qbe::be-backend-pipeline fn)
+        (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+          (declare (ignore syms))
+          (let ((rets (remove :call-return fixups :key (lambda (f) (getf f :kind)) :test-not #'eq)))
+            (unless (equal (sort (mapcar (lambda (f) (getf f :addend)) rets) #'<) '(5 6 7 8 9))
+              (fail "marks ~s, expected (5 6 7 8 9)" (mapcar (lambda (f) (getf f :addend)) rets)))
+            (dolist (f rets)
+              (unless (call-insn-end-p code (getf f :offset))
+                (fail "mark ~d at ~d is not right after a call instruction" (getf f :addend) (getf f :offset))))
+            ;; nothing else in the function is a call: one call per mark, and
+            ;; the unmarked one (the third)
+            (format t "ok   call returns: ~a (~d marks, each right after its call)~%"
+                    (qbe::fn-name fn) (length rets))))))
+    ;; refused: a tail call, a C call
+    (dolist (bad '("export lisp function l $t(l %f) {~%@s~%  %r =l call lisp tail %f(l %f) ctx 1~%  ret %r~%}~%"
+                   "export function l $c(l %f) {~%@s~%  %r =l call %f(l %f) ctx 1~%  ret %r~%}~%"))
+      (if (ignore-errors (qbe:parse-string (format nil bad)) t)
+          (progn (format t "FAIL call returns: accepted ~a~%" (format nil bad)) (uiop:quit 1))
+          (format t "ok   call returns: refused ~a~%" (subseq (format nil bad) 0 30))))))
+
 (defun count-substr (needle hay)
   (loop with start = 0 for p = (search needle hay :start2 start)
         while p count t do (setf start (1+ p))))
@@ -2749,6 +2805,7 @@ int trap_tests(void) {
 (defun run ()
   (check-refused)
   (check-contexts)
+  (check-call-returns)
   (check-spill-slots)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname (merge-pathnames "sbcl-e2e-lisp.s" (uiop:temporary-directory))) asm))

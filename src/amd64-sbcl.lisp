@@ -413,6 +413,8 @@ Returns (values vec setvals setcount setregs retasm); setvals is
             (make-call-ref (logior (lisp-mask :nreg nreg :env env :newfp t)
                                    (if (eq (ins-arg1 call) :lisp-mv)
                                        (ash 1 +lisp-mvrecv-bit+) 0))))
+      ;; the call's context mark (qbcl #11 S2) goes on the machine call
+      (setf (ins-ctx (first *emitted*)) (ins-ctx call))
       (when env (emit :copy :l (rg +rax+) env nil))
       (emit :copy :l (rg +rcx+) (getcon (* 2 n) fn) nil)
       (loop for j from (1- nreg) downto 0
@@ -476,6 +478,7 @@ Returns (values vec setvals setcount setregs retasm); setvals is
             (make-call-ref (logior (lisp-mask :nreg +lisp-nregargs+ :env env :newfp t)
                                    (if (eq (ins-arg1 call) :lisp-push-mv)
                                        (ash 1 +lisp-mvrecv-bit+) 0))))
+      (setf (ins-ctx (first *emitted*)) (ins-ctx call))
       (when env (emit :copy :l (rg +rax+) env nil))
       (emit :copy :l (rg +rcx+) n nil)
       (loop for j from (1- +lisp-nregargs+) downto 0

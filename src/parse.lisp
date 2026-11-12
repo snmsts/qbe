@@ -517,13 +517,25 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
              (cond ((word= (lx-peek l) "tail") (lx-pop l) :lisp-tail)
                    ((word= (lx-peek l) "pushed") (lx-pop l) :lisp-push)
                    (t :lisp))))
+         (call-ctx (lispp)
+           ;; not upstream (qbcl #11 S2): `call lisp F(...) ctx N` marks a
+           ;; non-tail Lisp call with context N (ir.lisp ins-ctx); the amd64
+           ;; encoder reports its return address as a :call-return
+           ;; pseudo-fixup.  A tail call never returns here, and other calls
+           ;; have no Lisp frame to report for.
+           (when (word= (lx-peek l) "ctx")
+             (lx-pop l)
+             (unless (member lispp '(:lisp :lisp-push))
+               (error "qbe: ctx on a call that is not a non-tail Lisp call"))
+             (cdr (expect l :int))))
          (do-call (to k ty)
            (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
              (parse-arglist)               ; emits arg* ins
              (let ((cls (cond ((eq k :c) :l) ((assoc k *subword-par*) :w) (t k)))
                    (arg1 (cond (lispp lispp) ((eq k :c) ty))))
                (emit (make-ins :op :call :cls cls :to to
-                                         :arg0 callee :arg1 arg1)))))
+                                         :arg0 callee :arg1 arg1
+                                         :ctx (call-ctx lispp))))))
          (result-line (to)
            (expect l :eq)
            (multiple-value-bind (k ty) (parse-class l mod)
@@ -572,7 +584,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                 (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
                   (parse-arglist)
                   (emit (make-ins :op :call :cls :w :arg0 callee
-                                            :arg1 lispp))))
+                                            :arg1 lispp :ctx (call-ctx lispp)))))
                ((string= name "blit")
                 (let ((src (parse-ref)))
                   (expect l :comma)

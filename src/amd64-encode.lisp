@@ -720,6 +720,12 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
        (maybe-rex e 0 0 0 (ash (rhw a0) -3))
        (e8 e #xff) (e8 e (modrm 3 2 (rhw a0))))
       (t (error "enc: invalid call argument ~s" a0)))
+    ;; not upstream (qbcl #11 S2): a marked Lisp call reports its return
+    ;; address -- right after the call instruction, before the receive
+    ;; sequence or the cmov -- as a :call-return pseudo-fixup whose addend is
+    ;; its context mark (parse.lisp call-ctx).  It writes no byte.
+    (when (ins-ctx i)
+      (enc-note-fixup e (here e) nil :call-return (ins-ctx i)))
     ;; the receive sequence after an unknown-values call (be-emit-call)
     (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-mvrecv-p (call-ref-val (ins-arg1 i))))
       (loop for byte across *mv-receive-bytes* do (e8 e byte))
