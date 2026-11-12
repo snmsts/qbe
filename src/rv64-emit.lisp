@@ -410,6 +410,7 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
   (funcall (target-abi0 *target*) fn)
   (fill-cfg fn) (fill-use fn) (promote fn) (fill-use fn)
   (ssa fn) (fill-use fn)
+  (dbg-snapshot fn)   ; not upstream (qbcl #11 S3): debug points, dbglive.lisp
   (fill-alias fn) (loadopt fn) (fill-use fn) (fill-alias fn) (coalesce fn)
   (fill-use fn) (fill-dom fn)
   (gvn fn) (fill-cfg fn) (simplcfg fn)
@@ -418,6 +419,7 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
   (rv64-isel fn)
   (materialize-regs fn)
   (fill-cfg fn) (be-fill-live fn) (fill-loop fn) (fill-cost fn)
+  (dbg-final-live fn) ; not upstream (qbcl #11 S3)
   (spill fn) (rega fn)
   (fill-cfg fn) (simpljmp fn) (fill-cfg fn))
 

@@ -78,7 +78,10 @@
 (defun replaceuses (fn r1 r2)
   (let ((t1 (aref (fn-tmp fn) (tmp-id r1))))
     (dolist (u (tmp-use t1)) (replaceuse fn u r1 r2))
-    (setf (tmp-nuse t1) 0 (tmp-use t1) nil)))
+    (setf (tmp-nuse t1) 0 (tmp-use t1) nil)
+    ;; not upstream (qbcl #11 S3): a debug point that saw R1 live finds its
+    ;; value in R2 now (dbglive.lisp)
+    (when (fn-dbg-repl fn) (setf (gethash t1 (fn-dbg-repl fn)) r2))))
 
 (defun killins (fn i r)
   (replaceuses fn (ins-to i) r)

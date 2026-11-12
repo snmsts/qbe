@@ -313,6 +313,29 @@ or NIL if C names something else."
            (aref *reg-hw* (es-fp es))))
     (t (list :mem cls))))
 
+;;; ---- debug points (not upstream, qbcl #11 S3; dbglive.lisp) ---------------
+;;; A debug point is reported once, where it is -- a :before point where its
+;;; instruction starts, an :after point (a call) at the return address -- as
+;;;   (:offset pc :symbol nil :kind :debug-live
+;;;    :addend (namespace mark ((name location) ...)))
+;;; NAMESPACE :loc or :float and MARK its ctx (dbglive.lisp dbg-key), NAME
+;;; each temp's IL name (the SSA version's, `x.N`, for a temp the IL defines
+;;; more than once) and LOCATION where its value is there, as ctx-operand
+;;; writes it ((:gpr cls n), (:xmm cls n), (:frame cls disp fp)).  A point
+;;; whose mark is on more than one instruction is not reported.  Like
+;;; :ins-context it is no relocation: a consumer that does not know it drops it.
+(defun enc-note-dbg (e i kind)
+  (let* ((fn (es-fn (enc-es e)))
+         (p (and (fn-dbg fn) (ins-ctx i) (gethash (dbg-key i) (fn-dbg fn)))))
+    (when (and p (eq (dbg-point-kind p) kind) (dbg-point-reportable-p p))
+      (let ((key (dbg-key i)))
+        (push (list :offset (here e) :symbol nil :kind :debug-live
+                    :addend (list (car key) (cdr key)
+                                  (loop for (tm r loc) in (dbg-point-locs p)
+                                        collect (list (tmp-name tm)
+                                                      (ctx-operand loc (tmp-cls r) (enc-es e))))))
+              (enc-fixups e))))))
+
 (defun enc-note-ctx (e i reg-ref reg-cls rm-ref rm-cls)
   "Report I's context mark, if any, for the instruction about to be encoded at
 (here E), whose operands are REG-REF and RM-REF."
@@ -643,6 +666,8 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
 ;;; ---- instruction dispatch (mirrors be-emitins) ---------------------------
 (defun enc-ins (e i)
   (let ((op (ins-op i)))
+    ;; qbcl #11 S3: a debug point as the instruction starts
+    (when (and (ins-ctx i) (not (eq op :call))) (enc-note-dbg e i :before))
     (cond
       ((member op '(:nop :keepalive)))   ; keepalive: gcroots.lisp, emits nothing
       ((target-op op) (funcall (target-op-encode (target-op op)) e i)) ; target-ops.lisp
@@ -701,6 +726,11 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
     (let ((cc (asmcall-cc (call-ref-val (ins-arg1 i)))))
       (e8 e #x41) (e8 e #xff) (e8 e (modrm 2 2 4)) (e8 e #x24)
       (enc-abs32 e (ins-arg0 i))        ; an integer, or `abs $name` (qbcl fasl step 3)
+      ;; not upstream (qbcl #11 S3): a marked routine call reports its return
+      ;; address and debug point, as a marked Lisp call does (below)
+      (when (ins-ctx i)
+        (enc-note-fixup e (here e) nil :call-return (ins-ctx i))
+        (enc-note-dbg e i :after))
       (when cc
         (e8 e #x0f) (e8 e (+ #x90 cc)) (e8 e #xc0)
         (e8 e #x0f) (e8 e #xb6) (e8 e #xc0)))
@@ -725,7 +755,8 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
     ;; sequence or the cmov -- as a :call-return pseudo-fixup whose addend is
     ;; its context mark (parse.lisp call-ctx).  It writes no byte.
     (when (ins-ctx i)
-      (enc-note-fixup e (here e) nil :call-return (ins-ctx i)))
+      (enc-note-fixup e (here e) nil :call-return (ins-ctx i))
+      (enc-note-dbg e i :after))          ; qbcl #11 S3 (dbglive.lisp)
     ;; the receive sequence after an unknown-values call (be-emit-call)
     (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-mvrecv-p (call-ref-val (ins-arg1 i))))
       (loop for byte across *mv-receive-bytes* do (e8 e byte))

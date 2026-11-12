@@ -632,6 +632,7 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
   (let ((nlx (some (lambda (b) (eq (blk-jmp-type b) :nlx)) (fn-blocks fn))))
     (unless nlx (promote fn)) (fill-use fn)
     (ssa fn) (fill-use fn)
+    (dbg-snapshot fn)   ; not upstream (qbcl #11 S3): debug points, dbglive.lisp
     (fill-alias fn) (unless nlx (loadopt fn)) (fill-use fn) (fill-alias fn)
     (unless nlx (coalesce fn)))
   (fill-use fn) (fill-dom fn)
@@ -646,6 +647,7 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
   (funcall (target-isel *target*) fn)
   (materialize-regs fn)
   (fill-cfg fn) (be-fill-live fn) (fill-loop fn) (fill-cost fn)
+  (dbg-final-live fn) ; not upstream (qbcl #11 S3)
   (spill fn) (rega fn)
   ;; not upstream (qbcl (ロ), confirmation 3): measurement only
   (gcr-write-stats fn)

@@ -2798,6 +2798,115 @@ register (with or without REX)?"
           (progn (format t "FAIL call returns: accepted ~a~%" (format nil bad)) (uiop:quit 1))
           (format t "ok   call returns: refused ~a~%" (subseq (format nil bad) 0 30))))))
 
+;;; Debug points (qbcl #11 S3, src/dbglive.lisp): a `ctx N` mark on a Lisp
+;;; call, on a target op declared :ctx :before (a trap) or :ctx :after (an
+;;; assembly-routine call its isel lowers), reports the temps live there and
+;;; where each is, as a :debug-live pseudo-fixup.  Encoded only (not run): the
+;;; reports are checked against what the IL says is live, and every location
+;;; at a call's return must be a frame slot (no register survives a call).
+;;; gvn's replacement is followed: %e2 equals %e1 and gvn keeps only %e1, so
+;;; %e2's value is reported at %e1's location, under %e2's name.
+(qbe::register-target-op :dbgtrap :il-name "dbgtrap" :targets '("amd64_sbcl") :result nil
+  :args '(:l) :effect :writes-state :ctx :before
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore i)) (qbe::e8 e #xcc)))
+(qbe::register-target-op :dbgrtn :il-name "dbgrtn" :targets '("amd64_sbcl") :result :l
+  :args '(:l) :effect :barrier :ctx :after
+  ;; isel: copy RDI <- x ; call [r12+64] (an assembly routine) ; copy r <- RDI,
+  ;; the mark moved onto the call, as qbcl's sbcl-ops/generic-arith.lisp does
+  :isel (lambda (i fn)
+          (qbe::emit :copy :l (qbe::ins-to i) (qbe::rg qbe::+rdi+) nil)
+          (qbe::emit :call :l nil (qbe::getcon 64 fn) (qbe::make-call-ref (qbe::asmcall-mask 1)))
+          (setf (qbe::ins-ctx (first qbe::*emitted*)) (qbe::ins-ctx i))
+          (qbe::emit :copy :l (qbe::rg qbe::+rdi+) (qbe::ins-arg0 i) nil)
+          (setf (qbe::ins-arg0 (car qbe::*emitted*))
+                (qbe::fixarg (qbe::ins-arg0 (car qbe::*emitted*)) :copy :l fn)))
+  :emit (lambda (i e) (declare (ignore i e)) (error "dbgrtn reached emit"))
+  :encode (lambda (e i) (declare (ignore i e)) (error "dbgrtn reached the encoder")))
+
+(defparameter *debug-point-module* "
+export lisp function l $dp1(l %x, l %y) {
+@start
+  %a =l add %x, 1
+  %b =l call lisp %y(l %a) ctx 3
+  %c =l add %b, %a
+  dbgtrap %c ctx 4
+  %e1 =l mul %c, 3
+  %e2 =l mul %c, 3
+  %a =l add %c, %x
+  %b =l call lisp %y(l %a) ctx 5
+  %r =l dbgrtn %b ctx 6
+  %d =l add %r, %a
+  %d =l add %d, %e1
+  %d =l add %d, %e2
+  ret %d
+}
+")
+
+(defun check-debug-points ()
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*))
+    (qbe::reset-stash)
+    (flet ((fail (fmt &rest args)
+             (format t "FAIL debug points: ~?~%" fmt args) (uiop:quit 1)))
+      (dolist (fn (qbe::module-funcs (qbe:parse-string *debug-point-module*)))
+        (qbe::be-backend-pipeline fn)
+        (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+          (declare (ignore syms))
+          (let ((pts (remove :debug-live fixups :key (lambda (f) (getf f :kind)) :test-not #'eq))
+                (rets (remove :call-return fixups :key (lambda (f) (getf f :kind)) :test-not #'eq)))
+            (flet ((point (n)
+                     (or (find n pts :key (lambda (f) (second (getf f :addend))))
+                         (fail "no report for mark ~d" n)))
+                   (names (f) (sort (mapcar #'first (third (getf f :addend))) #'string<))
+                   (strip (name) (subseq name 0 (or (position #\. name) (length name)))))
+              ;; what the IL has live at each point (versions by their base name)
+              (loop for (n want) in '((3 ("a" "x" "y")) (4 ("c" "x" "y")) (5 ("a" "e1" "e2")) (6 ("a" "e1" "e2")))
+                    for f = (point n)
+                    do (unless (equal (mapcar #'strip (names f)) want)
+                         (fail "mark ~d reports ~s, expected ~s" n (names f) want))
+                       (unless (eq (first (getf f :addend)) :loc)
+                         (fail "mark ~d not in the :loc namespace" n)))
+              ;; at a call's return, every value is in a frame slot, and the
+              ;; report is at the return address the :call-return names
+              (dolist (n '(3 5 6))
+                (let ((f (point n)) (r (find n rets :key (lambda (f) (getf f :addend)))))
+                  (unless (and r (= (getf r :offset) (getf f :offset)))
+                    (fail "mark ~d: report at ~s, return address ~s" n (getf f :offset) (and r (getf r :offset))))
+                  (dolist (e (third (getf f :addend)))
+                    (unless (eq (first (second e)) :frame)
+                      (fail "mark ~d: ~a at ~s, not a frame slot" n (first e) (second e))))))
+              ;; the routine call's return: right after its call [r12+disp32]
+              (let ((off (getf (point 6) :offset)))
+                (unless (and (>= off 8) (= (aref code (- off 8)) #x41) (= (aref code (- off 7)) #xff))
+                  (fail "mark 6 at ~d is not right after the routine's call" off)))
+              ;; the trap: c is live in a register, x in its slot, and the
+              ;; report is where the trap's byte is
+              (let ((f (point 4)))
+                (unless (= (aref code (getf f :offset)) #xcc)
+                  (fail "mark 4 is not at the trap's byte"))
+                (unless (eq (first (second (assoc "c" (third (getf f :addend)) :test #'string=))) :gpr)
+                  (fail "mark 4: c not in a register: ~s" (third (getf f :addend)))))
+              ;; gvn: e2 is e1's value, reported at e1's place under e2's name;
+              ;; every other name has a place of its own
+              (dolist (n '(5 6))
+                (let* ((entries (third (getf (point n) :addend)))
+                       (e1 (second (assoc "e1" entries :test #'string=)))
+                       (e2 (second (assoc "e2" entries :test #'string=))))
+                  (unless (equal e1 e2)
+                    (fail "mark ~d: e1 at ~s, e2 at ~s" n e1 e2))
+                  (unless (= (length (remove-duplicates (mapcar #'second entries) :test #'equal))
+                             (1- (length entries)))
+                    (fail "mark ~d: places shared: ~s" n entries))))
+              (format t "ok   debug points: ~a (~d points: ~{~a~^; ~})~%"
+                      (qbe::fn-name fn) (length pts)
+                      (mapcar (lambda (f) (format nil "~d ~s" (second (getf f :addend))
+                                                  (third (getf f :addend))))
+                              pts)))))))
+    ;; refused: ctx on a target op not declared with :ctx
+    (if (ignore-errors (qbe:parse-string (format nil "export lisp function l $t(l %x) {~%@s~%  %r =l getfp ctx 1~%  ret %r~%}~%")) t)
+        (progn (format t "FAIL debug points: ctx accepted on getfp~%") (uiop:quit 1))
+        (format t "ok   debug points: ctx refused on an op not declared with :ctx~%"))))
+
 (defun count-substr (needle hay)
   (loop with start = 0 for p = (search needle hay :start2 start)
         while p count t do (setf start (1+ p))))
@@ -2806,6 +2915,7 @@ register (with or without REX)?"
   (check-refused)
   (check-contexts)
   (check-call-returns)
+  (check-debug-points)
   (check-spill-slots)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname (merge-pathnames "sbcl-e2e-lisp.s" (uiop:temporary-directory))) asm))

@@ -250,6 +250,24 @@ the run's first index (rega.c dopm)."
       ;; qbcl #27 option (c): OBJ is (ins . position in its xargs)
       (:xarg (setf (nth (cdr obj) (ins-xargs (car obj))) newref)))))
 
+(defun dbg-rega-note (orig cur kind)
+  "Not upstream (qbcl #11 S3, dbglive.lisp step 3): if ORIG, the instruction
+ra-doblk is at, is a debug point of KIND, record where each of its values is
+there, CUR being the register map at that point: the value's spill slot if it
+has one, else its register; a value in neither is left out."
+  (when (and (fn-dbg *ra-fn*) (ins-ctx orig))
+    (let ((p (gethash (dbg-key orig) (fn-dbg *ra-fn*))))
+      (when (and p (eq (dbg-point-kind p) kind))
+        (incf (dbg-point-nrega p))
+        (setf (dbg-point-locs p)
+              (loop for (tm . r) in (dbg-point-pairs p)
+                    for s = (tmp-slot r)
+                    for loc = (if (/= s -1)
+                                  (make-slot-ref s)
+                                  (let ((reg (ra-rfind cur (tmp-id r))))
+                                    (and (/= reg -1) (tid-ref reg *ra-fn*))))
+                    when loc collect (list tm r loc)))))))
+
 (defun ra-doblk (b cur)
   "Allocate registers within block B (rega.c doblk).  Returns the new blk-ins."
   (when (tmp-p (blk-jmp-arg b))
@@ -263,6 +281,8 @@ the run's first index (rega.c dopm)."
                                :to (ins-to orig) :arg0 (ins-arg0 orig) :arg1 (ins-arg1 orig)
                                :ctx (ins-ctx orig) :xargs (copy-list (ins-xargs orig))))
              (rf -1) (skip nil))
+        ;; qbcl #11 S3: the map here is the one right after ORIG
+        (dbg-rega-note orig cur :after)
         (push i *emitted*)                    ; emiti(*--i1); i = curi
         (block dispatch
           (case (ins-op i)
@@ -313,6 +333,9 @@ the run's first index (rega.c dopm)."
                 (let ((nr (ra-ralloc cur (first e))))
                   (ra-set-operand e nr)
                   (push (cons e nr) allocd)))
+              ;; qbcl #11 S3: the map as ORIG starts (a hinted copy below
+              ;; goes before it)
+              (dbg-rega-note orig cur :before)
               ;; drop a no-op copy
               (when (and (eq (ins-op i) :copy) (ref= (ins-to i) (ins-arg0 i)))
                 (pop *emitted*))

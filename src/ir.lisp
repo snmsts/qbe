@@ -93,7 +93,12 @@
   (salign   0)
   (dynalloc nil)
   (retr     nil)                      ; hidden struct-return pointer (abi)
-  (regs?    nil))                     ; materialize-regs done?
+  (regs?    nil)                      ; materialize-regs done?
+  ;; not upstream (qbcl #11 S3): the function's debug points (dbglive.lisp),
+  ;; (namespace . mark) -> dbg-point, or NIL when it has none; and the temps
+  ;; gvn replaced by another value, temp id -> the ref now in its place
+  (dbg      nil)
+  (dbg-repl nil))
 
 (defun fn-ntmp (fn) (fill-pointer (fn-tmp fn)))
 

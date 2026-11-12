@@ -219,7 +219,10 @@
 (defun ctx-op-p (op cls)
   (or (and (member op '(:add :sub :mul :div)) (member cls '(:s :d)))
       (member op *ctx-float-compares*)
-      (member op '(:exts :truncd :stosi :dtosi :swtof :sltof))))
+      (member op '(:exts :truncd :stosi :dtosi :swtof :sltof))
+      ;; not upstream (qbcl #11 S3): a target op declared with :ctx (a debug
+      ;; point, dbglive.lisp)
+      (let ((d (target-op op))) (and d (target-op-ctx d) t))))
 
 (defun align-log2 (n)
   "parsetyp: an alignment N (power of two) as its log2 (parse.c `/=2` loop)."
@@ -604,7 +607,8 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                 (let ((opk (writable-op name)))
                   (unless opk (error "qbe: unknown instruction ~s" op))
                   (multiple-value-bind (a0 a1) (op-args opk)
-                    (emit (make-ins :op opk :cls :w :arg0 a0 :arg1 a1))))))))
+                    (emit (make-ins :op opk :cls :w :arg0 a0 :arg1 a1
+                                              :ctx (parse-ctx opk :w)))))))))
          (terminator (op)
            (let ((name (cdr op)))
              (cond

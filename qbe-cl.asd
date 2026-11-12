@@ -30,6 +30,7 @@
                              (:file "amd64-sbcl")
                              (:file "amd64-isel")
                              (:file "backend")
+                             (:file "dbglive")
                              (:file "spill")
                              (:file "rega")
                              (:file "amd64-emit")

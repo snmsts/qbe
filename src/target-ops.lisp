@@ -61,7 +61,13 @@
                 ; share a register with the operands, ...).  It calls emiti /
                 ; emit like the hand-written sel-* functions do.
   emit          ; format string for be-emitf, or (lambda (ins emitter))
-  encode)       ; (lambda (enc ins)) writing the bytes
+  encode        ; (lambda (enc ins)) writing the bytes
+  ;; not upstream (qbcl #11 S3): may the IL mark the op `ctx N`, and where its
+  ;; debug point is (dbglive.lisp): :before -- the state as the op starts (a
+  ;; trap); :after -- right after the call its isel lowers it to (an
+  ;; assembly-routine call: the isel function moves the mark onto that
+  ;; `call`).  NIL: no mark.
+  ctx)
 
 (defvar *target-ops* (make-hash-table :test 'eq)
   "op keyword -> target-op, for every declared target op.")
@@ -99,10 +105,12 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 (defun register-target-op (op &key il-name targets result args list-args
                                    (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
-                                   isel emit encode)
+                                   isel emit encode ctx)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
+  (unless (member ctx '(nil :before :after))
+    (error "qbe: target op ~s: :ctx ~s is not :before or :after" op ctx))
   (unless (and (stringp il-name) targets (or lower (and emit encode)))
     (error "qbe: target op ~s needs :il-name, :targets, and :emit and :encode (or :lower)" op))
   (flet ((regnum (r) (if (symbolp r) (symbol-value r) r)))
@@ -138,7 +146,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :effect effect :commutes (and commutes t)
                         :needs-frame needs-frame :fixed-regs fixed-regs
                         :clobbers clobbers :lower lower :isel isel
-                        :emit emit :encode encode))
+                        :emit emit :encode encode :ctx ctx))
   op)
 
 (defmacro define-target-op (op &body options)
@@ -151,6 +159,8 @@ gives :fixed-regs ((:arg0 . +rax+) (:result . +rdx+)), :clobbers (+rax+) and
 :lower, the isel-internal op isel puts in its place (then no :emit/:encode).
 An op whose selection needs more than that gives :isel, a function of the
 instruction and the function that emits what isel should produce.
+:ctx :before or :after lets the IL mark the op `ctx N` (a debug point,
+dbglive.lisp).
 Every option is data (unevaluated) except :emit, :encode and :isel, which are code;
 register names in :fixed-regs and :clobbers are constants, read at
 registration."
