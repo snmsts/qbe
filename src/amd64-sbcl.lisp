@@ -204,10 +204,8 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 (defparameter *sbcl-rglob*
   (logior *amd64-rglob* (ash 1 +r12+) (ash 1 +r13+)))
 
-(defun lisp-target-p ()
-  (and (boundp '*target*) (string= (target-name *target*) "amd64_sbcl")))
-
-(defun lisp-fn-p (fn) (eq (fn-conv fn) :lisp))
+;;; lisp-target-p (target.lisp) and lisp-fn-p (ir.lisp) are defined with the
+;;; target and the function: target-independent passes read them too.
 
 (defun lisp-argarea (fn)
   "Bytes between a Lisp function's rbp and its locals: slot 2 ([rbp-8], kept

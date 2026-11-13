@@ -141,6 +141,12 @@ platform's rule would be a silent miscompile."
   "Is register id ID a floating-point register on the current target?"
   (and (<= (tg-fpr0) id) (< id (+ (tg-fpr0) (tg-nfpr)))))
 
+(defun lisp-target-p ()
+  "Not upstream: is the current target amd64_sbcl, the one with SBCL's Lisp
+convention (amd64-sbcl.lisp)?  NIL when no target is bound (the mid-end tests).
+Read by gvn too, so defined here."
+  (and (boundp '*target*) (string= (target-name *target*) "amd64_sbcl")))
+
 ;;; KWIDE (Kl/Kd occupy 8 bytes) is target-independent; it is defined once in
 ;;; gvn.lisp (cls-code variant) and used across the mid-end and backend.
 

@@ -102,6 +102,11 @@
 
 (defun fn-ntmp (fn) (fill-pointer (fn-tmp fn)))
 
+(defun lisp-fn-p (fn)
+  "Not upstream: is FN a `lisp function` (fn-conv :lisp, SBCL's convention)?
+Read by target-independent passes too (cfg, gvn, spill), so defined here."
+  (eq (fn-conv fn) :lisp))
+
 (defstruct (blk (:constructor make-blk) (:copier nil) (:predicate nil)
                 (:print-object print-node))
   (name     nil)
