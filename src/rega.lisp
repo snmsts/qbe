@@ -497,7 +497,7 @@ vector; bubbles t* left while it should precede its left neighbour."
 
 ;;; phase 4: emit remaining edge copies in fresh blocks
 (defun ra-edge-blocks (fn beg end)
-  (let ((blist '()) (blocks (fn-blocks fn)))
+  (let ((blist '()) (preds '()) (blocks (fn-blocks fn)))
     (dolist (b blocks)
       (dolist (slot '(:s1 :s2))
         (let ((s (if (eq slot :s1) (blk-s1 b) (blk-s2 b))))
@@ -520,6 +520,7 @@ vector; bubbles t* left while it should precede its left neighbour."
                 (let ((b1 (make-blk :name (format nil "~a_~a" (blk-name b) (blk-name s)))))
                   (setf (blk-loop b1) (floor (+ (blk-loop b) (blk-loop s)) 2))
                   (push b1 blist)
+                  (push (cons b1 b) preds)
                   (incf (fn-nblk fn))
                   (incf *ra-stmov* (length *emitted*)) (incf *ra-stblk*)
                   (setf (blk-ins b1) *emitted*
@@ -527,5 +528,28 @@ vector; bubbles t* left while it should precede its left neighbour."
                   (if (eq slot :s1) (setf (blk-s1 b) b1) (setf (blk-s2 b) b1)))))))))
     ;; append new blocks to the layout (QBE: b_last->link = blist, LIFO order)
     ;; and relink blk-link so the printer's fall-through elision matches.
-    (setf (fn-blocks fn) (append (fn-blocks fn) blist))
+    ;; Not upstream (qbcl #11 S5): in a function with layout segments
+    ;; (blk-boundary-p), each goes at the end of its predecessor's segment,
+    ;; in the same order, so a segment's code stays together.
+    (setf (fn-blocks fn)
+          (if (and blist (some #'blk-boundary-p (fn-blocks fn)))
+              (ra-place-in-segments (fn-blocks fn) blist preds)
+              (append (fn-blocks fn) blist)))
     (loop for (b . rest) on (fn-blocks fn) do (setf (blk-link b) (car rest)))))
+
+(defun ra-place-in-segments (blocks new preds)
+  "BLOCKS, the layout, with each block of NEW (in NEW's order) after the last
+block of the segment its predecessor (PREDS, an alist new -> pred) is in: a
+segment runs from a block that starts one (blk-boundary-p), or the first
+block, up to the next such block."
+  (let ((seg-of (make-hash-table :test 'eq)) (k -1))
+    (dolist (b blocks)
+      (when (or (= k -1) (blk-boundary-p b)) (incf k))
+      (setf (gethash b seg-of) k))
+    (let ((segs (make-array (1+ k) :initial-element nil)))
+      (dolist (b blocks) (push b (aref segs (gethash b seg-of))))
+      (dolist (b1 new)
+        (let ((i (gethash (cdr (assoc b1 preds :test #'eq)) seg-of)))
+          (unless i (error "rega: an edge block's predecessor is not in the layout"))
+          (push b1 (aref segs i))))
+      (loop for seg across segs append (reverse seg)))))

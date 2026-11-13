@@ -46,6 +46,7 @@ promote/loadopt/coalesce   skipped in a function with jump-in entries (:nlx)
 ssa, dbg-snapshot          debug points: temps live at each ctx mark
 gvn              no float folding; trap-capable float ins pinned; replaced
                  temps recorded for debug points (fn-dbg-repl)
+simplcfg         a block holding a :boundary op is not joined to its predecessor
 gcm              trap-capable float ins pinned; xarg runs stay with their op;
                  nothing sunk after a `call lisp tail`
 ifconvert        no speculation of a pinned (trap-capable) instruction
@@ -55,7 +56,8 @@ isel             check-abs-cons; target ops (:fixed-regs, :isel, xargs);
                  asmval; ctx moved onto the SSE instruction
 dbg-final-live   debug points: which recorded temps are still live
 spill            8-byte slots for single floats in lisp functions; xargs in regs
-rega             dbg-rega-note (locations); a dead non-removable target op kept
+rega             dbg-rega-note (locations); a dead non-removable target op kept;
+                 edge-move blocks at the end of their predecessor's segment
 emit / encode    Lisp prologue/epilogue, call sequences; the encoder's reports
 ```
 
@@ -299,7 +301,7 @@ gvn and gcm read, and gcm's `canelim`, loadopt, isel's dead code elimination
 and rega read the effect itself), `:commutes`, `:needs-frame` (keeps an rbp frame),
 `:fixed-regs` / `:clobbers` / `:lower` (operands pinned to registers, lowered
 the way div is), `:isel` (the op selects itself), `:list-args` (B2), `:ctx`
-(E4/E5), `:emit`, `:encode`. `register-target-op` is an ordinary function, so
+(E4/E5), `:boundary` (E6), `:emit`, `:encode`. `register-target-op` is an ordinary function, so
 code outside qbe-cl declares ops too (qbcl's own: error traps, allocation,
 pseudo-atomic, generic arithmetic, write barriers).
 Why: SBCL needs many small machine-level ops; adding each by hand touched about
@@ -499,6 +501,31 @@ Where: `src/dbglive.lisp` (start points); `src/target-ops.lisp` (`:ctx
 :start`); `src/parse.lisp` `parse-args` (an argument-less op with `ctx`);
 `src/rega.lisp` `dbg-rega-note`; `src/amd64-encode.lisp` `enc-note-dbg`.
 Tests: sbcl-e2e (start points). Scope: as E4.
+
+**E6. Layout segments: `:boundary` target ops (qbcl #11 S5).**
+What: a target op declared `:boundary t` starts a layout segment where the IL
+puts it, first in a block. A segment runs from such a block (or the
+function's first block) up to the next one. simplcfg never joins a segment's
+first block to its only predecessor (upstream threads a `jmp` into a block
+that only it reaches, which moves the block's code to its predecessor's
+place), and rega puts each edge-move block at the end of its predecessor's
+segment instead of the function's end. Everything else keeps the IL's block
+order, as before. A function without such an op is laid out exactly as
+upstream does.
+Why: SBCL's debug info maps a pc to a debug function by position (each
+debug function covers its start up to the next one's, and the same for the
+elsewhere section: sb-di `compiled-debug-fun-from-pc`). qbcl puts several
+SBCL lambdas (an XEP, the body, an optional entry, a function reached by a
+tail local call) and their elsewhere code in one IL function; each part
+must stay a contiguous range in that order. The client declares the
+boundary ops (qbcl's `lamstart.K` / `elsstart.K`, which also report their
+offset); qbe-cl only keeps the segments.
+Where: `src/target-ops.lisp` (`:boundary`, `blk-boundary-p`); `src/gcm.lisp`
+`simplcfg`; `src/rega.lisp` `ra-edge-blocks`, `ra-place-in-segments`.
+Tests: target-ops (6: simplcfg keeps the block, the edge block ends the
+loop's segment; controls without the property). Scope: the passes are
+target-agnostic (arm64 and rv64 share simplcfg and rega); a target op is
+declared for the targets that accept it.
 
 ### F. Loading qbe-cl into SBCL itself
 

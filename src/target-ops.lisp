@@ -70,7 +70,15 @@
   ;; qbcl): an op in the start block, before which the temps qbe-cl reports
   ;; there have been stored to the one slot each keeps for the rest of the
   ;; function (dbglive.lisp, "start points").  NIL: no mark.
-  ctx)
+  ctx
+  ;; not upstream (qbcl #11 S5): t if the op marks the start of a layout
+  ;; segment (a client's region of code, such as one source function's part
+  ;; of the IL function).  The IL puts it first in a block; that block is
+  ;; never joined to its predecessor (simplcfg), and rega's edge-move blocks
+  ;; go at the end of their predecessor's segment instead of the function's
+  ;; end (BLK-BOUNDARY-P).  A function without such an op is laid out as
+  ;; upstream does.
+  boundary)
 
 (defvar *target-ops* (make-hash-table :test 'eq)
   "op keyword -> target-op, for every declared target op.")
@@ -78,6 +86,15 @@
 (defun target-op (op)
   "The declaration of OP if it is a declared target op, else NIL."
   (and (keywordp op) (values (gethash op *target-ops*))))
+
+(defun blk-boundary-p (b)
+  "Not upstream (qbcl #11 S5): does block B hold a :boundary target op, the
+start of a layout segment?  simplcfg does not join such a block to its
+predecessor, and rega puts each edge-move block at the end of its
+predecessor's segment (ra-edge-blocks).  A segment runs from one boundary
+block (or the function's first block) up to the next."
+  (some (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-boundary d))))
+        (blk-ins b)))
 
 (defun target-op-argcls (result args)
   "optab argcls0/argcls1 vectors (indexed :w :l :s :d) for a declaration.
@@ -108,7 +125,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 (defun register-target-op (op &key il-name targets result args list-args
                                    (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
-                                   isel emit encode ctx)
+                                   isel emit encode ctx boundary)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
@@ -151,7 +168,8 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :effect effect :commutes (and commutes t)
                         :needs-frame needs-frame :fixed-regs fixed-regs
                         :clobbers clobbers :lower lower :isel isel
-                        :emit emit :encode encode :ctx ctx))
+                        :emit emit :encode encode :ctx ctx
+                        :boundary (and boundary t)))
   op)
 
 (defmacro define-target-op (op &body options)
@@ -165,7 +183,8 @@ gives :fixed-regs ((:arg0 . +rax+) (:result . +rdx+)), :clobbers (+rax+) and
 An op whose selection needs more than that gives :isel, a function of the
 instruction and the function that emits what isel should produce.
 :ctx :before, :after or :start lets the IL mark the op `ctx N` (a debug
-point, dbglive.lisp).
+point, dbglive.lisp).  :boundary t makes the op a layout segment's start
+(BLK-BOUNDARY-P).
 Every option is data (unevaluated) except :emit, :encode and :isel, which are code;
 register names in :fixed-regs and :clobbers are constants, read at
 registration."

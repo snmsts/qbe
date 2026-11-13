@@ -58,9 +58,13 @@
         (when (/= (blk-id b) -1)
           (let ((j (aref jmp (blk-id b))))
             (cond
-              ;; thread a jmp through a single-pred target: inline it into b
+              ;; thread a jmp through a single-pred target: inline it into b.
+              ;; Not upstream (qbcl #11 S5): never a block that starts a
+              ;; layout segment (a :boundary op, target-ops.lisp): its code
+              ;; stays at its own place, after the previous segment's
               ((and (eq (sjmp-type j) :jmp) (sjmp-s1 j)
-                    (= 1 (length (blk-preds (sjmp-s1 j)))))
+                    (= 1 (length (blk-preds (sjmp-s1 j))))
+                    (not (blk-boundary-p (sjmp-s1 j))))
                (let* ((s1 (sjmp-s1 j)) (jj (aref jmp (blk-id s1))))
                  (setf (blk-ins b) (nconc (blk-ins b) (ins-not-nop (blk-ins s1))))
                  (setf (aref empty (blk-id b))

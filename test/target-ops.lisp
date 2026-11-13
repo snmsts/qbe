@@ -438,5 +438,78 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
                                             v)
                                            (coerce v 'list))))))))
 
+;;; 6. layout segments (qbcl #11 S5): a :boundary op starts a segment.
+;;;    simplcfg does not join the block that holds it to its only
+;;;    predecessor, and rega puts an edge-move block at the end of its
+;;;    predecessor's segment.  `testseg` is the boundary; `testmark`, the same
+;;;    op without :boundary, is the control.  Both encode to nothing.
+(define-target-op :test-seg
+  :il-name "testseg" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
+  :boundary t
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore e i))))
+(define-target-op :test-mark
+  :il-name "testmark" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore e i))))
+
+(defun block-names (fn) (mapcar #'blk-name (fn-blocks fn)))
+
+(let ((fmt "function l $f(l %a) {
+@s
+	%b =l add %a, 1
+	jmp @t
+@t
+	~a
+	%c =l add %b, %a
+	ret %c
+}"))
+  (let ((ctl (through-gcm (format nil fmt "testmark")))
+        (seg (through-gcm (format nil fmt "testseg"))))
+    (check (format nil "simplcfg joins @t to @s without a boundary (control): ~s" (block-names ctl))
+           (equal (block-names ctl) '("s")))
+    (check (format nil "simplcfg keeps @t, which starts a segment: ~s" (block-names seg))
+           (equal (block-names seg) '("s" "t")))))
+
+;;; A loop that swaps two values needs moves on its back edge: rega makes an
+;;; edge block there (named PRED_SUCC).  Upstream puts it at the function's
+;;; end; with a segment after the loop it goes at the end of the loop's segment.
+(let* ((fmt "function l $f(l %n) {
+@s
+	jmp @h
+@h
+	%x =l phi @s 1, @l %y
+	%y =l phi @s 2, @l %x
+	%i =l phi @s %n, @l %j
+	%j =l sub %i, 1
+	jnz %j, @l, @e
+@l
+	%z =l call lisp $g(l %x, l %y)
+	jmp @h
+@e
+	~a
+	%r =l add %x, %y
+	ret %r
+}")
+       (ctl (through-backend (format nil fmt "testmark")))
+       (seg (through-backend (format nil fmt "testseg")))
+       (edge-p (lambda (b) (search "_" (blk-name b)))))
+  ;; (simpljmp's shared `ret` block, last, is not an edge block)
+  (flet ((layout (fn) (loop for b in (fn-blocks fn) unless (string= (blk-name b) "ret")
+                            collect (if (funcall edge-p b) :edge (blk-name b)))))
+    (check (format nil "the swap loop gets an edge block (control): ~s" (block-names ctl))
+           (some edge-p (fn-blocks ctl)))
+    (check (format nil "without a boundary, edge blocks come last (control): ~s" (block-names ctl))
+           (let ((l (layout ctl)))
+             (every (lambda (x) (eq x :edge)) (member :edge l))))
+    (check (format nil "with a boundary, the loop's edge blocks end the loop's segment: ~s" (block-names seg))
+           (let* ((l (layout seg)) (e (position "e" l :test #'equal)))
+             (and e (member :edge l)
+                  (every (lambda (x) (not (eq x :edge))) (nthcdr e l))
+                  (every (lambda (x) (eq x :edge)) (subseq l (position :edge l) e)))))
+    (check (format nil "with a boundary, the same blocks as without: ~s / ~s" (block-names seg) (block-names ctl))
+           (equal (sort (block-names seg) #'string<) (sort (block-names ctl) #'string<)))
+    (format t "~&layout without a boundary: ~s~%layout with one:          ~s~%" (block-names ctl) (block-names seg))))
+
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))
