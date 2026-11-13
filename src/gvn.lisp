@@ -392,19 +392,35 @@
              (:cast (bits->single (con-ibits cl))))
            'single-float)))))
 
-;;; Not upstream (qbcl #31): no float folding for SBCL.  Stock SBCL's float
-;;; VOPs never fold: addss/divss/ucomiss run at run time, so the trap
-;;; (FLOATING-POINT-OVERFLOW, DIVISION-BY-ZERO, INVALID) and the rounding
-;;; follow the run-time MXCSR.  SBCL's IR1 has already folded every constant
-;;; float operation that does not trap, so what reaches qbe-cl with constant
-;;; arguments is mostly the trapping ones, e.g. (* 1f30 1f30).  So in a `lisp`
+;;; Not upstream (qbcl #31, #37 D22): SBCL's float environment.  SBCL runs
+;;; with the invalid, overflow and divide-by-zero traps enabled, and the
+;;; rounding and the traps follow the run-time MXCSR, which SBCL changes at run
+;;; time (with-float-traps-masked).  Upstream QBE assumes masked exceptions and
+;;; a fixed environment.  Where SBCL's environment holds -- in a `lisp`
 ;;; function, or anywhere on the amd64_sbcl target (its SysV functions run
-;;; under SBCL's MXCSR too), float arithmetic, int<->float conversions and
-;;; float compares are left to run time.  `cast` is an exact bit
-;;; reinterpretation and still folds, as do integer operations.  Other
-;;; targets fold as upstream.
-(defun float-fold-off-p (fn)
-  (or (lisp-target-p) (lisp-fn-p fn)))
+;;; under SBCL's MXCSR too) -- two things differ from upstream:
+;;;   - no float folding (opfold, qbcl #31).  Stock SBCL's float VOPs never
+;;;     fold: addss/divss/ucomiss run at run time, so the trap
+;;;     (FLOATING-POINT-OVERFLOW, DIVISION-BY-ZERO, INVALID) and the rounding
+;;;     follow the run-time MXCSR.  SBCL's IR1 has already folded every
+;;;     constant float operation that does not trap, so what reaches qbe-cl
+;;;     with constant arguments is mostly the trapping ones, e.g. (* 1f30
+;;;     1f30).  Float arithmetic, int<->float conversions and float compares
+;;;     are left to run time.  `cast` is an exact bit reinterpretation and
+;;;     still folds, as do integer operations.
+;;;   - an instruction that can raise a float exception is pinned
+;;;     (pinned-ins, fptrap-ins-p, qbcl #37 D22), so it runs only where the
+;;;     source runs it.  GVN merging two branches' copies at their dominator,
+;;;     GCM's schedule-early / loop hoisting, or if-conversion would run it on
+;;;     a path stock SBCL never runs it on -- e.g. a CVTSS2SD of a fixnum's
+;;;     high dword (a signalling NaN) ahead of the type test that keeps it to
+;;;     floats.  Pinned the same way as an integer div/rem: kept in its block,
+;;;     never CSE'd, but dropped when unused (canelim).
+;;; Other targets fold and move float instructions as upstream.
+(defun sbcl-float-env-p (fn)
+  "Does SBCL's float environment hold in FN (see above): on amd64_sbcl, or in a
+`lisp` function?"
+  (or (lisp-target-p) (and fn (lisp-fn-p fn))))
 
 (defun float-op-p (op cls)
   "Does OP of class CLS compute on floats (and so trap or round)?"
@@ -415,7 +431,7 @@
 (defun opfold (op cls cl cr fn)
   "fold.c opfold: fold OP to a con Ref, or NIL if non-foldable."
   (cond
-    ((and (float-op-p op cls) (float-fold-off-p fn)) nil)
+    ((and (float-op-p op cls) (sbcl-float-env-p fn)) nil)
     ((member cls '(:w :l))
      (multiple-value-bind (ok x typ sym symt) (foldint op (eq cls :l) cl cr)
        (when ok
@@ -465,25 +481,13 @@ divide-by-zero, inexact), the int<->float and float<->float conversions
 (cvtsi2s*, cvtts*2si, cvtss2sd, cvtsd2ss: invalid, overflow, underflow,
 inexact; the unsigned forms are sequences around the same instructions) and
 the float compares (ucomiss/ucomisd: invalid on a signalling NaN).  Not
-`cast` (a bit move), float `neg` (an xor), copies, loads or stores."
+`cast` (a bit move), float `neg` (an xor), copies, loads or stores.  Pinned
+where SBCL's float environment holds (sbcl-float-env-p)."
   (let ((op (ins-op i)))
     (or (flt-cmp-p op)
         (member op '(:exts :truncd :stosi :stoui :dtosi :dtoui
                      :swtof :uwtof :sltof :ultof))
         (and (member op '(:add :sub :mul :div)) (member (ins-cls i) '(:s :d))))))
-
-(defun fptrap-pinned-p (fn)
-  "Not upstream (qbcl #37 D22): are I's that can raise a float exception pinned
-in FN?  On amd64_sbcl, or in a `lisp` function (as float-fold-off-p): SBCL runs
-with the invalid, overflow and divide-by-zero traps enabled and changes MXCSR
-at run time (with-float-traps-masked), so such an instruction may run only
-where the source runs it.  GVN merging two branches' copies at their dominator,
-GCM's schedule-early / loop hoisting, or if-conversion would run it on a path
-stock SBCL never runs it on -- e.g. a CVTSS2SD of a fixnum's high dword (a
-signalling NaN) ahead of the type test that keeps it to floats.  Pinned the
-same way as an integer div/rem: kept in its block, never CSE'd, but dropped
-when unused (canelim).  Other targets keep upstream's code motion."
-  (or (lisp-target-p) (and fn (lisp-fn-p fn))))
 
 (defun pinned-ins (i fn)
   "gcm.c pinned(): optab pinned flag OR an integer div/rem.  (Not upstream,
@@ -492,9 +496,9 @@ pseudo-atomic; sunk past pa_end, the object would be visible only as its
 untagged address, which the GC does not take as a root -- GCM had sunk it past
 a second allocation's slow path, which can collect.)  Not upstream either
 (qbcl #37 D22): on amd64_sbcl, an instruction that can raise a float
-exception (fptrap-ins-p, fptrap-pinned-p)."
+exception (fptrap-ins-p, sbcl-float-env-p)."
   (or (op-pinned (ins-op i)) (isdivwl i)
-      (and (fptrap-ins-p i) (fptrap-pinned-p fn))))
+      (and (fptrap-ins-p i) (sbcl-float-env-p fn))))
 
 ;;; gvn.c assoccon: reassociate `(x op c2) op c1` into `x op (c1 fold c2)` for
 ;;; an associative integer op (sub normalized to add), folding the two constants.

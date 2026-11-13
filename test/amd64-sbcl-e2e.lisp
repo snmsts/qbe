@@ -2599,7 +2599,7 @@ int trap_tests(void) {
                  (uiop:quit 1)))))))
 
 ;;; Float operations on constants that must stay instructions on amd64_sbcl
-;;; (gvn's float-fold-off-p, qbcl #31): (function mnemonic).
+;;; (gvn's sbcl-float-env-p, qbcl #31): (function mnemonic).
 (defparameter *unfolded-float-ops*
   '(("fdivc" "divss") ("fcastdiv" "divss") ("dcastadd" "addsd")
     ("fcastlt" "ucomiss") ("dtoic" "cvttsd2si")))
