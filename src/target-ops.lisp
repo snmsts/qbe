@@ -272,7 +272,8 @@ register)."
 ;;; The abi1 of every register target calls lisp-conv-check first (amd64-abi,
 ;;; amd64-winabi, arm64-abi, rv64-abi), so a function that uses what the
 ;;; target cannot lower is refused with an error naming it, never lowered as
-;;; something else.  (wasm.lisp has no abi1 and does not call it.)
+;;; something else.  wasm.lisp has no abi1: wa-emit-module calls it on every
+;;; function first, under its name-only *wasm-target* (qbcl #38 P4).
 
 (defparameter *lisp-only-ops*
   '(:lispval :lispcount :lispargc :lispsetval :lispsetcount

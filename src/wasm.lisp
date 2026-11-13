@@ -978,8 +978,22 @@ as i32 under memory64, so the portable spelling is our own function."
   (format s "~Cbr~C0~%~Cend_loop~%~Cend_block~%~Cend_function~%"
           #\Tab #\Tab #\Tab #\Tab #\Tab))
 
+;;; Not upstream (qbcl #38 P4, SBCL-EXTENSIONS.md "Refusals").  The register
+;;; targets refuse SBCL's extensions in their abi1 (lisp-conv-check,
+;;; target-ops.lisp); wasm has neither an abi1 nor a target record, so it
+;;; compiled a `lisp function` as a plain function and stopped on a `call
+;;; lisp` or a declared op with an internal name (a type error from the
+;;; signature pre-scan, `unsupported op RTHREAD`).  A record holding only the
+;;; name lets the same check run here, on every function before anything else
+;;; reads the module, so the refusals name the IL construct as elsewhere.
+(defparameter *wasm-target* (make-target :name "wasm64")
+  "wasm's name for the checks it shares with the register targets
+(lisp-conv-check); no other slot is set or read.")
+
 (defun wa-emit-module (module &optional (stream nil))
   "Emit MODULE as LLVM wasm64 assembly; returns the string when STREAM is NIL."
+  (let ((*target* *wasm-target*))
+    (dolist (fn (module-funcs module)) (lisp-conv-check fn)))
   (let ((s (or stream (make-string-output-stream)))
         (sigs (wa-scan-signatures module))
         (defined (mapcar #'fn-name (module-funcs module))))
