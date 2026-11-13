@@ -460,6 +460,10 @@ correctly — a verified, complete backend.**
 - The QBE IL specification: https://c9x.me/compile/doc/il.html
 - The QBE source (oracle and specification): `git://c9x.me/qbe.git`
 - Braun et al., "Simple and Efficient SSA Construction" (the basis of QBE's SSA)
+- [`SBCL-EXTENSIONS.md`](SBCL-EXTENSIONS.md): what qbe-cl adds beyond upstream
+  for SBCL (the `amd64_sbcl` target, declared target ops, Lisp objects, the
+  float-trap rules, debug reports), why, and where. The milestone log above
+  predates most of it.
 
 ---
 

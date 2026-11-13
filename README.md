@@ -81,7 +81,12 @@ mismatch) that a checked-signature stack machine cannot express.
 There is also an **`amd64_sbcl` target** (`src/amd64-sbcl.lisp`, no upstream
 counterpart). It is `amd64_sysv` plus SBCL's x86-64 Lisp-to-Lisp calling
 convention, and it exists to let qbe-cl generate code for SBCL
-([qbcl](https://github.com/snmsts/qbcl)). It is opt-in per definition and per
+([qbcl](https://github.com/snmsts/qbcl)). Everything added for SBCL -- this
+target, and the target-agnostic mechanisms beside it (declared target ops,
+Lisp objects and `gcroots`, the float-trap rules, `ctx` marks and the
+encoder's reports) -- is catalogued in
+[`SBCL-EXTENSIONS.md`](SBCL-EXTENSIONS.md): what each is, why SBCL needs it,
+where it lives and which tests guard it. It is opt-in per definition and per
 call site:
 - `lisp function l $f(...)` defines a function with the Lisp convention.
 - `call lisp $f(...)` calls one.
@@ -160,7 +165,9 @@ such a field with `enc-abs32` and records a pseudo-fixup with
 `test/amd64-sbcl-abs.lisp` checks every form against `as`, bytes and
 relocations both.
 
-This covers fixed arguments only; `&more` is not done yet. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
+`&more` arguments (qbcl #17): `%ctx =l moreargs N` in the start block of a
+`lisp` function with N fixed arguments; the prologue moves the arguments past
+the N-th below the frame, argument N+i at `[%ctx-8i]`. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
 checks that the encoded bytes of every function in the e2e module match
 what `as` makes of the text emitter's output, and that the encoder's fixups
 are `as`'s relocations.
@@ -295,6 +302,10 @@ src/
   arm64.lisp arm64-abi.lisp             ; AArch64 register model, AAPCS64/Apple
   arm64-isel.lisp arm64-emit.lisp       ;   selection, asm output
   arm64-encode.lisp arm64-targ.lisp     ;   machine code, target instances
+  target-ops.lisp                       ; declared target ops, abi1 refusals (not upstream)
+  gcroots.lisp dbglive.lisp             ; Lisp objects; debug points (not upstream)
+  amd64-sbcl.lisp amd64-sbcl-ops.lisp   ; amd64_sbcl: SBCL's Lisp convention (not upstream)
+  amd64-ops.lisp                        ; umulh/smulh on every amd64 target (not upstream)
   driver.lisp
 test/
   corpus/  minic/                       ; QBE test/*.ssa + minic-generated IL (MIT)
@@ -303,7 +314,8 @@ test/
 ```
 
 Longer notes: [`DESIGN.md`](DESIGN.md) for the overall design and milestone
-history, [`src/AMD64-WIN-PORT.md`](src/AMD64-WIN-PORT.md) for the Win64 port
+history, [`SBCL-EXTENSIONS.md`](SBCL-EXTENSIONS.md) for what was added for
+SBCL and why, [`src/AMD64-WIN-PORT.md`](src/AMD64-WIN-PORT.md) for the Win64 port
 (correspondence table with `amd64/winabi.c`, pitfalls, open items).
 
 ## Known gaps
