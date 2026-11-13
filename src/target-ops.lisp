@@ -267,3 +267,48 @@ register)."
     (or (null d)
         (and (boundp '*target*)
              (member (target-name *target*) (target-op-targets d) :test #'string=)))))
+
+;;; ------------------------------------------------------------- refusals
+;;; The abi1 of every register target calls lisp-conv-check first (amd64-abi,
+;;; amd64-winabi, arm64-abi, rv64-abi), so a function that uses what the
+;;; target cannot lower is refused with an error naming it, never lowered as
+;;; something else.  (wasm.lisp has no abi1 and does not call it.)
+
+(defparameter *lisp-only-ops*
+  '(:lispval :lispcount :lispargc :lispsetval :lispsetcount
+    :lispmvstart :lispsetreg :lispretasm
+    :blkaddr :nlxstart :nlxcount :moreargs :asmval)
+  "Ops that only amd64_sbcl's abi1 understands (amd64-sbcl.lisp).")
+
+(defun target-op-check (fn)
+  "Refuse a declared target op or terminator (target-ops.lisp) on a target
+that does not accept it, naming it."
+  (flet ((refuse (name targets)
+           (error "qbe: `~a` is not available on target ~a (only ~{~a~^, ~}) (~a)"
+                  name (target-name *target*) targets (fn-name fn))))
+    (dolist (b (fn-blocks fn))
+      (dolist (i (blk-ins b))
+        (unless (target-op-allowed-p (ins-op i))
+          (let ((d (target-op (ins-op i))))
+            (refuse (target-op-il-name d) (target-op-targets d)))))
+      (unless (target-jump-allowed-p (blk-jmp-type b))
+        (let ((d (target-jump (blk-jmp-type b))))
+          (refuse (target-jump-il-name d) (target-jump-targets d)))))))
+
+(defparameter *lisp-call-marks* '(:lisp :lisp-tail :lisp-mv :lisp-push :lisp-push-mv)
+  "The arg1 marks of an unlowered `call lisp` (parse.lisp; lowered in amd64-sbcl.lisp).")
+
+(defun lisp-conv-check (fn)
+  "A `lisp` function or call is only meaningful on amd64_sbcl (amd64-sbcl.lisp);
+refuse it elsewhere instead of lowering it as SysV.  Declared target ops are
+checked first, against their own targets (target-op-check)."
+  (target-op-check fn)
+  (unless (lisp-target-p)
+    (when (or (lisp-fn-p fn)
+              (some (lambda (b) (some (lambda (i) (or (and (eq (ins-op i) :call)
+                                                           (member (ins-arg1 i) *lisp-call-marks*))
+                                                      (member (ins-op i) *lisp-only-ops*)))
+                                      (blk-ins b)))
+                    (fn-blocks fn)))
+      (error "qbe: `lisp` calling convention needs the amd64_sbcl target (~a)"
+             (fn-name fn)))))
