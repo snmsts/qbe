@@ -74,6 +74,11 @@
   ;; Likewise (qbcl #11 S2) a non-tail Lisp call marked `ctx N` (parse.lisp
   ;; call-ctx) reports its return address as (:offset n :symbol nil :kind
   ;; :call-return :addend N); amd64_sbcl only (amd64-encode.lisp enc-call).
+  (lisp-conv nil)      ; not upstream: does this target implement SBCL's Lisp
+                       ; calling convention (`lisp function`, `call lisp`, the
+                       ; lisp* ops; amd64-sbcl.lisp)?  Read through
+                       ; lisp-target-p; the other targets refuse them
+                       ; (lisp-conv-check).  amd64_sbcl only.
   (abs-cons nil)       ; not upstream (qbcl fasl step 3): does this target take
                        ; `abs $name` constants (ir.lisp con)?  Its isel keeps
                        ; them as 4-byte immediate/displacement fields and its
@@ -142,10 +147,10 @@ platform's rule would be a silent miscompile."
   (and (<= (tg-fpr0) id) (< id (+ (tg-fpr0) (tg-nfpr)))))
 
 (defun lisp-target-p ()
-  "Not upstream: is the current target amd64_sbcl, the one with SBCL's Lisp
-convention (amd64-sbcl.lisp)?  NIL when no target is bound (the mid-end tests).
-Read by gvn too, so defined here."
-  (and (boundp '*target*) (string= (target-name *target*) "amd64_sbcl")))
+  "Not upstream: does the current target implement SBCL's Lisp convention
+(target-lisp-conv; amd64_sbcl, amd64-sbcl.lisp)?  NIL when no target is bound
+(the mid-end tests).  Read by gvn too, so defined here."
+  (and (boundp '*target*) (target-lisp-conv *target*) t))
 
 ;;; KWIDE (Kl/Kd occupy 8 bytes) is target-independent; it is defined once in
 ;;; gvn.lisp (cls-code variant) and used across the mid-end and backend.

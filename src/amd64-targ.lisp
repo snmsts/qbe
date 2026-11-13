@@ -124,6 +124,8 @@
    :argregs #'sbcl-argregs
    :memargs #'amd64-memargs
    :cansel t
+   ;; `lisp function`, `call lisp` and the lisp* ops (amd64-sbcl.lisp)
+   :lisp-conv t
    ;; `abs $name` (qbcl fasl step 3): SBCL's :abs32 fixups
    :abs-cons t)
   "amd64 SysV + SBCL's Lisp calling convention (not upstream QBE).")
