@@ -54,7 +54,7 @@ echo "=== qbe-cl CI: $OS ==="
 # is an x86_64 Windows cc (AMD64_CC); the textual half of each runs anywhere.
 PURE="run ssa gvn gcm dom live spill coalesce isel simplcfg promote loadopt \
       depth abi winabi winabi-smoke amd64-win amd64-apple arm64-isel arm64-abi \
-      arm64-rega arm64-win arm64-elf rv64 target-ops gcroots"
+      arm64-rega arm64-win arm64-elf rv64 target-ops sbcl-refusals gcroots"
 
 case "$OS" in
   linux)

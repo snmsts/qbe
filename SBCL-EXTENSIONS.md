@@ -98,15 +98,20 @@ would first be lowered:
 
 | Extension | Refused by | Where |
 |---|---|---|
-| `lisp function`, `call lisp`, Lisp-only ops | `lisp-conv-check` (not `amd64_sbcl`) | abi1 of amd64_sysv/apple, amd64_win, arm64*, rv64 |
-| a declared target op / jump on another target | `target-op-check` (its `:targets`) | the same abi1s |
+| `lisp function`, `call lisp`, Lisp-only ops | `lisp-conv-check` (not `amd64_sbcl`) | abi1 of amd64_sysv/apple, amd64_win, arm64*, rv64; `wa-emit-module` (wasm) |
+| a declared target op / jump on another target | `target-op-check` (its `:targets`) | the same places |
 | `abs $name` | `check-abs-cons` (`target-abs-cons` nil) | isel of amd64 (non-sbcl), arm64, rv64; wasm |
 | class `o` | `gcr-has-o-p` | arm64 and rv64 pipelines |
 
 `lisp-conv-check` and `target-op-check` are in `src/target-ops.lisp`;
-`check-abs-cons` is in `src/target.lisp`. wasm (`src/wasm.lisp`) has no abi1:
-it refuses `abs` and ops it does not know, but compiles a `lisp function` as an
-ordinary function (an open item, qbcl #38).
+`check-abs-cons` is in `src/target.lisp`. wasm (`src/wasm.lisp`) has no abi1
+and no target record: `wa-emit-module` runs `lisp-conv-check` on every function
+first, under `*wasm-target*`, a record that holds only the name `wasm64`
+(qbcl #38 P4; before, wasm compiled a `lisp function` as an ordinary function
+and stopped on the rest with internal names). `test/sbcl-refusals.lisp` checks
+that every target but `amd64_sbcl` refuses each form of `lisp function` and
+`call lisp`, each Lisp-only op and each op declared for `amd64_sbcl` only, with
+these messages.
 
 ## 2. Catalogue
 
@@ -156,7 +161,9 @@ which no upstream convention has: rega reserves such a register again before
 the call's argument copies).
 Tests: sbcl-e2e (results, count, CF, R12/R13 kept, stack arguments, values
 live across calls, recursion, `env`, C call from Lisp, rbp-chain walk),
-sbcl-encode. Scope: syntax parses everywhere; lowered on amd64_sbcl only.
+sbcl-encode, sbcl-refusals (every other target, wasm included, refuses
+`lisp function`, `lisp framearea`, and `call lisp` plain, `ctx`, `tail`,
+`pushed`). Scope: syntax parses everywhere; lowered on amd64_sbcl only.
 
 **A3. Values and the argument count.**
 What: `%v =l lispval %r, 1|2` (RSI/RDX), `%n =l lispcount %r` (RCX) read a
@@ -174,7 +181,8 @@ Where: `src/ops.lisp` (optab rows, aliases); `src/amd64-sbcl.lisp`
 `be-emit-call`, `be-emit-epilogue`; `src/amd64-encode.lisp` `enc-call`,
 `enc-epilogue`. These ops are pinned: abi1 finds them by position.
 Tests: sbcl-e2e (three values, CF for constant and run-time counts, the
-incoming count). Scope: amd64_sbcl only (refused elsewhere, `*lisp-only-ops*`).
+incoming count), sbcl-refusals (each Lisp-only op refused on every other
+target). Scope: amd64_sbcl only (refused elsewhere, `*lisp-only-ops*`).
 
 **A4. Unknown values (qbcl #14).**
 What: `%s =l lispmvstart %call` makes the call receive unknown values: SBCL's
@@ -300,7 +308,8 @@ Where: `src/target-ops.lisp`; users in `src/ops.lisp` `op-name`,
 `src/parse.lisp`, `src/print.lisp`, `src/gvn.lisp`, `src/gcm.lisp` `canelim`,
 `src/load.lisp`, `target-op-check` (in `src/target-ops.lisp`), `src/amd64-isel.lisp`
 `sel-target-op`, `src/rega.lisp`, `src/amd64-emit.lisp` `be-emitins`,
-`src/amd64-encode.lisp` `enc-ins`. Tests: target-ops, sbcl-e2e, amd64-mulh.
+`src/amd64-encode.lisp` `enc-ins`. Tests: target-ops, sbcl-e2e, amd64-mulh,
+sbcl-refusals.
 Scope: the mechanism is target-agnostic; isel/emit/encode support is amd64
 only (other targets can only refuse declared ops so far).
 
@@ -326,7 +335,8 @@ R12; a SysV function that enters Lisp from C (as `call_into_lisp` does) must
 set and restore them; stack switching and scrubbing need rsp.
 Where: `src/amd64-sbcl-ops.lisp`. Tests: sbcl-e2e (thread-base loads/stores,
 entering Lisp from C in IL, a call on another stack), target-ops (refused on
-other targets). Scope: amd64_sbcl only.
+other targets), sbcl-refusals (each refused on every other target, naming it).
+Scope: amd64_sbcl only.
 
 **B4. `umulh` / `smulh` (qbcl #20).**
 What: the high half of the unsigned / signed full product.
