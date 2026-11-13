@@ -521,7 +521,7 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
       (:hlt (format s "~Cud2~%" #\Tab) t)
       (:ret0 (be-emit-epilogue e (blk-jmp-arg b)) t)
       ;; :nlx (after a blkaddr) goes on to s1 only; s2 is the jump-in entry
-      ((:jmp :nlx) (cond ((not (eq (blk-s1 b) (blk-link b)))
+      ((:jmp :nlx) (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
                           (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
                          (t nil)))
       (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) (n 1))
@@ -533,13 +533,13 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
            ;; amd64_winabi_emitfn additionally always takes the swapped form for
            ;; a float comparison (`|| c >= NCmpI`): the negated float condition
            ;; is not the complement, since unordered makes both false.
-           (if (or (eq (blk-link b) (blk-s2 b))
+           (if (or (eq (blk-fallthrough b) (blk-s2 b))
                    (and (tg-windows) (>= c +ncmpi+)))
                (progn (rotatef (blk-s1 b) (blk-s2 b)) (setf n 0))
                (setf n 1))
            (format s "~Cj~a ~abb~d~%" #\Tab (aref (aref *cc-suffix* c) n) l
                    (+ id0 (blk-id (blk-s2 b))))
-           (cond ((not (eq (blk-s1 b) (blk-link b)))
+           (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
                   (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
                  (t nil)))))))
 
@@ -601,6 +601,10 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
                (incf (es-nclob e))))
     (let ((lbl nil) (l (tg-asloc)) (entries (nlx-targets fn)) (*emit-id0* id0))
       (loop for b = (fn-start fn) then (blk-link b) while b do
+        ;; not upstream (qbcl #11 S5): the gap a layout segment asks for, as
+        ;; the encoder leaves it (one-byte NOPs); the block before jumps
+        (let ((gap (blk-segment-gap b)))
+          (when (plusp gap) (format stream ".skip ~d, 0x90~%" gap)))
         (when (or lbl (> (length (blk-preds b)) 1) (member b entries))
           ;; amd64_winabi_emitfn has no loop-header alignment; only the SysV
           ;; emitter pads a block that a back edge reaches.

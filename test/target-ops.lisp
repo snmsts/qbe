@@ -511,5 +511,73 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
            (equal (sort (block-names seg) #'string<) (sort (block-names ctl) #'string<)))
     (format t "~&layout without a boundary: ~s~%layout with one:          ~s~%" (block-names ctl) (block-names seg))))
 
+;;; 7. gaps before layout segments (qbcl #11 S5): a :boundary op with a :gap
+;;;    makes the encoder leave that many bytes free before its segment.
+;;;    `testgap` asks for *TEST-GAP* bytes; `testgapctl` is the same boundary
+;;;    without :gap (the control).  Both report their offset as :test-at.
+(defvar *test-gap* 0)
+(define-target-op :test-gap
+  :il-name "testgap" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
+  :boundary t
+  :gap (lambda (i) (declare (ignore i)) *test-gap*)
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore i)) (enc-note-fixup e (here e) nil :test-at nil)))
+(define-target-op :test-gap-ctl
+  :il-name "testgapctl" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
+  :boundary t
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore i)) (enc-note-fixup e (here e) nil :test-at nil)))
+
+(defun encode-text (text)
+  "TEXT's one function through the backend and the encoder: (values bytes fixups)."
+  (let ((*target* *amd64-sbcl-target*))
+    (multiple-value-bind (code syms fixups) (enc-fn (through-backend text))
+      (declare (ignore syms))
+      (values code fixups))))
+
+(defun fixup-at (kind fixups)
+  (let ((f (find kind fixups :key (lambda (f) (getf f :kind))))) (and f (getf f :offset))))
+
+;;; @m falls through into the segment @e, and @s branches there: with a gap,
+;;; @m must jump, and the branch spans the gap.
+(let* ((fmt "function l $f(l %a) {
+@s
+	%c =w ceql %a, 0
+	jnz %c, @e, @m
+@m
+	%b =l call $g(l %a)
+	jmp @e
+@e
+	~a
+	%r =l add %a, 3
+	ret %r
+}")
+       (ctl (multiple-value-list (encode-text (format nil fmt "testgapctl"))))
+       (g0 (let ((*test-gap* 0)) (multiple-value-list (encode-text (format nil fmt "testgap")))))
+       (n 200)
+       (g (let ((*test-gap* n)) (multiple-value-list (encode-text (format nil fmt "testgap"))))))
+  (destructuring-bind (cb cf) ctl
+    (destructuring-bind (gb gf) g
+      (let ((cm (fixup-at :test-at cf)) (gm (fixup-at :test-at gf)) (gs (fixup-at :segment-gap gf)))
+        (check "a gap of 0 encodes as the boundary without :gap (bytes)" (equalp (first g0) cb))
+        (check "a gap of 0 encodes as the boundary without :gap (reports)" (equal (second g0) cf))
+        (check (format nil "the gap is reported: ~s" gs)
+               (and gs (eql n (getf (find :segment-gap gf :key (lambda (f) (getf f :kind))) :addend))))
+        (when (and gs cm gm)
+          (check (format nil "the segment starts right after the gap (~d, gap at ~d)" gm gs) (= gm (+ gs n)))
+          (check "the gap holds one-byte NOPs" (every (lambda (b) (= b #x90)) (subseq gb gs (+ gs n))))
+          (check "the segment's code is the control's" (equalp (subseq gb gm) (subseq cb cm)))
+          ;; the block before the gap jumps over it (jmp rel32 to the segment)
+          (check (format nil "the code before the gap ends in a jmp to the segment: ~s" (coerce (subseq gb (- gs 5) gs) 'list))
+                 (and (= (aref gb (- gs 5)) #xe9)
+                      (= (logior (aref gb (- gs 4)) (ash (aref gb (- gs 3)) 8) (ash (aref gb (- gs 2)) 16)
+                                 (ash (aref gb (- gs 1)) 24))
+                         n)))
+          ;; the control falls through: no jmp; the branch grew to rel32
+          (check (format nil "the code before the segment is the control's plus the jmp and a longer jcc (~d vs ~d)" gs cm)
+                 (= gs (+ cm 5 4)))
+          (format t "~&gap: control ~d bytes (segment at ~d), gap ~d: ~d bytes (gap at ~d, segment at ~d)~%"
+                  (length cb) cm n (length gb) gs gm))))))
+
 (format t "~&target-ops: ~:[~d failed~;all passed~]~%" (zerop *fails*) *fails*)
 (uiop:quit (if (zerop *fails*) 0 1))

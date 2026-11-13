@@ -9,7 +9,11 @@
 ;;;; names it in IL terms, never compile it as something else:
 ;;;;   - the Lisp convention and the Lisp-only ops: lisp-conv-check's
 ;;;;     "`lisp` calling convention needs the amd64_sbcl target (NAME)";
-;;;;   - a declared op: target-op-check's "`op` is not available on target T".
+;;;;   - a declared op: target-op-check's "`op` is not available on target T";
+;;;;   - a gap before a layout segment (a :boundary op's :gap, qbcl #11 S5),
+;;;;     on an op declared for every target: target-op-check's "`op` leaves a
+;;;;     gap before its layout segment, which target T does not implement"
+;;;;     on every target but amd64's, whose emitter and encoder implement it.
 ;;;; The targets: amd64_sysv / apple / win, arm64_apple / elf / win, rv64 (the
 ;;;; abi1 of each calls lisp-conv-check) and wasm (wa-emit-module calls it).
 ;;;; Controls: the same Lisp-convention IL and `thread` compile on amd64_sbcl,
@@ -106,6 +110,31 @@
           (note (and msg (search want msg))
                 (format nil "~a on ~a: ~:[compiled~;~:*refused, but not clearly: ~a~]" name (car tg) msg))))
       (format t "~&  ~a~%" name))))
+
+;;; A gap before a layout segment (qbcl #11 S5, a :boundary op's :gap) is
+;;; implemented by the amd64 emitter and encoder only.  The op here is declared
+;;; for every target, so the refusal is about the gap, not the op.
+(format t "~&--- a gap before a layout segment~%")
+(register-target-op :test-any-gap
+  :il-name "testanygap" :targets (cons "amd64_sbcl" (mapcar #'car *targets*))
+  :result nil :args '() :effect :writes-state :boundary t
+  :gap (lambda (i) (declare (ignore i)) 8)
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore e i))))
+(let ((text (format nil "export function l $f(l %x) {~%@s~%	jmp @e~%@e~%	testanygap~%	ret %x~%}~%")))
+  (dolist (tg *targets*)
+    (unless (member (car tg) '("amd64_sysv" "amd64_apple" "amd64_win") :test #'string=)
+      (let ((msg (emit-error text (cdr tg)))
+            (want (format nil "`testanygap` leaves a gap before its layout segment, which target ~a does not implement (f)" (car tg))))
+        (note (and msg (search want msg))
+              (format nil "testanygap on ~a: ~:[compiled~;~:*refused, but not clearly: ~a~]" (car tg) msg)))))
+  ;; controls: the amd64 targets implement it
+  (dolist (tg (cons (cons "amd64_sbcl" #'sbcl-emit)
+                    (remove-if-not (lambda (tg) (member (car tg) '("amd64_sysv" "amd64_apple" "amd64_win") :test #'string=))
+                                   *targets*)))
+    (let ((msg (emit-error text (cdr tg))))
+      (note (null msg) (format nil "testanygap on ~a (control): ~a" (car tg) msg))))
+  (format t "~&  testanygap~%"))
 
 ;;; control: a declared op on amd64_sbcl
 (let ((msg (emit-error (format nil (second (first *op-cases*))) #'sbcl-emit)))

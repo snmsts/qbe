@@ -58,7 +58,8 @@ dbg-final-live   debug points: which recorded temps are still live
 spill            8-byte slots for single floats in lisp functions; xargs in regs
 rega             dbg-rega-note (locations); a dead non-removable target op kept;
                  edge-move blocks at the end of their predecessor's segment
-emit / encode    Lisp prologue/epilogue, call sequences; the encoder's reports
+emit / encode    Lisp prologue/epilogue, call sequences; the encoder's reports;
+                 the gap a :boundary op's :gap asks for before its segment
 ```
 
 **Reports.** The amd64 encoder (`enc-fn`, `src/amd64-encode.lisp`) returns
@@ -75,6 +76,7 @@ emitter writes none of them; only the encoder reports them.
 | `:call-return` | the call's return address | `call lisp ... ctx N` (not tail) | `N` |
 | `:debug-live` | a debug point | a `ctx N` mark on a Lisp call, a `:ctx` target op, or a float instruction | `(namespace N ((name location)...))` |
 | `:debug-start` | the op's address | a target op declared `:ctx :start`, marked | `(N ((name slot)...) ((name reason)...))` |
+| `:segment-gap` | the gap's first byte | a `:boundary` op whose `:gap` asks for N > 0 bytes (E7) | `N` |
 
 **The `ctx N` mark** (`ins-ctx`, `src/ir.lisp`) is the one hook behind four of
 these. It is an integer the producer gives meaning to (qbcl: an index into its
@@ -102,6 +104,7 @@ would first be lowered:
 |---|---|---|
 | `lisp function`, `call lisp`, Lisp-only ops | `lisp-conv-check` (not `amd64_sbcl`) | abi1 of amd64_sysv/apple, amd64_win, arm64*, rv64; `wa-emit-module` (wasm) |
 | a declared target op / jump on another target | `target-op-check` (its `:targets`) | the same places |
+| a target op with a `:gap` (E7) | `target-op-check` (`target-segment-gaps` nil) | the same places but the amd64 targets' abi1 |
 | `abs $name` | `check-abs-cons` (`target-abs-cons` nil) | isel of amd64 (non-sbcl), arm64, rv64; wasm |
 | class `o` | `gcr-has-o-p` | arm64 and rv64 pipelines |
 
@@ -113,7 +116,8 @@ first, under `*wasm-target*`, a record that holds only the name `wasm64`
 and stopped on the rest with internal names). `test/sbcl-refusals.lisp` checks
 that every target but `amd64_sbcl` refuses each form of `lisp function` and
 `call lisp`, each Lisp-only op and each op declared for `amd64_sbcl` only, with
-these messages.
+these messages; and that every target but the amd64 ones refuses a `:gap` op
+declared for all of them.
 
 ## 2. Catalogue
 
@@ -301,7 +305,7 @@ gvn and gcm read, and gcm's `canelim`, loadopt, isel's dead code elimination
 and rega read the effect itself), `:commutes`, `:needs-frame` (keeps an rbp frame),
 `:fixed-regs` / `:clobbers` / `:lower` (operands pinned to registers, lowered
 the way div is), `:isel` (the op selects itself), `:list-args` (B2), `:ctx`
-(E4/E5), `:boundary` (E6), `:emit`, `:encode`. `register-target-op` is an ordinary function, so
+(E4/E5), `:boundary` (E6), `:gap` (E7), `:emit`, `:encode`. `register-target-op` is an ordinary function, so
 code outside qbe-cl declares ops too (qbcl's own: error traps, allocation,
 pseudo-atomic, generic arithmetic, write barriers).
 Why: SBCL needs many small machine-level ops; adding each by hand touched about
@@ -526,6 +530,40 @@ Tests: target-ops (6: simplcfg keeps the block, the edge block ends the
 loop's segment; controls without the property). Scope: the passes are
 target-agnostic (arm64 and rv64 share simplcfg and rega); a target op is
 declared for the targets that accept it.
+
+**E7. Gaps before layout segments: `:gap` (qbcl #11 S5).**
+What: a `:boundary` op (E6) may also be declared with `:gap`, a function of
+the instruction giving a number of bytes N >= 0. The encoder leaves N bytes
+free right before the segment the op starts: the segment's code is encoded
+N bytes further on, as if other code stood there, so jumps into and out of
+the segment span the gap (and are relaxed with it), and the block before the
+segment never falls through into it (a `jmp` is written instead). The gap is
+one-byte NOPs, reported as a `:segment-gap` pseudo-fixup (offset of its first
+byte, addend N). What goes into the gap is the client's business. N = 0
+encodes exactly as the op without `:gap` (no report, the fall-through kept).
+Why: SBCL puts the code of all the functions of a code object first and one
+*elsewhere* section after it, holding each function's error and slow-path
+code in function order (stock `generate-code`, codegen.lisp); sb-di finds a
+pc's debug function by that order (`compiled-debug-fun-from-pc`: once a pc
+is past the first debug function's elsewhere pc, it searches the elsewhere
+pcs). qbcl encodes each function of a code object separately; to interleave
+them that way, function i's elsewhere segment must be encoded at the
+distance from its main code it will have in the object (the other functions'
+main code and the elsewhere code before its own). qbcl computes the gap,
+re-encodes until the sizes are stable, and copies the two parts of each
+function to their places.
+Where: `src/target-ops.lisp` (`:gap`, `blk-segment-gap`, `blk-fallthrough`,
+the refusal in `target-op-check`); `src/target.lisp` (`segment-gaps`, set on
+the four amd64 targets in `src/amd64-targ.lisp`); `src/amd64-encode.lisp`
+`enc-fn`, `plan-term`, the `:gap` item in `relax-items` / `emit-items`;
+`src/amd64-emit.lisp` `be-emit-fn` (`.skip N, 0x90`), `be-emit-jmp`.
+Tests: target-ops (7: a gap of 0 encodes as the control; the gap, its report,
+the jump over it, the segment's code unchanged), amd64-sbcl-encode (two
+functions with gaps of 0, 3 and 300 bytes, byte-exact against `as` on the
+text emitter's `.skip`), sbcl-refusals (an op with a `:gap` declared for
+every target: refused on arm64*, rv64 and wasm, accepted on the amd64 ones).
+Scope: the property and its meaning are target-agnostic; the amd64 emitter
+and encoder implement it; the other targets refuse it until they do.
 
 ### F. Loading qbe-cl into SBCL itself
 

@@ -29,7 +29,8 @@
    :retregs #'amd64-retregs
    :argregs #'amd64-argregs
    :memargs #'amd64-memargs
-   :cansel t)
+   :cansel t
+   :segment-gaps t)             ; not upstream (qbcl #11 S5): blk-segment-gap
   "The amd64 System V target (QBE T_amd64_sysv).")
 
 ;;; QBE T_amd64_apple.  The ABI *is* SysV -- Apple's x86-64 ABI adopts it
@@ -61,6 +62,7 @@
    :argregs #'amd64-argregs
    :memargs #'amd64-memargs
    :cansel t
+   :segment-gaps t              ; not upstream (qbcl #11 S5): blk-segment-gap
    :objfmt :macho)
   "The amd64 Apple target (QBE T_amd64_apple).")
 
@@ -96,6 +98,7 @@
    :memargs #'amd64-memargs
    :cansel t
    :vararg-abi :gpr             ; the four argument registers, in shadow space
+   :segment-gaps t              ; not upstream (qbcl #11 S5): blk-segment-gap
    :objfmt :coff)
   "The amd64 Windows target (QBE T_amd64_win).")
 
@@ -127,7 +130,9 @@
    ;; `lisp function`, `call lisp` and the lisp* ops (amd64-sbcl.lisp)
    :lisp-conv t
    ;; `abs $name` (qbcl fasl step 3): SBCL's :abs32 fixups
-   :abs-cons t)
+   :abs-cons t
+   ;; gaps before layout segments (qbcl #11 S5, target-ops.lisp)
+   :segment-gaps t)
   "amd64 SysV + SBCL's Lisp calling convention (not upstream QBE).")
 
 ;;; Default the active target to amd64 SysV so passes invoked directly (the

@@ -845,11 +845,12 @@ not through enc-copy, which would pick the shorter movl."
 ;;; (short, 2 B) and grow to near only when the displacement overflows int8, so
 ;;; the result matches `as`'s jump relaxation byte-for-byte.
 (defstruct (item (:conc-name it-))
-  kind                 ; :bytes :label :align :jmp :jcc :lea
+  kind                 ; :bytes :label :align :jmp :jcc :lea :gap
   bytes fix            ; :bytes -> octet vector + local fixup plists
   id                   ; :label -> block id
   target nib           ; :jmp/:jcc/:lea -> target block id (+ jcc opcode low nibble,
                        ;   or :lea's destination register number)
+                       ; :gap -> its size, fixed (not upstream, qbcl #11 S5)
   (size 0) (off 0))
 
 (defun chunk-item (es thunk)
@@ -904,7 +905,7 @@ not through enc-copy, which would pick the shorter movl."
     (:hlt  (values (list (make-item :kind :bytes :bytes #(#x0f #x0b))) t))
     (:ret0 (values (list (chunk-item es (lambda (e) (enc-epilogue e es (blk-jmp-arg b))))) t))
     ((:jmp :nlx)                        ; :nlx: s2 is only an analysis edge
-     (if (eq (blk-s1 b) (blk-link b))
+     (if (eq (blk-s1 b) (blk-fallthrough b))
          (values nil nil)
          (values (list (make-item :kind :jmp :target (blk-id (blk-s1 b)))) t)))
     (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) s1 s2 n)
@@ -913,12 +914,12 @@ not through enc-copy, which would pick the shorter movl."
              (return-from plan-term
                (values (list (make-item :kind :bytes :bytes (target-jump-bytes d))) t))))
          (unless c (error "enc: unhandled jump ~s" (blk-jmp-type b)))
-         (if (eq (blk-link b) (blk-s2 b))
+         (if (eq (blk-fallthrough b) (blk-s2 b))
              (setf s1 (blk-s2 b) s2 (blk-s1 b) n 0)     ; rotatef: fallthrough is s2
              (setf s1 (blk-s1 b) s2 (blk-s2 b) n 1))
          (let* ((nib (cc-nibble (aref (aref *cc-suffix* c) n)))
                 (jcc (make-item :kind :jcc :nib nib :target (blk-id s2))))
-           (if (eq s1 (blk-link b))
+           (if (eq s1 (blk-fallthrough b))
                (values (list jcc) nil)
                (values (list jcc (make-item :kind :jmp :target (blk-id s1))) t)))))))
 
@@ -927,6 +928,7 @@ not through enc-copy, which would pick the shorter movl."
   (dolist (it items)
     (setf (it-size it) (ecase (it-kind it)
                          (:bytes (length (it-bytes it)))
+                         (:gap (it-target it))
                          ((:label :align) 0)
                          (:lea 7)                     ; REX.W 8D modrm disp32
                          ((:jmp :jcc) 2))))          ; optimistic short
@@ -954,6 +956,11 @@ not through enc-copy, which would pick the shorter movl."
       (ecase (it-kind it)
         (:label)
         (:align (emit-nop-fill e (it-size it)))
+        ;; a gap before a layout segment (qbcl #11 S5): one-byte NOPs, the
+        ;; client's to fill; reported where it starts
+        (:gap (push (list :offset (here e) :symbol nil :kind :segment-gap :addend (it-size it))
+                    (enc-fixups e))
+              (dotimes (k (it-size it)) (e8 e #x90)))
         (:bytes (let ((base (here e)))
                   (loop for b across (it-bytes it) do (e8 e b))
                   (dolist (fx (it-fix it))
@@ -1032,6 +1039,11 @@ not through enc-copy, which would pick the shorter movl."
     ;; additionally gets a `.p2align 4`.  (Mirrors be-emit-fn's label placement.)
     (loop with entries = (nlx-targets fn)
           for b = (fn-start fn) then (blk-link b) while b do
+      ;; not upstream (qbcl #11 S5): the gap a layout segment asks for
+      ;; (blk-segment-gap), before the block's alignment and label; the block
+      ;; before it jumps (blk-fallthrough), so LBL is set
+      (let ((gap (blk-segment-gap b)))
+        (when (plusp gap) (push (make-item :kind :gap :target gap) items)))
       (when (and (or lbl (> (length (blk-preds b)) 1) (member b entries))
                  (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
         (push (make-item :kind :align) items))

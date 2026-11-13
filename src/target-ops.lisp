@@ -78,7 +78,20 @@
   ;; go at the end of their predecessor's segment instead of the function's
   ;; end (BLK-BOUNDARY-P).  A function without such an op is laid out as
   ;; upstream does.
-  boundary)
+  boundary
+  ;; not upstream (qbcl #11 S5): NIL, or a function of the instruction giving
+  ;; a number of bytes N >= 0.  On a :boundary op only.  The encoder leaves N
+  ;; bytes free right before the segment the op starts, at the address the
+  ;; segment would otherwise have: the segment's code is encoded N bytes
+  ;; further on, jumps into and out of it span the gap, and the code before
+  ;; it never falls through into it (a jump is written instead).  What fills
+  ;; the gap is the client's business (another function's code, placed there
+  ;; when the client lays out its own object); the encoder writes one-byte
+  ;; NOPs and reports the gap as a (:offset n :symbol nil :kind :segment-gap
+  ;; :addend N) pseudo-fixup.  N = 0 encodes exactly as an op without the
+  ;; property.  BLK-SEGMENT-GAP reads it; a target without segment-gaps
+  ;; refuses the op (target-op-check).
+  gap)
 
 (defvar *target-ops* (make-hash-table :test 'eq)
   "op keyword -> target-op, for every declared target op.")
@@ -95,6 +108,29 @@ predecessor's segment (ra-edge-blocks).  A segment runs from one boundary
 block (or the function's first block) up to the next."
   (some (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-boundary d))))
         (blk-ins b)))
+
+(defun ins-gap-op (i)
+  "The declaration of I's op if it asks for a gap before its segment."
+  (let ((d (target-op (ins-op i)))) (and d (target-op-gap d) d)))
+
+(defun blk-segment-gap (b)
+  "Not upstream (qbcl #11 S5): the bytes to leave free before block B, the
+start of a layout segment whose :boundary op has a :gap (0 for any other
+block).  See the target-op struct's GAP slot."
+  (let ((i (find-if #'ins-gap-op (blk-ins b))))
+    (if i
+        (let ((n (funcall (target-op-gap (ins-gap-op i)) i)))
+          (unless (typep n '(integer 0))
+            (error "qbe: `~a` asks for a gap of ~s bytes" (target-op-il-name (ins-gap-op i)) n))
+          n)
+        0)))
+
+(defun blk-fallthrough (b)
+  "The block B's code may fall through into: the next one in layout order,
+unless a gap comes before it (not upstream, qbcl #11 S5: blk-segment-gap),
+when B's emitter writes a jump instead.  NIL: no such block."
+  (let ((n (blk-link b)))
+    (and n (zerop (blk-segment-gap n)) n)))
 
 (defun target-op-argcls (result args)
   "optab argcls0/argcls1 vectors (indexed :w :l :s :d) for a declaration.
@@ -125,12 +161,14 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 (defun register-target-op (op &key il-name targets result args list-args
                                    (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
-                                   isel emit encode ctx boundary)
+                                   isel emit encode ctx boundary gap)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
   (unless (member ctx '(nil :before :after :start))
     (error "qbe: target op ~s: :ctx ~s is not :before, :after or :start" op ctx))
+  (when (and gap (not (and boundary (functionp gap))))
+    (error "qbe: target op ~s: :gap needs :boundary t and a function" op))
   (when (and (eq ctx :start) (or result args))
     (error "qbe: target op ~s: a :ctx :start op takes no arguments and has no result" op))
   (unless (and (stringp il-name) targets (or lower (and emit encode)))
@@ -169,7 +207,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :needs-frame needs-frame :fixed-regs fixed-regs
                         :clobbers clobbers :lower lower :isel isel
                         :emit emit :encode encode :ctx ctx
-                        :boundary (and boundary t)))
+                        :boundary (and boundary t) :gap gap))
   op)
 
 (defmacro define-target-op (op &body options)
@@ -184,14 +222,15 @@ An op whose selection needs more than that gives :isel, a function of the
 instruction and the function that emits what isel should produce.
 :ctx :before, :after or :start lets the IL mark the op `ctx N` (a debug
 point, dbglive.lisp).  :boundary t makes the op a layout segment's start
-(BLK-BOUNDARY-P).
-Every option is data (unevaluated) except :emit, :encode and :isel, which are code;
+(BLK-BOUNDARY-P); :gap, a function of the instruction, the bytes to leave
+free before that segment (BLK-SEGMENT-GAP).
+Every option is data (unevaluated) except :emit, :encode, :isel and :gap, which are code;
 register names in :fixed-regs and :clobbers are constants, read at
 registration."
   `(register-target-op ,op
                        ,@(loop for (k v) on options by #'cddr
                                collect k
-                               collect (if (member k '(:emit :encode :isel)) v `',v))))
+                               collect (if (member k '(:emit :encode :isel :gap)) v `',v))))
 
 (defun target-op-list-args-p (op)
   "True if OP is a declared target op whose IL writes its arguments as a list."
@@ -302,7 +341,8 @@ register)."
 
 (defun target-op-check (fn)
   "Refuse a declared target op or terminator (target-ops.lisp) on a target
-that does not accept it, naming it."
+that does not accept it, naming it; and an op with a :gap on a target whose
+emitter and encoder do not implement gaps (target-segment-gaps)."
   (flet ((refuse (name targets)
            (error "qbe: `~a` is not available on target ~a (only ~{~a~^, ~}) (~a)"
                   name (target-name *target*) targets (fn-name fn))))
@@ -310,7 +350,12 @@ that does not accept it, naming it."
       (dolist (i (blk-ins b))
         (unless (target-op-allowed-p (ins-op i))
           (let ((d (target-op (ins-op i))))
-            (refuse (target-op-il-name d) (target-op-targets d)))))
+            (refuse (target-op-il-name d) (target-op-targets d))))
+        ;; not upstream (qbcl #11 S5): a gap before a layout segment is
+        ;; implemented by the amd64 emitter and encoder only
+        (when (and (ins-gap-op i) (not (target-segment-gaps *target*)))
+          (error "qbe: `~a` leaves a gap before its layout segment, which target ~a does not implement (~a)"
+                 (target-op-il-name (ins-gap-op i)) (target-name *target*) (fn-name fn))))
       (unless (target-jump-allowed-p (blk-jmp-type b))
         (let ((d (target-jump (blk-jmp-type b))))
           (refuse (target-jump-il-name d) (target-jump-targets d)))))))

@@ -95,8 +95,54 @@ and its relocations as a second value."
         when (/= (aref a k) (aref b k)) do (return k)
         finally (return (if (= (length a) (length b)) nil (list (length a) (length b))))))
 
+;;; Gaps before layout segments (qbcl #11 S5): `testgap` is a :boundary op
+;;; asking for *TEST-GAP* bytes (target-ops.lisp :gap).  The encoder's gap and
+;;; the text emitter's `.skip` must give the same bytes, with the code before
+;;; the gap jumping over it and the branches across it relaxed alike.
+(defvar *test-gap* 0)
+(define-target-op :test-gap
+  :il-name "testgap" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
+  :boundary t
+  :gap (lambda (i) (declare (ignore i)) *test-gap*)
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore e i))))
+
+(defparameter *gap-module* "export lisp function l $gapf(l %a) {
+@s
+	%c =w ceql %a, 0
+	jnz %c, @e, @m
+@m
+	%b =l call lisp $g(l %a)
+	jmp @e
+@e
+	testgap
+	%r =l add %a, 3
+	ret %r
+}
+export lisp function l $gapl(l %n) {
+@s
+	jmp @h
+@h
+	%i =l phi @s %n, @l %j
+	%j =l sub %i, 1
+	%c =w csltl %j, 0
+	jnz %c, @x, @l
+@l
+	jmp @h
+@x
+	testgap
+	%z =l call lisp $g(l %j)
+	jmp @h
+}
+")
+
 (let ((*target* *amd64-sbcl-target*) (pass 0) (fails '()))
-  (dolist (fn (module-funcs (parse-string (sbcl-e2e-module-text))))
+  (dolist (item (append (mapcar #'list (module-funcs (parse-string (sbcl-e2e-module-text))))
+                        ;; each gap function with a gap of 0, of 3 and of 300 bytes
+                        (loop for gap in '(0 3 300)
+                              append (mapcar (lambda (fn) (list fn gap))
+                                             (module-funcs (parse-string *gap-module*))))))
+    (destructuring-bind (fn &optional (*test-gap* 0)) item
     (handler-case
         (progn
           (be-backend-pipeline fn)
@@ -110,9 +156,9 @@ and its relocations as a second value."
                                    (fn-name fn) (our-relocs fixups) trel)
                            fails))
                     (t (incf pass)
-                       (format t "~&  ok   ~a (~d bytes, ~d relocations)~%"
-                               (fn-name fn) (length eb) (length trel)))))))
-      (error (c) (push (format nil "~a ERR ~a" (fn-name fn) c) fails))))
+                       (format t "~&  ok   ~a~@[ (gap ~d)~] (~d bytes, ~d relocations)~%"
+                               (fn-name fn) (and (cdr item) *test-gap*) (length eb) (length trel)))))))
+      (error (c) (push (format nil "~a ERR ~a" (fn-name fn) c) fails)))))
   (format t "~&~a  (~d pass, ~d fail)~%"
           (if (null fails) "=== amd64_sbcl: ALL BYTE-EXACT vs as (and relocations) ===" "=== SOME DIFFER ===")
           pass (length fails))

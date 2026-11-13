@@ -84,6 +84,11 @@
                        ; them as 4-byte immediate/displacement fields and its
                        ; encoder records an :abs32 fixup for each; a target
                        ; without it refuses them in isel (check-abs-cons)
+  (segment-gaps nil)   ; not upstream (qbcl #11 S5): do this target's emitter
+                       ; and encoder leave the gap a :gap target op asks for
+                       ; before its layout segment (target-ops.lisp,
+                       ; blk-segment-gap)?  amd64 only; the others refuse such
+                       ; an op (target-op-check)
   litsec)              ; arm64 emitfin: read-only literal sections by log2 size-4
 
 ;;; The active target.  Bound (usually let-bound per compile) by the driver.
