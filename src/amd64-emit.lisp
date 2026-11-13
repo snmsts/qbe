@@ -400,7 +400,7 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
   (let ((a0 (ins-arg0 i)))
     ;; Lisp call: only now hand the callee its frame (amd64-sbcl.lisp) -- the
     ;; allocator may have put rbp-relative reloads anywhere before this point.
-    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+    (when (lisp-call-ins-p i)
       (es-out e "~Cmovq %~a, %rbp~%" #\Tab (regtoa +lisp-newfp-reg+ +slong+)))
     (cond
       ((con-p a0)
@@ -422,7 +422,7 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
     ;; below the values it put on the stack and RBX at RSP-before-the-frame;
     ;; reset RSP there, as SBCL's single-value callers do (default-unknown-
     ;; values, x86-64/call.lisp).  Without it each such call leaks stack.
-    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+    (when (lisp-call-ins-p i)
       (if (lisp-mask-mvrecv-p (call-ref-val (ins-arg1 i)))
           ;; an unknown-values call (qbcl #14): SBCL's receive-unknown-values
           ;; (x86-64/call.lisp, not tls-based-mv-return) -- one value (CF

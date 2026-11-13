@@ -101,6 +101,13 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 
 (defun lisp-mask-cf (mask) (logand (ash mask -8) 3))
 
+(defun lisp-call-ins-p (i)
+  "Is I a lowered Lisp call: a `call` whose RCall mask has the Lisp bit?  (A
+jump-in entry's pseudo-call has it too; the emitters return early for that one,
+nlx-entry-call-p.)"
+  (and (eq (ins-op i) :call) (call-ref-p (ins-arg1 i))
+       (lisp-mask-p (call-ref-val (ins-arg1 i)))))
+
 ;;; An SBCL assembly-routine call (qbcl #23, generic arithmetic): a plain
 ;;; `call *DISP(%r12)` through the routine's NIL-relative indirection cell, as
 ;;; SBCL's VOPs do (assembly/x86-64/support.lisp invoke-asm-routine).  Unlike a

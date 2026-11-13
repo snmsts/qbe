@@ -748,7 +748,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
     (return-from enc-call))
   (let ((a0 (ins-arg0 i)))
     ;; a Lisp call hands the callee its frame only now (be-emit-call)
-    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+    (when (lisp-call-ins-p i)
       (rr-hw e #x89 (hwid +lisp-newfp-reg+) (hwid +rbp+) 1))      ; movq %r11, %rbp
     (cond
       ((con-p a0)
@@ -773,7 +773,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       (loop for byte across *mv-receive-bytes* do (e8 e byte))
       (return-from enc-call))
     ;; cmovcq %rbx, %rsp after a Lisp call (be-emit-call): REX.W 0F 42 /r
-    (when (and (call-ref-p (ins-arg1 i)) (lisp-mask-p (call-ref-val (ins-arg1 i))))
+    (when (lisp-call-ins-p i)
       (let ((reg (hwid +rsp+)) (rm (hwid +rbx+)))
         (maybe-rex e 1 (ash reg -3) 0 (ash rm -3))
         (e8 e #x0f) (e8 e #x42) (e8 e (modrm 3 (logand reg 7) (logand rm 7)))))))
