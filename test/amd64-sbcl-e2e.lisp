@@ -2907,6 +2907,97 @@ export lisp function l $dp1(l %x, l %y) {
         (progn (format t "FAIL debug points: ctx accepted on getfp~%") (uiop:quit 1))
         (format t "ok   debug points: ctx refused on an op not declared with :ctx~%"))))
 
+;;; Start points (qbcl #11, src/dbglive.lisp): a target op declared :ctx
+;;; :start and marked reports the temps whose value is in one frame slot from
+;;; the op to the function's end (an IL temp defined once whose value has a
+;;; spill slot), as a :debug-start pseudo-fixup, and the other temps live
+;;; there with the reason.  Encoded only.  In $ds1: %a and %x are live across
+;;; the call (slots); %e is gvn's copy of %a (reported at %a's slot under its
+;;; own name); %v is defined twice (:versions); %f is live there but not
+;;; across the call (:no-slot); %c becomes a constant (:gone).  In $ds2 the op
+;;; is not in the start block, so nothing is reported (:not-start).
+(qbe::register-target-op :dbgstart :il-name "dbgstart" :targets '("amd64_sbcl") :result nil
+  :args '() :effect :writes-state :ctx :start
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore e i))))
+
+(defparameter *debug-start-module* "
+export lisp function l $ds1(l %x, l %y, l %f) {
+@start
+  %a =l add %x, 1
+  %e =l add %x, 1
+  %v =l copy %y
+  %c =l copy 5
+  dbgstart ctx 0
+  %b =l call lisp %f(l %a) ctx 1
+  %v =l add %v, %b
+  %r =l add %v, %a
+  %r =l add %r, %x
+  %r =l add %r, %e
+  %r =l add %r, %c
+  ret %r
+}
+export lisp function l $ds2(l %x, l %f) {
+@start
+  %a =l add %x, 1
+  jnz %x, @b2, @end
+@b2
+  dbgstart ctx 0
+  %b =l call lisp %f(l %a) ctx 1
+  %t =l add %b, %a
+  ret %t
+@end
+  ret %a
+}
+")
+
+(defun check-debug-start ()
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*))
+    (qbe::reset-stash)
+    (flet ((fail (fmt &rest args)
+             (format t "FAIL debug start: ~?~%" fmt args) (uiop:quit 1)))
+      (dolist (fn (qbe::module-funcs (qbe:parse-string *debug-start-module*)))
+        (let ((name (qbe::fn-name fn)))
+          (qbe::be-backend-pipeline fn)
+          (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+            (declare (ignore code syms))
+            (let* ((pts (remove :debug-start fixups :key (lambda (f) (getf f :kind)) :test-not #'eq))
+                   (f (first pts))
+                   (entries (second (getf f :addend)))
+                   (skipped (third (getf f :addend))))
+              (unless (and (= (length pts) 1) (eql (first (getf f :addend)) 0))
+                (fail "~a: ~d start reports ~s" name (length pts) pts))
+              (cond
+                ((string= name "ds1")
+                 (unless (equal (sort (mapcar #'first entries) #'string<) '("a" "e" "x"))
+                   (fail "ds1 reports ~s" entries))
+                 (dolist (e entries)
+                   (unless (eq (first (second e)) :frame) (fail "ds1: ~a at ~s, not a frame slot" (first e) (second e))))
+                 (unless (equal (second (assoc "a" entries :test #'string=)) (second (assoc "e" entries :test #'string=)))
+                   (fail "ds1: e not at a's slot: ~s" entries))
+                 (unless (equal (sort (mapcar (lambda (x) (list (subseq (first x) 0 (or (position #\. (first x)) (length (first x))))
+                                                                (second x)))
+                                              skipped)
+                                      #'string< :key #'first)
+                                '(("c" :gone) ("f" :no-slot) ("v" :versions)))
+                   (fail "ds1 skipped ~s" skipped))
+                 ;; the call's own report still lists every live value
+                 (let ((live (find 1 (remove :debug-live fixups :key (lambda (f) (getf f :kind)) :test-not #'eq)
+                                   :key (lambda (f) (second (getf f :addend))))))
+                   (unless live (fail "ds1: no :debug-live report at the call"))))
+                (t
+                 (unless (and (null entries) skipped (every (lambda (x) (eq (second x) :not-start)) skipped))
+                   (fail "ds2 reports ~s, skipped ~s" entries skipped))))
+              (format t "ok   debug start: ~a (~s; skipped ~s)~%" name entries skipped))))))
+    ;; refused: a :ctx :start op with arguments
+    (if (ignore-errors (qbe::register-target-op :dbgstartbad :il-name "dbgstartbad" :targets '("amd64_sbcl")
+                                                 :result nil :args '(:l) :ctx :start
+                                                 :emit (lambda (i e) (declare (ignore i e)))
+                                                 :encode (lambda (e i) (declare (ignore e i))))
+                       t)
+        (progn (format t "FAIL debug start: a :ctx :start op with an argument accepted~%") (uiop:quit 1))
+        (format t "ok   debug start: a :ctx :start op with an argument refused~%"))))
+
 (defun count-substr (needle hay)
   (loop with start = 0 for p = (search needle hay :start2 start)
         while p count t do (setf start (1+ p))))
@@ -2916,6 +3007,7 @@ export lisp function l $dp1(l %x, l %y) {
   (check-contexts)
   (check-call-returns)
   (check-debug-points)
+  (check-debug-start)
   (check-spill-slots)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname (merge-pathnames "sbcl-e2e-lisp.s" (uiop:temporary-directory))) asm))

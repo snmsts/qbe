@@ -500,6 +500,9 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
              (loop
                (let ((tp (car (lx-peek l))))
                  (when (member tp '(:nl :eof :rbrace)) (return)))
+               ;; not upstream (qbcl #11): an op without arguments marked
+               ;; `ctx N` (a :ctx :start target op, dbglive.lisp)
+               (when (and (null acc) (word= (lx-peek l) "ctx")) (return))
                (push (parse-ref) acc)
                (if (eq (car (lx-peek l)) :comma) (lx-pop l) (return)))
              (setf acc (nreverse acc))

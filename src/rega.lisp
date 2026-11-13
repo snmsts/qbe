@@ -254,19 +254,32 @@ the run's first index (rega.c dopm)."
   "Not upstream (qbcl #11 S3, dbglive.lisp step 3): if ORIG, the instruction
 ra-doblk is at, is a debug point of KIND, record where each of its values is
 there, CUR being the register map at that point: the value's spill slot if it
-has one, else its register; a value in neither is left out."
+has one, else its register; a value in neither is left out.  At a start
+point (dbglive.lisp), only the values of temps the IL defines once that have
+a slot; the other recorded temps go to its skipped list with the reason."
   (when (and (fn-dbg *ra-fn*) (ins-ctx orig))
     (let ((p (gethash (dbg-key orig) (fn-dbg *ra-fn*))))
       (when (and p (eq (dbg-point-kind p) kind))
         (incf (dbg-point-nrega p))
-        (setf (dbg-point-locs p)
-              (loop for (tm . r) in (dbg-point-pairs p)
-                    for s = (tmp-slot r)
-                    for loc = (if (/= s -1)
-                                  (make-slot-ref s)
-                                  (let ((reg (ra-rfind cur (tmp-id r))))
-                                    (and (/= reg -1) (tid-ref reg *ra-fn*))))
-                    when loc collect (list tm r loc)))))))
+        (if (dbg-point-start p)
+            (let ((locs '()) (skipped '()))
+              (dolist (tm (dbg-point-temps p))
+                (let ((pair (assoc tm (dbg-point-pairs p))))
+                  (cond ((eq (dbg-point-start p) :bad) (push (list tm :not-start) skipped))
+                        ((null pair) (push (list tm :gone) skipped))
+                        ((not (member tm (dbg-point-single p))) (push (list tm :versions) skipped))
+                        ((= (tmp-slot (cdr pair)) -1) (push (list tm :no-slot) skipped))
+                        (t (push (list tm (cdr pair) (make-slot-ref (tmp-slot (cdr pair)))) locs)))))
+              (setf (dbg-point-locs p) (nreverse locs)
+                    (dbg-point-skipped p) (nreverse skipped)))
+            (setf (dbg-point-locs p)
+                  (loop for (tm . r) in (dbg-point-pairs p)
+                        for s = (tmp-slot r)
+                        for loc = (if (/= s -1)
+                                      (make-slot-ref s)
+                                      (let ((reg (ra-rfind cur (tmp-id r))))
+                                        (and (/= reg -1) (tid-ref reg *ra-fn*))))
+                        when loc collect (list tm r loc))))))))
 
 (defun ra-doblk (b cur)
   "Allocate registers within block B (rega.c doblk).  Returns the new blk-ins."

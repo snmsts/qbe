@@ -66,7 +66,10 @@
   ;; debug point is (dbglive.lisp): :before -- the state as the op starts (a
   ;; trap); :after -- right after the call its isel lowers it to (an
   ;; assembly-routine call: the isel function moves the mark onto that
-  ;; `call`).  NIL: no mark.
+  ;; `call`).  :start -- the function's start point (a debug fun's start in
+  ;; qbcl): an op in the start block, before which the temps qbe-cl reports
+  ;; there have been stored to the one slot each keeps for the rest of the
+  ;; function (dbglive.lisp, "start points").  NIL: no mark.
   ctx)
 
 (defvar *target-ops* (make-hash-table :test 'eq)
@@ -109,8 +112,10 @@ setthread (:l :e :e :e) (:x :e :e :e)."
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
-  (unless (member ctx '(nil :before :after))
-    (error "qbe: target op ~s: :ctx ~s is not :before or :after" op ctx))
+  (unless (member ctx '(nil :before :after :start))
+    (error "qbe: target op ~s: :ctx ~s is not :before, :after or :start" op ctx))
+  (when (and (eq ctx :start) (or result args))
+    (error "qbe: target op ~s: a :ctx :start op takes no arguments and has no result" op))
   (unless (and (stringp il-name) targets (or lower (and emit encode)))
     (error "qbe: target op ~s needs :il-name, :targets, and :emit and :encode (or :lower)" op))
   (flet ((regnum (r) (if (symbolp r) (symbol-value r) r)))
@@ -159,8 +164,8 @@ gives :fixed-regs ((:arg0 . +rax+) (:result . +rdx+)), :clobbers (+rax+) and
 :lower, the isel-internal op isel puts in its place (then no :emit/:encode).
 An op whose selection needs more than that gives :isel, a function of the
 instruction and the function that emits what isel should produce.
-:ctx :before or :after lets the IL mark the op `ctx N` (a debug point,
-dbglive.lisp).
+:ctx :before, :after or :start lets the IL mark the op `ctx N` (a debug
+point, dbglive.lisp).
 Every option is data (unevaluated) except :emit, :encode and :isel, which are code;
 register names in :fixed-regs and :clobbers are constants, read at
 registration."

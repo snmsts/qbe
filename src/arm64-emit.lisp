@@ -484,8 +484,10 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
   (when (gcr-has-o-p fn) (error "qbe: class o is not supported on arm64 yet: ~a" (fn-name fn)))
   (funcall (target-abi0 *target*) fn)
   (fill-cfg fn) (fill-use fn) (promote fn) (fill-use fn)
-  (ssa fn) (fill-use fn)
-  (dbg-snapshot fn)   ; not upstream (qbcl #11 S3): debug points, dbglive.lisp
+  ;; not upstream (qbcl #11): the temps before SSA, for dbg-snapshot
+  (let ((n0 (fn-ntmp fn)))
+    (ssa fn) (fill-use fn)
+    (dbg-snapshot fn n0))   ; not upstream (qbcl #11 S3): debug points, dbglive.lisp
   (fill-alias fn) (loadopt fn) (fill-use fn) (fill-alias fn) (coalesce fn)
   (fill-use fn) (fill-dom fn)
   (gvn fn) (fill-cfg fn) (simplcfg fn)

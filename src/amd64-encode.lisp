@@ -324,16 +324,27 @@ or NIL if C names something else."
 ;;; writes it ((:gpr cls n), (:xmm cls n), (:frame cls disp fp)).  A point
 ;;; whose mark is on more than one instruction is not reported.  Like
 ;;; :ins-context it is no relocation: a consumer that does not know it drops it.
+;;; A start point (dbglive.lisp) is reported where its op is, as
+;;;   (:offset pc :symbol nil :kind :debug-start
+;;;    :addend (mark ((name location) ...) ((name reason) ...)))
+;;; each NAME's value being at its LOCATION (a frame slot) at every pc from PC
+;;; to the function's end; the second list has the temps live there that are
+;;; not, with dbglive.lisp's reason.
 (defun enc-note-dbg (e i kind)
   (let* ((fn (es-fn (enc-es e)))
          (p (and (fn-dbg fn) (ins-ctx i) (gethash (dbg-key i) (fn-dbg fn)))))
     (when (and p (eq (dbg-point-kind p) kind) (dbg-point-reportable-p p))
-      (let ((key (dbg-key i)))
-        (push (list :offset (here e) :symbol nil :kind :debug-live
-                    :addend (list (car key) (cdr key)
-                                  (loop for (tm r loc) in (dbg-point-locs p)
-                                        collect (list (tmp-name tm)
-                                                      (ctx-operand loc (tmp-cls r) (enc-es e))))))
+      (let ((key (dbg-key i))
+            (entries (loop for (tm r loc) in (dbg-point-locs p)
+                           collect (list (tmp-name tm)
+                                         (ctx-operand loc (tmp-cls r) (enc-es e))))))
+        (push (if (dbg-point-start p)
+                  (list :offset (here e) :symbol nil :kind :debug-start
+                        :addend (list (cdr key) entries
+                                      (loop for (tm reason) in (dbg-point-skipped p)
+                                            collect (list (tmp-name tm) reason))))
+                  (list :offset (here e) :symbol nil :kind :debug-live
+                        :addend (list (car key) (cdr key) entries)))
               (enc-fixups e))))))
 
 (defun enc-note-ctx (e i reg-ref reg-cls rm-ref rm-cls)

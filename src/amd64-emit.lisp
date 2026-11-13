@@ -631,8 +631,10 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
   ;; not coalesced: none of those passes sees the unwinder's edges.
   (let ((nlx (some (lambda (b) (eq (blk-jmp-type b) :nlx)) (fn-blocks fn))))
     (unless nlx (promote fn)) (fill-use fn)
-    (ssa fn) (fill-use fn)
-    (dbg-snapshot fn)   ; not upstream (qbcl #11 S3): debug points, dbglive.lisp
+    ;; not upstream (qbcl #11): the temps before SSA, for dbg-snapshot
+    (let ((n0 (fn-ntmp fn)))
+      (ssa fn) (fill-use fn)
+      (dbg-snapshot fn n0))   ; not upstream (qbcl #11 S3): debug points, dbglive.lisp
     (fill-alias fn) (unless nlx (loadopt fn)) (fill-use fn) (fill-alias fn)
     (unless nlx (coalesce fn)))
   (fill-use fn) (fill-dom fn)

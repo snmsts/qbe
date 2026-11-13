@@ -43,6 +43,26 @@
 ;;;; point whose mark ended up on more than one machine instruction is not
 ;;;; reported: its locations could differ.
 ;;;;
+;;;; Start points (qbcl #11, docs/debug-info-study.md 12.6 option (ii), the
+;;;; user's decision of 2026-11-13): SBCL also has variables valid at every pc
+;;;; past a debug fun's start, without code locations or live sets (its
+;;;; environment-live ones, whose TN keeps one location for the whole
+;;;; function).  A target op declared :ctx :start and marked is the function's
+;;;; start point (qbcl: the debug fun's start).  There qbe-cl reports, instead
+;;;; of every live value, the IL temps whose value is in one stack slot at
+;;;; every pc from the op on: a temp the IL defines once (so its name has one
+;;;; version: SSA does not rename it) whose value -- the temp or what gvn
+;;;; replaced it with -- is live at the op in the final code and has a spill
+;;;; slot.  The op must be in the start block, which no edge enters: then a
+;;;; value live there was defined in that block before the op, spill stored it
+;;;; to its slot right after that definition, nothing else writes the slot,
+;;;; slots are never shared or reused, and every pc past the op in the
+;;;; function's code is reached only through the op.  The temps live there that
+;;;; do not qualify are reported with the reason: :versions (the IL defines the
+;;;; name more than once), :no-slot (the value stays in registers), :gone (gvn
+;;;; made it a constant, or it is not live at the op in the final code),
+;;;; :not-start (the op is not in an entry-less start block).
+;;;;
 ;;;; Nothing here changes the code: the passes only read.  Functions without a
 ;;;; marked instruction do none of it (fn-dbg stays NIL).
 
@@ -55,21 +75,42 @@
   (locs '())      ; step 3: (temp value-temp ref) per pair, ref a reg or slot-ref
   (nsnap 0)       ; instructions that carried the mark at each step: a mark
   (nfinal 0)      ; seen twice (an instruction duplicated) is not reported
-  (nrega 0))
+  (nrega 0)
+  ;; start points (file header): T, :bad (not in an entry-less start block)
+  ;; or NIL (not a start point); the recorded temps the IL defines once; and
+  ;; (temp reason) per recorded temp not reported
+  (start nil)
+  (single '())
+  (skipped '()))
 
 (defun dbg-kind (i)
   "The debug point kind of I, an instruction with a ctx mark (see the file header)."
   (let* ((op (ins-op i)) (d (target-op op)))
     (cond ((eq op :call) :after)
-          (d (target-op-ctx d))
+          ;; a start point is the state as the op starts
+          (d (let ((c (target-op-ctx d))) (if (eq c :start) :before c)))
           (t :before))))
 
+(defun dbg-start-op-p (i)
+  "Is I a target op declared :ctx :start (a start point, file header)?"
+  (let ((d (target-op (ins-op i)))) (and d (eq (target-op-ctx d) :start))))
+
+(defun dbg-in-start-block-p (fn key)
+  "Is the instruction marked KEY in FN's start block, which no edge enters?"
+  (let ((s (fn-start fn)))
+    (and s (null (blk-preds s))
+         (some (lambda (j) (and (ins-ctx j) (equal (dbg-key j) key))) (blk-ins s)))))
+
 (defun dbg-key (i)
-  "The key of I's debug point in fn-dbg: (namespace . mark).  A call or a
-declared target op marks a :loc point, any other instruction (a float one) a
-:float point -- before and after isel alike."
+  "The key of I's debug point in fn-dbg: (namespace . mark).  A :ctx :start
+target op marks a :start point, a call or another declared target op a :loc
+point, any other instruction (a float one) a :float point -- before and after
+isel alike."
   (let ((op (ins-op i)))
-    (cons (if (or (eq op :call) (target-op op)) :loc :float) (ins-ctx i))))
+    (cons (cond ((dbg-start-op-p i) :start)
+                ((or (eq op :call) (target-op op)) :loc)
+                (t :float))
+          (ins-ctx i))))
 
 (defun dbg-fn-marked-p (fn)
   (dolist (b (fn-blocks fn) nil)
@@ -138,10 +179,12 @@ FUN with each marked instruction, its kind and the temps live at its point
           (dolist (tid (dbg-ins-uses i)) (bs-set v tid))
           (when (eq kind :before) (funcall fun i kind v)))))))
 
-(defun dbg-snapshot (fn)
+(defun dbg-snapshot (fn &optional (n0 0))
   "Step 1 (file header): right after SSA construction (needs rpo), record the
 temps live at each marked instruction in a fresh fn-dbg; NIL there when FN
-has none."
+has none.  N0: the number of temps before SSA construction (its versions come
+after them), for start points: a temp below it with one definition is one the
+IL defines once, which SSA did not rename."
   (setf (fn-dbg fn) nil (fn-dbg-repl fn) nil)
   (when (dbg-fn-marked-p fn)
     (let ((tbl (make-hash-table :test 'equal)) (n (fn-ntmp fn)))
@@ -154,7 +197,12 @@ has none."
                     ;; (materialize-regs): every id is a temp
                     (setf (dbg-point-temps p)
                           (loop for tid from 0 below n
-                                when (bs-has v tid) collect (aref (fn-tmp fn) tid))))))
+                                when (bs-has v tid) collect (aref (fn-tmp fn) tid)))
+                    (when (dbg-start-op-p i)
+                      (setf (dbg-point-start p) (if (dbg-in-start-block-p fn (dbg-key i)) t :bad)
+                            (dbg-point-single p)
+                            (loop for tm in (dbg-point-temps p)
+                                  when (and (< (tmp-id tm) n0) (= (tmp-ndef tm) 1)) collect tm))))))
       ;; keyed by the temp itself: materialize-regs renumbers the ids
       (setf (fn-dbg fn) tbl
             (fn-dbg-repl fn) (make-hash-table :test 'eq)))))
@@ -180,6 +228,10 @@ spill: keep each point's recorded temps whose value is a temp live there."
                 (let ((p (gethash (dbg-key i) (fn-dbg fn))))
                   (when p
                     (incf (dbg-point-nfinal p))
+                    ;; a start point still in an entry-less start block
+                    (when (and (eq (dbg-point-start p) t)
+                               (not (dbg-in-start-block-p fn (dbg-key i))))
+                      (setf (dbg-point-start p) :bad))
                     (setf (dbg-point-pairs p)
                           (loop for tm in (dbg-point-temps p)
                                 for r = (dbg-resolve fn tm)
