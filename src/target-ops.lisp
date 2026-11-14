@@ -341,8 +341,9 @@ register)."
 
 (defun target-op-check (fn)
   "Refuse a declared target op or terminator (target-ops.lisp) on a target
-that does not accept it, naming it; and an op with a :gap on a target whose
-emitter and encoder do not implement gaps (target-segment-gaps)."
+that does not accept it, naming it; an op with a :gap on a target whose
+emitter and encoder do not implement gaps (target-segment-gaps); and an
+`argcheck` on a target that does not implement it (target-arg-check)."
   (flet ((refuse (name targets)
            (error "qbe: `~a` is not available on target ~a (only ~{~a~^, ~}) (~a)"
                   name (target-name *target*) targets (fn-name fn))))
@@ -358,7 +359,12 @@ emitter and encoder do not implement gaps (target-segment-gaps)."
                  (target-op-il-name (ins-gap-op i)) (target-name *target*) (fn-name fn))))
       (unless (target-jump-allowed-p (blk-jmp-type b))
         (let ((d (target-jump (blk-jmp-type b))))
-          (refuse (target-jump-il-name d) (target-jump-targets d)))))))
+          (refuse (target-jump-il-name d) (target-jump-targets d))))
+      ;; not upstream (qbcl #11, debug-info-study 17.6 option 1): the
+      ;; argument-count check on entry is implemented by amd64_sbcl only
+      (when (and (eq (blk-jmp-type b) :argcheck) (not (target-arg-check *target*)))
+        (error "qbe: `argcheck` checks the argument count before the frame is set up, which target ~a does not implement (~a)"
+               (target-name *target*) (fn-name fn))))))
 
 (defparameter *lisp-call-marks* '(:lisp :lisp-tail :lisp-mv :lisp-push :lisp-push-mv)
   "The arg1 marks of an unlowered `call lisp` (parse.lisp; lowered in amd64-sbcl.lisp).")

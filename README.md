@@ -167,7 +167,20 @@ relocations both.
 
 `&more` arguments (qbcl #17): `%ctx =l moreargs N` in the start block of a
 `lisp` function with N fixed arguments; the prologue moves the arguments past
-the N-th below the frame, argument N+i at `[%ctx-8i]`. The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
+the N-th below the frame, argument N+i at `[%ctx-8i]`.
+
+The entry's argument count (qbcl #11): `argcheck MIN, MAX, @bad, @ok` (or
+`argcheck MIN, @bad, @ok`, no upper bound) ends the start block of a `lisp`
+function. The prologue checks the count right after `popq 8(%rbp)`, before rsp
+moves and before any register is written, as SBCL's XEP does; a count outside
+MIN..MAX goes to `@bad` with the count, the arguments (registers and stack),
+the function object and rsp as the caller left them, otherwise control goes on
+to `@ok`. `@bad` is reached only that way, has no phis, holds only target ops
+without operands or result (a trap and its markers) and ends in `hlt`. The
+encoder reports where the check starts (`:arg-check`). The other targets refuse
+it.
+
+The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
 checks that the encoded bytes of every function in the e2e module match
 what `as` makes of the text emitter's output, and that the encoder's fixups
 are `as`'s relocations.
@@ -188,6 +201,8 @@ these:
 - CF for constant and run-time counts (one, several, zero)
 - jumping into a function's entry with junk in every register, and calling a
   cleanup entry that reads the unwind block above its return address
+- `argcheck` in each compare form: the right counts run on, a wrong count traps
+  with RCX, RDI/RSI/RDX, RAX, the stack arguments and rsp as the caller left them
 - a C call from Lisp code, with SysV stack alignment
 - a walk of the rbp chain through Lisp frames
 

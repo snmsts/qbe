@@ -89,6 +89,12 @@
                        ; before its layout segment (target-ops.lisp,
                        ; blk-segment-gap)?  amd64 only; the others refuse such
                        ; an op (target-op-check)
+  (arg-check nil)      ; not upstream (qbcl #11, debug-info-study 17.6 option
+                       ; 1): does this target check a `lisp` function's
+                       ; argument count on entry, before its frame is set up,
+                       ; for `argcheck` (parse.lisp; SBCL-EXTENSIONS.md A11)?
+                       ; amd64_sbcl only; the others refuse it
+                       ; (target-op-check)
   litsec)              ; arm64 emitfin: read-only literal sections by log2 size-4
 
 ;;; The active target.  Bound (usually let-bound per compile) by the driver.

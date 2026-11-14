@@ -473,6 +473,7 @@
   "amd64 SysV abi1 (B2: register + stack + struct + env + vararg).  Rewrites FN.
 On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
   (lisp-conv-check fn)
+  (when (lisp-target-p) (lisp-argcheck-entry fn))   ; not upstream (qbcl #11)
   (dolist (b (fn-blocks fn)) (setf (blk-visit b) 0))
   (let ((*abi-ral* nil) (*abi-fa* 0) (lispfn (lisp-fn-p fn)))
     ;; 1. lower parameters

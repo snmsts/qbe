@@ -423,6 +423,87 @@ export lisp function l $m4_12(l %x) {
   %r =l call lisp $more4(l %x, l 2, l 3, l 4, l 5, l 6, l 7, l 8, l 9, l 10, l 11, l 12)
   ret %r
 }
+# `argcheck` (qbcl #11, SBCL-EXTENSIONS.md A11): the argument count checked in
+# the prologue, before rsp moves; a wrong count reaches @bad with the state the
+# caller left (RCX, RDI/RSI/RDX, RAX, the stack arguments, rsp), which the
+# SIGTRAP handler of the trap driver checks.  One function per compare form:
+# exact (cmp / test, jne), a range (lea + cmp, ja; cmp, ja from 0), a minimum
+# only (test, je; cmp, jb; before the &more copy).  The bodies move the
+# arguments around first, as a translated XEP does.
+export lisp function l $ac2(l %a, l %b) {
+@start
+  argcheck 2, 2, @bad, @ok
+@ok
+  %r =l call lisp $add3(l %b, l %a, l 1)
+  ret %r
+@bad
+  testargtrap
+  hlt
+}
+export lisp function l $ac5(l %a, l %b, l %c, l %d, l %e) {
+@start
+  argcheck 5, 5, @bad, @ok
+@ok
+  %r =l call lisp $sum5(l %e, l %d, l %c, l %b, l %a)
+  ret %r
+@bad
+  testargtrap
+  hlt
+}
+export lisp function l $ac0() {
+@start
+  argcheck 0, 0, @bad, @ok
+@ok
+  ret 7
+@bad
+  testargtrap
+  hlt
+}
+export lisp function l $acr(l %a, l %b, l %c) {
+@start
+  %n =l lispargc
+  argcheck 1, 3, @bad, @ok
+@ok
+  %s =l add %n, %a
+  ret %s
+@bad
+  testargtrap
+  hlt
+}
+export lisp function l $acz(l %a, l %b) {
+@start
+  %n =l lispargc
+  argcheck 0, 2, @bad, @ok
+@ok
+  ret %n
+@bad
+  testargtrap
+  hlt
+}
+export lisp function l $acm(l %a) {
+@start
+  %n =l lispargc
+  %m =l moreargs 1
+  argcheck 1, @bad, @ok
+@ok
+  %s =l add %n, %a
+  ret %s
+@bad
+  testargtrap
+  hlt
+}
+export lisp function l $acm2(l %a, l %b) {
+@start
+  %n =l lispargc
+  %m =l moreargs 2
+  argcheck 2, @bad, @ok
+@ok
+  %r =l call lisp $add3(l %b, l %a, l %n)
+  ret %r
+@bad
+  testargtrap
+  hlt
+}
 # `call lisp pushed` (qbcl #31, SBCL's CALL-VARIABLE): N values pushed below
 # %st (value i at [%st-8(i+1)], i+2 here) become %fn's arguments in place.
 # The callee pops them: rsp must be back at %st after the call, which the
@@ -2043,6 +2124,50 @@ call_lisp:
 	popq %rbp
 	ret
 
+# long call_lisp5(void *fn, long a0, long a1, long a2, long a3, long a4, long nargs)
+# As call_lisp, with arguments 3 and 4 in the callee's frame ([newFP-16] and
+# [newFP-24]) and rsp at the last of them (qbcl #11, argcheck).
+	.globl call_lisp5
+call_lisp5:
+	pushq %rbp
+	movq %rsp, %rbp
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	subq $8, %rsp
+	movq 16(%rbp), %r10
+	movq $0x1234, %r12
+	leaq thread_block(%rip), %r13
+	movq %rdi, %rax
+	movq %rsi, %rdi
+	movq %rdx, %rsi
+	movq %rcx, %rdx
+	movq %r10, %rcx
+	shlq $1, %rcx
+	pushq %rbp
+	pushq %rbp
+	movq %rsp, %rbp
+	subq $24, %rsp
+	movq %r8, -16(%rbp)
+	movq %r9, -24(%rbp)
+	movq %rbp, lisp_entry_fp(%rip)
+	callq *%rax
+	setc %r8b
+	movzbq %r8b, %r8
+	movq %r8, last_cf(%rip)
+	movq %rcx, last_count(%rip)
+	movq %rdi, %rax
+	addq $8, %rsp
+	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	popq %rbp
+	ret
+
 # void nlx_jump(long fp, void *pc): what an unwinder's final jump does
 	.globl nlx_jump
 nlx_jump:
@@ -2420,6 +2545,8 @@ int main(void) {
 extern long call_lisp(void *fn, long a0, long a1, long a2, long nargs);
 extern long trap4(), trap4loop(), trap8();
 extern long fpgvn(), fploop(), fpsel();
+extern long call_lisp5(void *fn, long a0, long a1, long a2, long a3, long a4, long nargs);
+extern long ac2(), ac5(), ac0(), acr(), acz(), acm(), acm2();
 ~a
 static const int hw2greg[16] = { REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI,
   REG_RDI, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15 };
@@ -2500,6 +2627,70 @@ static int fptrap_tests(void) {
   signal(SIGFPE, SIG_DFL);
   return 0;
 }
+/* qbcl #11 (argcheck): at the trap of a wrong count, what the caller left:
+   RCX = 2n, RDI/RSI/RDX = arguments 0-2, RAX = the function, rsp = rbp - 24
+   (call_lisp5's), arguments 3 and 4 in their slots [rbp-16], [rbp-24]. */
+static sigjmp_buf ac_jb;
+static long ac_seen[9];
+static void on_argtrap(int sig, siginfo_t *si, void *ctx) {
+  ucontext_t *uc = ctx;
+  greg_t *g = uc->uc_mcontext.gregs;
+  unsigned char *pc = (unsigned char *)g[REG_RIP];
+  long *fp = (long *)g[REG_RBP];
+  (void)sig; (void)si;
+  ac_seen[0] = pc[-1] == 0xcc && pc[0] == argtrap_code;
+  ac_seen[1] = g[REG_RCX]; ac_seen[2] = g[REG_RDI]; ac_seen[3] = g[REG_RSI];
+  ac_seen[4] = g[REG_RDX]; ac_seen[5] = g[REG_RAX]; ac_seen[6] = g[REG_RSP] - g[REG_RBP];
+  ac_seen[7] = fp[-2]; ac_seen[8] = fp[-3];
+  siglongjmp(ac_jb, 1);
+}
+static void ac_case(const char *name, void *fn, long nargs, int want_trap, long want) {
+  const long a[5] = {101, 202, 303, 404, 505};
+  volatile int trapped = 0;
+  long r = 0;
+  memset(ac_seen, 0, sizeof ac_seen);
+  if (sigsetjmp(ac_jb, 1) == 0) r = call_lisp5(fn, a[0], a[1], a[2], a[3], a[4], nargs);
+  else trapped = 1;
+  int ok;
+  if (!want_trap) {
+    ok = !trapped && r == want;
+    printf(\"%s %s with %ld => %ld (want %ld)\\n\", ok ? \"ok  \" : \"FAIL\", name, nargs, r, want);
+  } else {
+    ok = trapped && ac_seen[0] && ac_seen[1] == 2 * nargs && ac_seen[2] == a[0] && ac_seen[3] == a[1]
+         && ac_seen[4] == a[2] && ac_seen[5] == (long)fn && ac_seen[6] == -24
+         && ac_seen[7] == a[3] && ac_seen[8] == a[4];
+    printf(\"%s %s with %ld: %s, rcx=%ld rdi=%ld rsi=%ld rdx=%ld rax=%s rsp-rbp=%ld [rbp-16]=%ld [rbp-24]=%ld\\n\",
+           ok ? \"ok  \" : \"FAIL\", name, nargs, trapped ? (ac_seen[0] ? \"trap\" : \"another trap\") : \"no trap\",
+           ac_seen[1], ac_seen[2], ac_seen[3], ac_seen[4], ac_seen[5] == (long)fn ? \"fn\" : \"WRONG\",
+           ac_seen[6], ac_seen[7], ac_seen[8]);
+  }
+  if (!ok) fails++;
+}
+static void argcheck_tests(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = on_argtrap; sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGTRAP, &sa, 0);
+  ac_case(\"ac2 (exactly 2)\", ac2, 2, 0, 202 + 2 * 101 + 3);
+  for (long n = 0; n <= 5; n++) if (n != 2) ac_case(\"ac2 (exactly 2)\", ac2, n, 1, 0);
+  ac_case(\"ac5 (exactly 5)\", ac5, 5, 0, 505 + 2 * 404 + 3 * 303 + 4 * 202 + 5 * 101);
+  ac_case(\"ac5 (exactly 5)\", ac5, 4, 1, 0);
+  ac_case(\"ac5 (exactly 5)\", ac5, 1, 1, 0);
+  ac_case(\"ac0 (none)\", ac0, 0, 0, 7);
+  ac_case(\"ac0 (none)\", ac0, 1, 1, 0);
+  ac_case(\"ac0 (none)\", ac0, 5, 1, 0);
+  for (long n = 1; n <= 3; n++) ac_case(\"acr (1 to 3)\", acr, n, 0, 2 * n + 101);
+  ac_case(\"acr (1 to 3)\", acr, 0, 1, 0);
+  ac_case(\"acr (1 to 3)\", acr, 4, 1, 0);
+  for (long n = 0; n <= 2; n++) ac_case(\"acz (0 to 2)\", acz, n, 0, 2 * n);
+  ac_case(\"acz (0 to 2)\", acz, 3, 1, 0);
+  for (long n = 1; n <= 5; n++) ac_case(\"acm (1 or more, &more)\", acm, n, 0, 2 * n + 101);
+  ac_case(\"acm (1 or more, &more)\", acm, 0, 1, 0);
+  for (long n = 2; n <= 5; n++) ac_case(\"acm2 (2 or more, &more)\", acm2, n, 0, 202 + 2 * 101 + 3 * 2 * n);
+  ac_case(\"acm2 (2 or more, &more)\", acm2, 1, 1, 0);
+  ac_case(\"acm2 (2 or more, &more)\", acm2, 0, 1, 0);
+  signal(SIGTRAP, SIG_DFL);
+}
 int trap_tests(void) {
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
@@ -2516,6 +2707,8 @@ int trap_tests(void) {
   signal(SIGTRAP, SIG_DFL);
   printf(\"-- float traps only where the source converts (qbcl #37 D22)\\n\");
   fptrap_tests();
+  printf(\"-- argcheck: the entry's argument count, checked before rsp moves (qbcl #11)\\n\");
+  argcheck_tests();
   return fails;
 }
 ")
@@ -2524,6 +2717,7 @@ int trap_tests(void) {
   "The C table of sc+offset bytes per register (test/sbcl-trap-op.lisp)."
   (with-output-to-string (s)
     (format s "static const int trap_code = ~d;~%" (qbe::test-trap-code))
+    (format s "static const int argtrap_code = ~d;~%" (qbe::test-argtrap-code))
     (format s "static const unsigned char trap_enc[16][8] = {~{~a~^, ~}};~%"
             (loop for r below 16
                   collect (format nil "{~{~d~^, ~}}" (qbe::test-trap-sc+offset-bytes r))))
@@ -2578,6 +2772,62 @@ int trap_tests(void) {
 @start
   %r =l add %n, 1 ctx 1
   ret %r
+}")
+    ;; qbcl #11 (argcheck): the shapes it needs (amd64-sbcl.lisp lisp-argcheck-entry)
+    ("argcheck in a plain function" "argcheck outside a `lisp` function"
+     "export function l $acplain(l %a) {
+@start
+  argcheck 1, 1, @bad, @ok
+@ok
+  ret %a
+@bad
+  testargtrap
+  hlt
+}")
+    ("argcheck not in the start block" "argcheck must end the start block"
+     "export lisp function l $aclate(l %a) {
+@start
+  jmp @c
+@c
+  argcheck 1, 1, @bad, @ok
+@ok
+  ret %a
+@bad
+  testargtrap
+  hlt
+}")
+    ("argcheck's @bad reached another way" "also reached another way"
+     "export lisp function l $acshared(l %a) {
+@start
+  argcheck 1, 1, @bad, @ok
+@ok
+  %c =l csltl %a, 0
+  jnz %c, @bad, @out
+@out
+  ret %a
+@bad
+  testargtrap
+  hlt
+}")
+    ("argcheck's @bad reading a value" "only target ops without operands"
+     "export lisp function l $acread(l %a) {
+@start
+  argcheck 1, 1, @bad, @ok
+@ok
+  ret %a
+@bad
+  testtrap4 (%a, %a, %a, %a)
+  hlt
+}")
+    ("argcheck's @bad going on" "must end in hlt"
+     "export lisp function l $acgoes(l %a) {
+@start
+  argcheck 1, 1, @bad, @ok
+@ok
+  ret %a
+@bad
+  testargtrap
+  jmp @ok
 }")
     ("lispsetcount for 4 values" "lispsetcount"
      "export lisp function l $four(l %n) {

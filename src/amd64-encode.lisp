@@ -904,7 +904,7 @@ not through enc-copy, which would pick the shorter movl."
   (case (blk-jmp-type b)
     (:hlt  (values (list (make-item :kind :bytes :bytes #(#x0f #x0b))) t))
     (:ret0 (values (list (chunk-item es (lambda (e) (enc-epilogue e es (blk-jmp-arg b))))) t))
-    ((:jmp :nlx)                        ; :nlx: s2 is only an analysis edge
+    ((:jmp :nlx :argcheck)              ; :nlx, :argcheck: s2 is reached otherwise
      (if (eq (blk-s1 b) (blk-fallthrough b))
          (values nil nil)
          (values (list (make-item :kind :jmp :target (blk-id (blk-s1 b)))) t)))
@@ -995,19 +995,29 @@ not through enc-copy, which would pick the shorter movl."
         (enc-rm-mem e n (rbpm o) 0 '(#x0f #x29))           ; movaps %xmmN, o(%rbp)
         (incf o 16)))))
 
-(defun enc-prologue (e es)
+(defun enc-prologue (e es &optional (part :all))
+  "PART :all, or for a Lisp function with `argcheck` (qbcl #11) :head (up to
+the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
   (let ((fn (es-fn es)))
     (unless (lisp-fn-p fn)                                ; no endbr64 in a Lisp function
       (e8 e #xf3) (e8 e #x0f) (e8 e #x1e) (e8 e #xfa))    ; endbr64 (be-emit-fn)
     (when (lisp-fn-p fn)                                  ; Lisp frame (be-emit-fn)
-      (enc-rm-mem e 0 (rbp-mem 8) 0 '(#x8f))              ; popq 8(%rbp)
-      ;; not upstream (qbcl #31, target2-study decision 7): where the Lisp
-      ;; prologue has stored the return address in the frame -- right after
-      ;; the popq, on every path (the `&more` prologue comes after it).  A
-      ;; debugger that replaces the return address (SBCL's :fun-end
-      ;; breakpoints) must start from here.  Reported as a :frame-ready
-      ;; pseudo-fixup; it writes no byte.
-      (enc-note-fixup e (here e) nil :frame-ready nil)
+      (unless (eq part :tail)
+        (enc-rm-mem e 0 (rbp-mem 8) 0 '(#x8f))            ; popq 8(%rbp)
+        ;; not upstream (qbcl #31, target2-study decision 7): where the Lisp
+        ;; prologue has stored the return address in the frame -- right after
+        ;; the popq, on every path (the `&more` prologue comes after it).  A
+        ;; debugger that replaces the return address (SBCL's :fun-end
+        ;; breakpoints) must start from here.  Reported as a :frame-ready
+        ;; pseudo-fixup; it writes no byte.
+        (enc-note-fixup e (here e) nil :frame-ready nil))
+      ;; not upstream (qbcl #11): `argcheck`'s compares, before rsp moves
+      ;; (amd64-sbcl.lisp); where they start is reported as :arg-check (a
+      ;; restart that runs the check again starts there)
+      (when (eq part :head)
+        (enc-note-fixup e (here e) nil :arg-check (fn-argcheck fn))
+        (loop for x across (lisp-argcheck-bytes (fn-argcheck fn)) do (e8 e x))
+        (return-from enc-prologue))
       (if (fn-lispmore fn)                                ; `&more` (qbcl #17): sets rsp itself
           (loop for x across (lisp-more-prologue-bytes (es-fsz es) (fn-lispmore fn)) do (e8 e x))
           (enc-rm-mem e (hwid +rsp+) (rbp-mem (- (es-fsz es))) 1 '(#x8d)))  ; leaq -fsz(%rbp), %rsp
@@ -1033,7 +1043,16 @@ not through enc-copy, which would pick the shorter movl."
                               (not (lisp-fn-p fn)))       ; a Lisp frame always has rbp
                          +rsp+ +rbp+))
     (be-framesz es)                                       ; -> es-fsz (reuse emit.c logic)
-    (push (chunk-item es (lambda (e) (enc-prologue e es))) items)
+    (let ((bad (lisp-argcheck-target fn)))
+      (if bad
+          ;; not upstream (qbcl #11): popq, the check's compares, its jump to
+          ;; @bad (relaxed with the others), the rest of the prologue
+          (multiple-value-bind (steps cc) (lisp-argcheck-plan (fn-argcheck fn))
+            (declare (ignore steps))
+            (push (chunk-item es (lambda (e) (enc-prologue e es :head))) items)
+            (when cc (push (make-item :kind :jcc :nib (cc-nibble cc) :target (blk-id bad)) items))
+            (push (chunk-item es (lambda (e) (enc-prologue e es :tail))) items))
+          (push (chunk-item es (lambda (e) (enc-prologue e es))) items)))
     ;; body, layout order.  A block gets a label when the prior block didn't fall
     ;; through into it or it has >1 preds; a loop header (some pred id >= its own)
     ;; additionally gets a `.p2align 4`.  (Mirrors be-emit-fn's label placement.)

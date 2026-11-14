@@ -45,6 +45,17 @@
             (be-emitf (format nil "int3~%~C.byte ~{~d~^, ~}" #\Tab (cdr (test-trap-bytes i))) i e))
     :encode (lambda (e i) (dolist (b (test-trap-bytes i)) (e8 e b)))))
 
+;;; qbcl #11 (argcheck, SBCL-EXTENSIONS.md A11): a test-only op standing in for
+;;; qbcl's argument-count trap, declared from outside qbe-cl the same way.
+;;; `testargtrap` takes nothing: CC, then the host SBCL's invalid-arg-count
+;;; trap kind (macros.lisp emit-error-break: that kind has no payload).
+(defun test-argtrap-code () sb-vm:invalid-arg-count-trap)
+(register-target-op :test-argtrap
+  :il-name "testargtrap" :targets '("amd64_sbcl") :result nil :args '()
+  :effect :writes-state
+  :emit (lambda (i e) (be-emitf (format nil "int3~%~C.byte ~d" #\Tab (test-argtrap-code)) i e))
+  :encode (lambda (e i) (declare (ignore i)) (e8 e #xcc) (e8 e (test-argtrap-code))))
+
 ;;; qbcl #37 D1: a test-only op standing in for qbcl's two-result routine ops
 ;;; (sbcl-ops: %DATA-VECTOR-AND-INDEX and friends), declared from outside
 ;;; qbe-cl the same way.  `%v =l tasm2 %a, %i` calls the routine whose

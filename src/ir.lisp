@@ -76,6 +76,12 @@
   ;; between such functions (amd64-sbcl.lisp lisp-argarea).
   (lispframek nil)
   (lispframen 0)
+  ;; not upstream (qbcl #11, docs/debug-info-study.md 17.6 option 1): (MIN
+  ;; . MAX) when the start block ends in `argcheck MIN, MAX, @bad, @ok` (MAX
+  ;; NIL: no upper bound): the incoming argument count is checked on entry,
+  ;; before the frame is set up (target-ops.lisp, the refusal; amd64-sbcl.lisp
+  ;; lisp-argcheck-entry)
+  (argcheck nil)
   (blocks   nil)                      ; blocks in order
   (start    nil)
   ;; temp registry: adjustable vector, id -> tmp (fill-pointer = ntmp).

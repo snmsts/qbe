@@ -13,7 +13,10 @@
 ;;;;   - a gap before a layout segment (a :boundary op's :gap, qbcl #11 S5),
 ;;;;     on an op declared for every target: target-op-check's "`op` leaves a
 ;;;;     gap before its layout segment, which target T does not implement"
-;;;;     on every target but amd64's, whose emitter and encoder implement it.
+;;;;     on every target but amd64's, whose emitter and encoder implement it;
+;;;   - the entry's argument-count check (`argcheck`, qbcl #11): target-op-
+;;;     check's "`argcheck` checks the argument count before the frame is set
+;;;     up, which target T does not implement" on every target but amd64_sbcl.
 ;;;; The targets: amd64_sysv / apple / win, arm64_apple / elf / win, rv64 (the
 ;;;; abi1 of each calls lisp-conv-check) and wasm (wa-emit-module calls it).
 ;;;; Controls: the same Lisp-convention IL and `thread` compile on amd64_sbcl,
@@ -135,6 +138,20 @@
     (let ((msg (emit-error text (cdr tg))))
       (note (null msg) (format nil "testanygap on ~a (control): ~a" (car tg) msg))))
   (format t "~&  testanygap~%"))
+
+;;; The entry's argument-count check (qbcl #11, `argcheck`, SBCL-EXTENSIONS.md
+;;; A11): its meaning is target-agnostic, amd64_sbcl implements it
+;;; (target-arg-check); every other target refuses it, naming it.
+(format t "~&--- argcheck~%")
+(let ((text (format nil "export lisp function l $f(l %x) {~%@s~%	argcheck 1, 1, @bad, @ok~%@ok~%	ret %x~%@bad~%	hlt~%}~%")))
+  (dolist (tg *targets*)
+    (let ((msg (emit-error text (cdr tg)))
+          (want (format nil "`argcheck` checks the argument count before the frame is set up, which target ~a does not implement (f)" (car tg))))
+      (note (and msg (search want msg))
+            (format nil "argcheck on ~a: ~:[compiled~;~:*refused, but not clearly: ~a~]" (car tg) msg))))
+  (let ((msg (emit-error text #'sbcl-emit)))
+    (note (null msg) (format nil "argcheck on amd64_sbcl (control): ~a" msg)))
+  (format t "~&  argcheck~%"))
 
 ;;; control: a declared op on amd64_sbcl
 (let ((msg (emit-error (format nil (second (first *op-cases*))) #'sbcl-emit)))

@@ -631,6 +631,29 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                 (expect l :comma)
                 (setf (blk-s2 cur) (blk-for (cdr (expect l :lbl)))))
                ((string= name "hlt") (setf (blk-jmp-type cur) :hlt))
+               ;; not upstream (qbcl #11, docs/debug-info-study.md 17.6 option 1):
+               ;; `argcheck MIN, MAX, @bad, @ok` (or `argcheck MIN, @bad, @ok`,
+               ;; no upper bound) ends the start block.  On entry, before the
+               ;; frame is set up and before anything else of the function
+               ;; runs, an argument count outside MIN..MAX goes to @bad (s2)
+               ;; with the entry state the caller left; otherwise control goes
+               ;; on to @ok (s1).  See SBCL-EXTENSIONS.md A11.
+               ((string= name "argcheck")
+                (when (fn-argcheck fn) (error "qbe: two argchecks in one function"))
+                (unless (eq cur (fn-start fn))
+                  (error "qbe: argcheck must end the start block, not @~a" (blk-name cur)))
+                (let ((lo (cdr (expect l :int))) (hi nil))
+                  (expect l :comma)
+                  (when (eq (car (lx-peek l)) :int)
+                    (setf hi (cdr (lx-pop l)))
+                    (expect l :comma))
+                  (unless (and (<= 0 lo 1000000) (or (null hi) (<= lo hi 1000000)))
+                    (error "qbe: argcheck ~d, ~d out of range" lo hi))
+                  (setf (fn-argcheck fn) (cons lo hi)
+                        (blk-jmp-type cur) :argcheck
+                        (blk-s2 cur) (blk-for (cdr (expect l :lbl))))
+                  (expect l :comma)
+                  (setf (blk-s1 cur) (blk-for (cdr (expect l :lbl))))))
                ;; not upstream QBE: declared target terminators (target-ops.lisp),
                ;; e.g. amd64_sbcl's nlxreturn
                ((target-jump-named name)
@@ -674,7 +697,8 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
             (:word
              (let ((name (cdr tok)))
                (cond
-                 ((or (member name '("ret" "jmp" "jnz" "hlt") :test #'string=)
+                 ;; `argcheck`: not upstream (qbcl #11, see terminator)
+                 ((or (member name '("ret" "jmp" "jnz" "hlt" "argcheck") :test #'string=)
                       (target-jump-named name))
                   (terminator tok))
                  (t (resultless-line tok)))))

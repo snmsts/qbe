@@ -625,6 +625,130 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
                                                       :arg0 (rg (first *lisp-nlx-entry-regs*)))))
                         ins))))))))
 
+;;; ------------------------------------- the entry's argument-count check (qbcl #11)
+;;; Not upstream (docs/debug-info-study.md 17.6, the user's option 1).  The
+;;; start block of a `lisp` function may end in `argcheck MIN, MAX, @bad,
+;;; @ok` (parse.lisp; fn-argcheck = (MIN . MAX), MAX NIL for no upper bound).
+;;; The prologue checks the incoming argument count right after `popq
+;;; 8(%rbp)`, before rsp moves (and before the `&more` copy) and before any
+;;; register is written, as SBCL's init-xep-environment orders XEP-ALLOCATE-
+;;; FRAME, VERIFY-ARG-COUNT and XEP-SETUP-SP / COPY-MORE-ARG (ir2tran.lisp
+;;; :1604-1633: "Arg verification needs to be done before the stack pointer
+;;; is adjusted so that the extra arguments are still present when the error
+;;; is signalled").  A wrong count jumps to @bad with RCX, the argument
+;;; registers, RAX, the stack arguments and rsp as the caller left them: SBCL's
+;;; debugger shows that frame's arguments from them (sb-debug early-frame-args)
+;;; and the invalid-arg-count restarts call another function with them
+;;; (context-call-function).
+;;;
+;;; The CFG keeps an ordinary edge from the start block to @bad (s2), so every
+;;; pass sees it; control takes it from the prologue, not from the block's end.
+;;; That is sound because nothing flows along it: @bad has no other
+;;; predecessor, no phi, and holds only target ops without operands or result
+;;; (a trap and its markers), then `hlt` -- so no pass can give it a value,
+;;; a move or a reload, and the state the caller left stays there until the
+;;; trap.  The start block may hold anything else; on the @bad path none of it
+;;; has run.  The same edge idea as a jump-in entry (:nlx above), but the
+;;; entry here needs no clobber: nothing is live into it.
+;;;
+;;; The compare is stock's VERIFY-ARG-COUNT (x86-64/call.lisp:1747-1780), on
+;;; the fixnum count in RCX, with RBX as its scratch as stock's (its TEMP).
+(defparameter *lisp-argcheck-scratch-reg* +rbx+
+  "Register the prologue's argument-count check may use as a scratch (SBCL's
+VERIFY-ARG-COUNT temporary); a target description item.")
+
+(defun lisp-argcheck-plan (ck)
+  "For fn-argcheck CK = (MIN . MAX): (values STEPS CC), the compare steps of
+the check and the condition suffix of the jump to @bad; STEPS NIL and CC NIL
+when every count passes (MIN 0, no MAX).  Steps: :test (testl %ecx, %ecx),
+(:cmp-count V) (cmpl $V, %ecx), (:lea D) (leal D(%rcx), scratch), (:cmp-scratch
+V) (cmpl $V, scratch), on fixnums (2n)."
+  (destructuring-bind (lo . hi) ck
+    (cond ((eql lo hi) (values (if (zerop lo) (list :test) (list (list :cmp-count (* 2 lo)))) "ne"))
+          (hi (values (if (zerop lo)
+                          (list (list :cmp-count (* 2 hi)))
+                          (list (list :lea (* -2 lo)) (list :cmp-scratch (* 2 (- hi lo)))))
+                      "a"))
+          ((zerop lo) (values nil nil))
+          ((= lo 1) (values (list :test) "e"))
+          (t (values (list (list :cmp-count (* 2 lo))) "b")))))
+
+(defun lisp-argcheck-text (ck label)
+  "The check as assembler text, jumping to LABEL."
+  (unless (= *lisp-argcheck-scratch-reg* +rbx+)
+    (error "qbe amd64_sbcl: the argument-count check is written for RBX"))
+  (multiple-value-bind (steps cc) (lisp-argcheck-plan ck)
+    (with-output-to-string (s)
+      (dolist (st steps)
+        (if (eq st :test)
+            (format s "~Ctestl %ecx, %ecx~%" #\Tab)
+            (ecase (first st)
+              (:cmp-count (format s "~Ccmpl $~d, %ecx~%" #\Tab (second st)))
+              (:lea (format s "~Cleal ~d(%rcx), %ebx~%" #\Tab (second st)))
+              (:cmp-scratch (format s "~Ccmpl $~d, %ebx~%" #\Tab (second st))))))
+      (when cc (format s "~Cj~a ~a~%" #\Tab cc label)))))
+
+(defun lisp-argcheck-bytes (ck)
+  "The check's compare steps as the bytes `as` makes of them (the jump is the
+encoder's, relaxed with the others)."
+  (let ((out '()))
+    (labels ((b (&rest bytes) (dolist (x bytes) (push (logand x #xff) out)))
+             (d32 (v) (dotimes (k 4) (b (ldb (byte 8 (* 8 k)) v))))
+             (s8p (v) (<= -128 v 127))
+             (imm (modrm v) (if (s8p v) (b #x83 modrm v) (progn (b #x81 modrm) (d32 v)))))
+      (dolist (st (lisp-argcheck-plan ck))
+        (if (eq st :test)
+            (b #x85 #xc9)                                   ; testl %ecx, %ecx
+            (let ((v (second st)))
+              (ecase (first st)
+                (:cmp-count (imm #xf9 v))                   ; cmpl $v, %ecx
+                (:lea (if (s8p v) (b #x8d #x59 v)           ; leal v(%rcx), %ebx
+                          (progn (b #x8d #x99) (d32 v))))
+                (:cmp-scratch (imm #xfb v))))))             ; cmpl $v, %ebx
+      (coerce (nreverse out) 'vector))))
+
+(defun lisp-argcheck-target (fn)
+  "The @bad block of FN's `argcheck`, or NIL; checks that the start block still
+ends in it and that @bad still holds only what lisp-argcheck-entry allowed
+(no later pass may have put a move or a reload there)."
+  (when (fn-argcheck fn)
+    (let ((start (fn-start fn)))
+      (unless (eq (blk-jmp-type start) :argcheck)
+        (error "qbe amd64_sbcl: argcheck no longer ends the start block (~a)" (fn-name fn)))
+      (let ((bad (blk-s2 start)))
+        (lisp-argcheck-bad-check fn bad)
+        bad))))
+
+(defun lisp-argcheck-bad-check (fn bad)
+  (flet ((no (what) (error "qbe amd64_sbcl: argcheck's @~a ~a (~a)" (blk-name bad) what (fn-name fn))))
+    (when (blk-phis bad) (no "has phis"))
+    (unless (eq (blk-jmp-type bad) :hlt) (no "must end in hlt"))
+    (dolist (i (blk-ins bad))
+      (unless (or (eq (ins-op i) :nop)
+                  (and (target-op (ins-op i)) (null (ins-to i)) (null (ins-arg0 i)) (null (ins-arg1 i))
+                   (null (ins-xargs i))))
+        (no (format nil "holds `~(~a~)`: only target ops without operands or result may run there, ~
+                         where the state is the caller's" (op-name (ins-op i))))))))
+
+(defun lisp-argcheck-entry (fn)
+  "abi1 for amd64_sbcl: check the shape `argcheck` needs (see above)."
+  (when (fn-argcheck fn)
+    (let ((start (fn-start fn)))
+      (unless (lisp-fn-p fn)
+        (error "qbe amd64_sbcl: argcheck outside a `lisp` function (~a)" (fn-name fn)))
+      (dolist (b (fn-blocks fn))
+        (when (and (eq (blk-jmp-type b) :argcheck) (not (eq b start)))
+          (error "qbe amd64_sbcl: argcheck must end the start block, not @~a (~a)" (blk-name b) (fn-name fn))))
+      (unless (eq (blk-jmp-type start) :argcheck)
+        (error "qbe amd64_sbcl: argcheck must end the start block (~a)" (fn-name fn)))
+      (let ((bad (blk-s2 start)))
+        (when (eq bad (blk-s1 start))
+          (error "qbe amd64_sbcl: argcheck goes to @~a both ways (~a)" (blk-name bad) (fn-name fn)))
+        (unless (equal (blk-preds bad) (list start))
+          (error "qbe amd64_sbcl: argcheck's @~a is also reached another way; give it a block of its own (~a)"
+                 (blk-name bad) (fn-name fn)))
+        (lisp-argcheck-bad-check fn bad)))))
+
 ;;; ------------------------------------------------- `&more` prologue (qbcl #17)
 ;;; A `lisp` function with `moreargs N` takes any number of arguments past its
 ;;; N fixed ones.  The caller put arguments 3.. in our frame below rbp

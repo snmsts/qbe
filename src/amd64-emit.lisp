@@ -520,8 +520,9 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
     (case (blk-jmp-type b)
       (:hlt (format s "~Cud2~%" #\Tab) t)
       (:ret0 (be-emit-epilogue e (blk-jmp-arg b)) t)
-      ;; :nlx (after a blkaddr) goes on to s1 only; s2 is the jump-in entry
-      ((:jmp :nlx) (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
+      ;; :nlx (after a blkaddr) goes on to s1 only; s2 is the jump-in entry.
+      ;; :argcheck (qbcl #11) likewise: the prologue jumps to s2
+      ((:jmp :nlx :argcheck) (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
                           (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
                          (t nil)))
       (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) (n 1))
@@ -571,7 +572,13 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
       ;; slot above it, then put rsp below the frame.
       ((lisp-fn-p fn)
        (setf (es-fp e) +rbp+)
-       (format stream "~Cpopq 8(%rbp)~%" #\Tab))
+       (format stream "~Cpopq 8(%rbp)~%" #\Tab)
+       ;; not upstream (qbcl #11): `argcheck`, before rsp moves (amd64-sbcl.lisp)
+       (let ((bad (lisp-argcheck-target fn)))
+         (when bad
+           (write-string (lisp-argcheck-text (fn-argcheck fn)
+                                             (format nil "~abb~d" (tg-asloc) (+ id0 (blk-id bad))))
+                         stream))))
       ((or (not leaf) (fn-vararg fn) (fn-dynalloc fn))
        (setf (es-fp e) +rbp+)
        (format stream "~Cpushq %rbp~%~Cmovq %rsp, %rbp~%" #\Tab #\Tab))
@@ -599,7 +606,11 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
             when (logbitp rc (fn-reg fn))
             do (format stream "~Cpushq %~a~%" #\Tab (regtoa rc +slong+))
                (incf (es-nclob e))))
-    (let ((lbl nil) (l (tg-asloc)) (entries (nlx-targets fn)) (*emit-id0* id0))
+    (let ((lbl nil) (l (tg-asloc)) (*emit-id0* id0)
+          ;; jump-in entries, and argcheck's @bad (qbcl #11): reached from
+          ;; outside the block order, so always labelled
+          (entries (let ((bad (and (fn-argcheck fn) (blk-s2 (fn-start fn)))))
+                     (if bad (cons bad (nlx-targets fn)) (nlx-targets fn)))))
       (loop for b = (fn-start fn) then (blk-link b) while b do
         ;; not upstream (qbcl #11 S5): the gap a layout segment asks for, as
         ;; the encoder leaves it (one-byte NOPs); the block before jumps

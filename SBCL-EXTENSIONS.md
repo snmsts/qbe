@@ -39,7 +39,8 @@ describes the parts and how they hang together.
 
 ```
 parse            lisp / framearea / call lisp [tail|pushed] / ctx N / abs $x /
-                 class o / name (a, b, c) -> xarg / blkaddr -> :nlx / target ops
+                 class o / name (a, b, c) -> xarg / blkaddr -> :nlx / argcheck /
+                 target ops
 fill-cfg         a lisp function keeps each ret (no merged return block)
 gcr-check-classes  class o as written
 promote/loadopt/coalesce   skipped in a function with jump-in entries (:nlx)
@@ -51,15 +52,17 @@ gcm              trap-capable float ins pinned; xarg runs stay with their op;
                  nothing sunk after a `call lisp tail`
 ifconvert        no speculation of a pinned (trap-capable) instruction
 gcroots          class o lowered to l; keepalive for derived pointers
-abi1             lisp-conv-check / target-op-check; Lisp convention; jump-in entries
+abi1             lisp-conv-check / target-op-check; Lisp convention; jump-in entries;
+                 argcheck's shape
 isel             check-abs-cons; target ops (:fixed-regs, :isel, xargs);
                  asmval; ctx moved onto the SSE instruction
 dbg-final-live   debug points: which recorded temps are still live
 spill            8-byte slots for single floats in lisp functions; xargs in regs
 rega             dbg-rega-note (locations); a dead non-removable target op kept;
                  edge-move blocks at the end of their predecessor's segment
-emit / encode    Lisp prologue/epilogue, call sequences; the encoder's reports;
-                 the gap a :boundary op's :gap asks for before its segment
+emit / encode    Lisp prologue/epilogue (argcheck's compare and jump before rsp
+                 moves), call sequences; the encoder's reports; the gap a
+                 :boundary op's :gap asks for before its segment
 ```
 
 **Reports.** The amd64 encoder (`enc-fn`, `src/amd64-encode.lisp`) returns
@@ -77,6 +80,7 @@ emitter writes none of them; only the encoder reports them.
 | `:debug-live` | a debug point | a `ctx N` mark on a Lisp call, a `:ctx` target op, or a float instruction | `(namespace N ((name location)...))` |
 | `:debug-start` | the op's address | a target op declared `:ctx :start`, marked | `(N ((name slot)...) ((name reason)...))` |
 | `:segment-gap` | the gap's first byte | a `:boundary` op whose `:gap` asks for N > 0 bytes (E7) | `N` |
+| `:arg-check` | the first byte of the argument-count check | a `lisp` function with `argcheck` (A11) | `(MIN . MAX)` |
 
 **The `ctx N` mark** (`ins-ctx`, `src/ir.lisp`) is the one hook behind four of
 these. It is an integer the producer gives meaning to (qbcl: an index into its
@@ -105,6 +109,7 @@ would first be lowered:
 | `lisp function`, `call lisp`, Lisp-only ops | `lisp-conv-check` (not `amd64_sbcl`) | abi1 of amd64_sysv/apple, amd64_win, arm64*, rv64; `wa-emit-module` (wasm) |
 | a declared target op / jump on another target | `target-op-check` (its `:targets`) | the same places |
 | a target op with a `:gap` (E7) | `target-op-check` (`target-segment-gaps` nil) | the same places but the amd64 targets' abi1 |
+| `argcheck` (A11) | `target-op-check` (`target-arg-check` nil) | the same places as `lisp function` |
 | `abs $name` | `check-abs-cons` (`target-abs-cons` nil) | isel of amd64 (non-sbcl), arm64, rv64; wasm |
 | class `o` | `gcr-has-o-p` | arm64 and rv64 pipelines |
 
@@ -116,8 +121,9 @@ first, under `*wasm-target*`, a record that holds only the name `wasm64`
 and stopped on the rest with internal names). `test/sbcl-refusals.lisp` checks
 that every target but `amd64_sbcl` refuses each form of `lisp function` and
 `call lisp`, each Lisp-only op and each op declared for `amd64_sbcl` only, with
-these messages; and that every target but the amd64 ones refuses a `:gap` op
-declared for all of them.
+these messages; that every target but the amd64 ones refuses a `:gap` op
+declared for all of them; and that every target but `amd64_sbcl` refuses
+`argcheck`.
 
 ## 2. Catalogue
 
@@ -291,6 +297,49 @@ Where: `src/amd64-sbcl.lisp` `asmcall-mask`, `asmcall-p`, `sbcl-retregs`;
 `src/amd64-encode.lisp` `enc-call`. Tests: sbcl-e2e (asm2, asm2live, asm2loop,
 and three refused forms), `test/sbcl-trap-op.lisp` (`tasm2`). Scope:
 amd64_sbcl only.
+
+**A11. The entry's argument-count check: `argcheck` (qbcl #11).**
+What: `argcheck MIN, MAX, @bad, @ok` (or `argcheck MIN, @bad, @ok`, no upper
+bound) ends the start block of a `lisp` function (`fn-argcheck` = `(MIN .
+MAX)`, counts of arguments). Its meaning is target-agnostic: on entry, before
+the function's frame is set up and before anything else of it runs, an
+argument count outside MIN..MAX goes to `@bad` with the entry state the caller
+left (the count, the arguments in registers and on the stack, the function
+object, the stack pointer); otherwise control goes on to `@ok`. The CFG keeps an
+ordinary edge to `@bad` (s2), which every pass sees; control takes it from the
+prologue. Nothing flows along it, because `@bad` has no other predecessor, no
+phi, holds only target ops without operands or result (a trap and its
+markers, e.g. qbcl's) and ends in `hlt`: no pass can put a value, a move or a
+reload there. The start block may hold anything else; on the `@bad` path none
+of it has run. amd64_sbcl: right after `popq 8(%rbp)`, before `leaq
+-fsz(%rbp), %rsp` (and before the `&more` copy, A8), the compare of stock's
+VERIFY-ARG-COUNT on the fixnum count in RCX (`cmpl`/`testl` and `jne`, `leal`
+into RBX and `cmpl` and `ja`, `testl` and `je`, `cmpl` and `jb`; RBX is the
+scratch, as stock's temporary); the encoder reports the check's first byte as
+`:arg-check` (where a restart that runs the check again starts) and relaxes
+the jump with the others. MIN 0 without MAX checks nothing.
+Why: SBCL's debugger shows the arguments of a frame stopped by a wrong
+argument count from the signal context (sb-debug `early-frame-args`: RCX and
+the argument registers and stack slots), and the invalid-arg-count restarts
+(`replace-function`, `call-form`, interr.lisp) call another function with
+them (`context-call-function`). SBCL checks before it moves the stack pointer
+"so that the extra arguments are still present when the error is signalled"
+(ir2tran.lisp `init-xep-environment`). A check in ordinary IL leaves the
+allocator free to reuse those registers and the prologue moves rsp first
+(qbcl docs/debug-info-study.md 17).
+Where: `src/parse.lisp` (the terminator, the start-block rule); `src/ir.lisp`
+`fn-argcheck`; `src/print.lisp` `print-jmp`; `src/target.lisp` `arg-check`
+(amd64_sbcl's in `src/amd64-targ.lisp`); `src/target-ops.lisp`
+`target-op-check` (the refusal); `src/amd64-sbcl.lisp` `lisp-argcheck-entry`
+(the shape, in abi1), `lisp-argcheck-target` (checked again at emission),
+`lisp-argcheck-plan`, `-text`, `-bytes`, `*lisp-argcheck-scratch-reg*`;
+`src/amd64-abi.lisp` `amd64-abi`; `src/amd64-emit.lisp` `be-emit-fn`,
+`be-emit-jmp`; `src/amd64-encode.lisp` `enc-prologue`, `enc-fn`, `plan-term`.
+Tests: sbcl-e2e (each compare form called with right and wrong counts through
+a stub that passes two stack arguments: the trap's RCX, RDI/RSI/RDX, RAX, rsp
+and stack slots are the caller's; the refused shapes), sbcl-encode,
+sbcl-refusals. Scope: the meaning is target-agnostic; amd64_sbcl implements
+it; the other targets refuse it.
 
 ### B. Ops and constants
 
