@@ -57,7 +57,10 @@
 ;;;; value live there was defined in that block before the op, spill stored it
 ;;;; to its slot right after that definition, nothing else writes the slot,
 ;;;; slots are never shared or reused, and every pc past the op in the
-;;;; function's code is reached only through the op.  The temps live there that
+;;;; function's code is reached only through the op -- except the code of an
+;;;; `argcheck`'s @bad block (amd64-sbcl.lisp, SBCL-EXTENSIONS.md A11), which
+;;;; the prologue enters before the start block runs: there no slot is written
+;;;; yet, and a client must not take the report as valid at those pcs.  The temps live there that
 ;;;; do not qualify are reported with the reason: :versions (the IL defines the
 ;;;; name more than once), :no-slot (the value stays in registers), :gone (gvn
 ;;;; made it a constant, or it is not live at the op in the final code),

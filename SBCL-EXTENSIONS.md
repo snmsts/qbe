@@ -311,7 +311,8 @@ prologue. Nothing flows along it, because `@bad` has no other predecessor, no
 phi, holds only target ops without operands or result (a trap and its
 markers, e.g. qbcl's) and ends in `hlt`: no pass can put a value, a move or a
 reload there. The start block may hold anything else; on the `@bad` path none
-of it has run. amd64_sbcl: right after `popq 8(%rbp)`, before `leaq
+of it has run (so a start point's slots, E5, are not written at `@bad`'s
+pcs). amd64_sbcl: right after `popq 8(%rbp)`, before `leaq
 -fsz(%rbp), %rsp` (and before the `&more` copy, A8), the compare of stock's
 VERIFY-ARG-COUNT on the fixnum count in RCX (`cmpl`/`testl` and `jne`, `leal`
 into RBX and `cmpl` and `ja`, `testl` and `je`, `cmpl` and `jb`; RBX is the
@@ -549,7 +550,9 @@ slot), and the other temps live there with the reason (`:versions`,
 `:no-slot`, `:gone`, `:not-start`).
 Why: SBCL has variables valid at every pc past a debug function's start,
 without code locations (its environment-live variables, whose TN keeps one
-location for the whole function).
+location for the whole function). Not at the pcs of an `argcheck`'s `@bad`
+block (A11): the prologue enters it before the start block runs, so no slot
+is written there yet.
 Where: `src/dbglive.lisp` (start points); `src/target-ops.lisp` (`:ctx
 :start`); `src/parse.lisp` `parse-args` (an argument-less op with `ctx`);
 `src/rega.lisp` `dbg-rega-note`; `src/amd64-encode.lisp` `enc-note-dbg`.
