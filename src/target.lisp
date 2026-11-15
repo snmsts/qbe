@@ -95,6 +95,14 @@
                        ; for `argcheck` (parse.lisp; SBCL-EXTENSIONS.md A11)?
                        ; amd64_sbcl only; the others refuse it
                        ; (target-op-check)
+  (arg-holds nil)      ; not upstream (qbcl #11, debug-info-study 20.5 option
+                       ; 3): for `holdargs` (backend.lisp argholds-plan;
+                       ; SBCL-EXTENSIONS.md A12), a function of (FN KEY)
+                       ; giving where a `lisp` function's value KEY arrives
+                       ; (a parameter index: its register or incoming stack
+                       ; slot; :count, the argument count's register), or
+                       ; NIL: the target does not implement it, and refuses it
+                       ; (target-op-check).  amd64_sbcl only
   litsec)              ; arm64 emitfin: read-only literal sections by log2 size-4
 
 ;;; The active target.  Bound (usually let-bound per compile) by the driver.

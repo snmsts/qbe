@@ -220,7 +220,8 @@
   "Emit one instruction (amd64/emit.c emitins), handling special cases."
   (let ((op (ins-op i)))
     (cond
-      ((member op '(:nop :keepalive)))   ; keepalive: gcroots.lisp, emits nothing
+      ;; keepalive: gcroots.lisp; hold, holdready: backend.lisp (qbcl #11)
+      ((member op '(:nop :keepalive :hold :holdready)))
       ((target-op op)                    ; declared target ops (target-ops.lisp)
        (let ((emit (target-op-emit (target-op op))))
          (if (stringp emit) (be-emitf emit i e) (funcall emit i e))))
@@ -663,9 +664,12 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
   (funcall (target-abi1 *target*) fn) (simpl fn) (fill-cfg fn) (fill-use fn)
   (funcall (target-isel *target*) fn)
   (materialize-regs fn)
-  (fill-cfg fn) (be-fill-live fn) (fill-loop fn) (fill-cost fn)
+  (fill-cfg fn)
+  (argholds-plan fn)  ; not upstream (qbcl #11): `holdargs` (backend.lisp)
+  (be-fill-live fn) (fill-loop fn) (fill-cost fn)
   (dbg-final-live fn) ; not upstream (qbcl #11 S3)
   (spill fn) (rega fn)
+  (argholds-check fn) ; not upstream (qbcl #11): nothing wrote a held home
   ;; not upstream (qbcl (ロ), confirmation 3): measurement only
   (gcr-write-stats fn)
   (fill-cfg fn) (simpljmp fn) (fill-cfg fn))

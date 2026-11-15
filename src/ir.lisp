@@ -82,6 +82,16 @@
   ;; before the frame is set up (target-ops.lisp, the refusal; amd64-sbcl.lisp
   ;; lisp-argcheck-entry)
   (argcheck nil)
+  ;; not upstream (qbcl #11, docs/debug-info-study.md 19.4 / 20.5 option 3):
+  ;; (N . COUNT-P) when the function is declared `lisp holdargs N [count]
+  ;; function ...`: its first N parameters (and, with `count`, the incoming
+  ;; argument count) each keep one home through the entry's range
+  ;; (backend.lisp argholds-plan; SBCL-EXTENSIONS.md A12)
+  (argholds nil)
+  ;; what argholds-plan decided: (:homes ((KEY HOME MOVED) ...) :held MASK
+  ;; :blocks (block ...)), KEY a parameter index or :count, HOME a reg or
+  ;; slot-ref, MOVED true for a home the start block stores the value into
+  (argholds-plan nil)
   (blocks   nil)                      ; blocks in order
   (start    nil)
   ;; temp registry: adjustable vector, id -> tmp (fill-pointer = ntmp).

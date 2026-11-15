@@ -16,7 +16,10 @@
 ;;;;     on every target but amd64's, whose emitter and encoder implement it;
 ;;;   - the entry's argument-count check (`argcheck`, qbcl #11): target-op-
 ;;;     check's "`argcheck` checks the argument count before the frame is set
-;;;     up, which target T does not implement" on every target but amd64_sbcl.
+;;;     up, which target T does not implement" on every target but amd64_sbcl;
+;;;   - the held argument homes (`holdargs`, qbcl #11): target-op-check's
+;;;     "`holdargs` keeps each argument in one home through the entry's range,
+;;;     which target T does not implement" on every target but amd64_sbcl.
 ;;;; The targets: amd64_sysv / apple / win, arm64_apple / elf / win, rv64 (the
 ;;;; abi1 of each calls lisp-conv-check) and wasm (wa-emit-module calls it).
 ;;;; Controls: the same Lisp-convention IL and `thread` compile on amd64_sbcl,
@@ -152,6 +155,20 @@
   (let ((msg (emit-error text #'sbcl-emit)))
     (note (null msg) (format nil "argcheck on amd64_sbcl (control): ~a" msg)))
   (format t "~&  argcheck~%"))
+
+;;; The held argument homes (qbcl #11, `holdargs`, SBCL-EXTENSIONS.md A12): the
+;;; meaning is target-agnostic, amd64_sbcl implements it (target-arg-holds);
+;;; every other target refuses it, naming it.
+(format t "~&--- holdargs~%")
+(let ((text (format nil "export lisp holdargs 1 count function l $f(l %x) {~%@s~%	ret %x~%}~%")))
+  (dolist (tg *targets*)
+    (let ((msg (emit-error text (cdr tg)))
+          (want (format nil "`holdargs` keeps each argument in one home through the entry's range, which target ~a does not implement (f)" (car tg))))
+      (note (and msg (search want msg))
+            (format nil "holdargs on ~a: ~:[compiled~;~:*refused, but not clearly: ~a~]" (car tg) msg))))
+  (let ((msg (emit-error text #'sbcl-emit)))
+    (note (null msg) (format nil "holdargs on amd64_sbcl (control): ~a" msg)))
+  (format t "~&  holdargs~%"))
 
 ;;; control: a declared op on amd64_sbcl
 (let ((msg (emit-error (format nil (second (first *op-cases*))) #'sbcl-emit)))

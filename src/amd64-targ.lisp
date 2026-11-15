@@ -134,7 +134,9 @@
    ;; gaps before layout segments (qbcl #11 S5, target-ops.lisp)
    :segment-gaps t
    ;; `argcheck` in the prologue (qbcl #11, amd64-sbcl.lisp)
-   :arg-check t)
+   :arg-check t
+   ;; `holdargs` (qbcl #11, backend.lisp argholds-plan)
+   :arg-holds #'lisp-arg-passing-location)
   "amd64 SysV + SBCL's Lisp calling convention (not upstream QBE).")
 
 ;;; Default the active target to amd64 SysV so passes invoked directly (the

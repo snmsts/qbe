@@ -212,3 +212,158 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
           (be-tmpuse (ins-arg1 i) 1 n fn)
           (dolist (x (ins-xargs i)) (be-tmpuse x 1 n fn)))   ; qbcl #27 option (c)
         (be-tmpuse (blk-jmp-arg b) 1 n fn)))))
+
+;;; ------------------------------------------- held argument homes (qbcl #11)
+;;; Not upstream (qbcl docs/debug-info-study.md 19.4 option 3 and 20.5 option
+;;; 3; SBCL-EXTENSIONS.md A12).  `lisp holdargs N [count] function ...`
+;;; (parse.lisp, fn-argholds): each of the function's first N parameters, and
+;;; with `count` the incoming argument count, has ONE home from the function's
+;;; entry until its entry range ends, the way SBCL keeps an XEP's argument in
+;;; one place for the whole XEP.
+;;;
+;;; The entry range is the start block and every block reachable from it
+;;; without entering a block that starts a layout segment (a :boundary op,
+;;; E6), leaving out `argcheck`'s @bad (A11: the prologue enters it with the
+;;; entry state, before the start block runs).  The boundary blocks it reaches
+;;; are its exits.  Nothing outside the range may enter it, nor an exit
+;;; (refused: a producer gives such an exit a block of its own).
+;;;
+;;; A value's home is where the caller passed it (target-arg-holds: its
+;;; register, or its incoming stack slot), unless the range's own code writes
+;;; that register: an explicit definition, or a call (it clobbers every
+;;; caller-save register).  Then the start block stores the register into a
+;;; fresh stack slot of the function's own, first thing, and that slot is the
+;;; home: as SBCL moves such an argument to another home before using its
+;;; register.  `holdready` follows those stores; the encoder reports every
+;;; value's home there (:arg-homes).
+;;;
+;;; A register home is kept by a code-less `hold` mark reading it at each
+;;; exit (right after the boundary op) and at the end of each range block
+;;; without a successor (hlt, ret).  Liveness then has it live through the
+;;; whole range, spill counts it there, and rega gives that register to no
+;;; temp there (and moves a temp it gave the register after the mark out of
+;;; it, at the mark).  A stack home is only ever read: qbe-cl stores to an
+;;; incoming argument slot only for a tail call, and the moved homes are
+;;; slots nothing else is given.  argholds-check, after rega, refuses the
+;;; function if anything in the range writes a home anyway.  Stores through a
+;;; pointer the IL computes are the IL's own business.
+
+(defun argholds-range (fn)
+  "FN's entry range (see above): (values BLOCKS EXITS IN), BLOCKS from the
+start block on, EXITS the boundary blocks it reaches, IN a table of BLOCKS."
+  (let* ((start (fn-start fn))
+         (bad (and (eq (blk-jmp-type start) :argcheck) (blk-s2 start)))
+         (in (make-hash-table :test 'eq)) (exits '()) (order '()) (work (list start)))
+    (setf (gethash start in) t)
+    (loop while work do
+      (let ((b (pop work)))
+        (push b order)
+        (dolist (s (list (blk-s1 b) (blk-s2 b)))
+          (when (and s (not (eq s bad)) (not (gethash s in)) (not (member s exits)))
+            (if (blk-boundary-p s)
+                (push s exits)
+                (progn (setf (gethash s in) t) (push s work)))))))
+    (values (nreverse order) (nreverse exits) in)))
+
+(defun ins-reg-writes (i)
+  "The registers (ids) instruction I writes, after isel: its result when that
+is a register, every caller-save register for a call, both of a swap's."
+  (let ((w '()))
+    (when (reg-p (ins-to i)) (push (reg-id (ins-to i)) w))
+    (when (eq (ins-op i) :call) (loop for r across (tg-rsave) do (pushnew r w)))
+    (when (eq (ins-op i) :swap)
+      (dolist (a (list (ins-arg0 i) (ins-arg1 i))) (when (reg-p a) (pushnew (reg-id a) w))))
+    w))
+
+(defun argholds-new-slot (fn)
+  "A fresh 8-byte stack slot (an even slot number, as spill's) of FN's own."
+  (let ((s (fn-slot fn)))
+    (when (oddp s) (incf s))
+    (setf (fn-slot fn) (+ s 2))
+    s))
+
+(defun argholds-mark-p (i) (member (ins-op i) '(:hold :holdready)))
+
+(defun argholds-plan (fn)
+  "After isel (registers materialized, CFG filled): FN's held homes (see
+above) -- the stores of the moved values and `holdready` first in the start
+block, a `hold` mark at each exit and at each range block's end without a
+successor -- in fn-argholds-plan.  Nothing for a function without
+`holdargs`."
+  (let ((h (fn-argholds fn)))
+    (when h
+      (multiple-value-bind (range exits in) (argholds-range fn)
+        (dolist (b (append range exits))
+          (dolist (p (blk-preds b))
+            (unless (gethash p in)
+              (error "qbe: holdargs: @~a (~:[in~;an exit of~] the entry's range) is also reached from @~a, ~
+                      outside the range; give it a block of its own (~a)"
+                     (blk-name b) (member b exits) (blk-name p) (fn-name fn)))))
+        (let ((written '()) (homes '()) (stores '()) (held 0))
+          (dolist (b range)
+            (dolist (i (blk-ins b)) (dolist (r (ins-reg-writes i)) (pushnew r written))))
+          (dolist (k (append (loop for j below (car h) collect j) (and (cdr h) (list :count))))
+            (let ((loc (funcall (target-arg-holds *target*) fn k)))
+              (cond ((and (reg-p loc) (member (reg-id loc) written))
+                     (let ((s (make-slot-ref (argholds-new-slot fn))))
+                       (push (make-ins :op :storel :cls :w :arg0 loc :arg1 s) stores)
+                       (push (list k s t) homes)))
+                    (t (when (reg-p loc) (setf held (logior held (ash 1 (reg-id loc)))))
+                       (push (list k loc nil) homes)))))
+          (let ((start (fn-start fn))
+                (marks (loop for r below +tmp0+ when (logbitp r held) collect (tg-rg r))))
+            (setf (blk-ins start)
+                  (append (nreverse stores) (list (make-ins :op :holdready :cls :w)) (blk-ins start)))
+            (when marks
+              (dolist (x exits)
+                (let ((at (position-if (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-boundary d))))
+                                       (blk-ins x))))
+                  (setf (blk-ins x) (append (subseq (blk-ins x) 0 (1+ at))
+                                            (list (make-ins :op :hold :cls :w :xargs (copy-list marks)))
+                                            (subseq (blk-ins x) (1+ at))))))
+              (dolist (b range)
+                (unless (or (blk-s1 b) (blk-s2 b))
+                  (setf (blk-ins b) (append (blk-ins b) (list (make-ins :op :hold :cls :w :xargs (copy-list marks))))))))
+            (setf (fn-argholds-plan fn)
+                  (list :homes (nreverse homes) :held held :blocks (append range exits)))))))))
+
+(defun argholds-live-regs (fn b)
+  "The held registers that may be live where block B starts (spill's check
+of what is in registers at a block's start): FN's held mask in its entry
+range and at its exits, else 0."
+  (let ((p (fn-argholds-plan fn)))
+    (if (and p (member b (getf p :blocks))) (getf p :held) 0)))
+
+(defun argholds-check (fn)
+  "After rega: refuse FN if an instruction in its entry range (recomputed:
+rega's edge blocks are in it) writes a held home -- a held register, a moved
+home's slot (but by its own store, before `holdready`), an incoming stack
+slot that is a home."
+  (let ((p (fn-argholds-plan fn)))
+    (when p
+      (let* ((held (getf p :held))
+             (slots (loop for (nil home) in (getf p :homes)
+                          when (slot-ref-p home) collect (slot-ref-n home))))
+        (flet ((no (b i what)
+                 (error "qbe: holdargs: ~a in @~a writes ~a, a held home inside the entry's range (~a)"
+                        (op-name (ins-op i)) (blk-name b) what (fn-name fn)))
+               (store-slot (i)
+                 (let ((a (ins-arg1 i)))
+                   (and (member (ins-op i) '(:storeb :storeh :storew :storel :stores :stored))
+                        (cond ((slot-ref-p a) (slot-ref-n a))
+                              ((and (mem-ref-p a) (slot-ref-p (mem-ref-base a))) (slot-ref-n (mem-ref-base a))))))))
+          (multiple-value-bind (range exits) (argholds-range fn)
+            (dolist (b range)
+              (let ((ready (not (eq b (fn-start fn)))))
+                (dolist (i (blk-ins b))
+                  (when (eq (ins-op i) :holdready) (setf ready t))
+                  (dolist (r (ins-reg-writes i))
+                    (when (logbitp r held) (no b i (format nil "register ~d" r))))
+                  (let ((s (store-slot i)))
+                    (when (and s (member s slots) (or ready (minusp s)))
+                      (no b i (format nil "slot ~d" s)))))))
+            (dolist (x exits)
+              (loop for i in (blk-ins x)
+                    until (eq (ins-op i) :hold)
+                    do (dolist (r (ins-reg-writes i))
+                         (when (logbitp r held) (no x i (format nil "register ~d" r))))))))))))

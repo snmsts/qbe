@@ -164,7 +164,7 @@
   (let ((l (make-lexer text))
         (mod (make-module)))
     (loop
-      (let ((export nil) (thread nil) (lisp nil) (framearea nil) tok)
+      (let ((export nil) (thread nil) (lisp nil) (framearea nil) (holdargs nil) tok)
         ;; leading linkage
         (loop
           (setf tok (lx-pop-nn l))
@@ -187,6 +187,16 @@
                (unless (and (<= 0 k 100000) (<= 0 n 100000))
                  (error "qbe: framearea ~d ~d out of range" k n))
                (setf framearea (cons k n))))
+            ;; not upstream (qbcl #11, SBCL-EXTENSIONS.md A12): `lisp holdargs
+            ;; N [count] function ...`, the first N parameters (and the
+            ;; argument count) keep one home through the entry's range
+            ;; (ir.lisp fn-argholds, backend.lisp argholds-plan)
+            ((word= tok "holdargs")
+             (unless lisp (error "qbe: holdargs without lisp"))
+             (when holdargs (error "qbe: two holdargs"))
+             (let ((n (cdr (expect l :int))))
+               (unless (<= 0 n 100000) (error "qbe: holdargs ~d out of range" n))
+               (setf holdargs (cons n (when (word= (lx-peek l) "count") (lx-pop l) t)))))
             ((word= tok "common"))
             ((word= tok "section")        ; section "name" ["flags"]
              (expect l :str)
@@ -199,8 +209,10 @@
              (when lisp (setf (fn-conv f) :lisp))
              (when framearea
                (setf (fn-lispframek f) (car framearea) (fn-lispframen f) (cdr framearea)))
+             (when holdargs (setf (fn-argholds f) holdargs))
              (push f (module-funcs mod))))
           (framearea (error "qbe: framearea before ~s, not function" tok))
+          (holdargs (error "qbe: holdargs before ~s, not function" tok))
           ((word= tok "type")  (parse-type l mod))
           ((word= tok "data")  (parse-data l mod export thread))
           ((word= tok "dbgfile") (expect l :str))

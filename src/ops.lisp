@@ -214,6 +214,13 @@ by an alias prints that alias."
     (:copy (:w :l :s :d) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 0)
     (:dbgloc (:w :e :e :e) (:w :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:keepalive (:l :l :l :l) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
+    ;; not upstream (qbcl #11, backend.lisp argholds-plan): never written in
+    ;; IL; made after isel for `holdargs`.  `hold` reads the registers in its
+    ;; xargs (each a held home) where the entry's range ends; `holdready`
+    ;; marks where every home holds its value (the encoder reports the homes
+    ;; there).  Both emit nothing.
+    (:hold (:x :x :x :x) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
+    (:holdready (:x :x :x :x) (:x :x :x :x) 0 0 0 0 0 0 0 0 0 1)
     ;; not upstream (qbcl #27 option (c)): one value of the declared list op
     ;; that follows it, past that op's first two (ir.lisp ins-xargs).  Not
     ;; written in IL (parse makes it from `name (a, b, c)`); pinned so it

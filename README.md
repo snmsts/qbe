@@ -180,6 +180,19 @@ without operands or result (a trap and its markers) and ends in `hlt`. The
 encoder reports where the check starts (`:arg-check`). The other targets refuse
 it.
 
+The arguments' homes (qbcl #11): `lisp holdargs N [count] function ...` keeps
+each of the first N parameters, and with `count` the argument count, in one
+home from the entry until the entry's range ends (the start block and what it
+reaches before a block holding a `:boundary` op, `argcheck`'s `@bad` left
+out). The home is where the caller passed the value (RDI/RSI/RDX, the incoming
+stack slot, RCX), unless the range's own code writes that register (a
+definition, or a call): then the start block first stores the register into a
+slot of its own, and that slot is the home. The allocator gives a held
+register to no temp in the range, and a check after allocation refuses the
+function if anything there writes a home. The encoder reports every home
+(`:arg-homes`). No block outside the range may enter it or one of its exits.
+The other targets refuse it.
+
 The encoder handles Lisp frames too: `test/amd64-sbcl-encode.lisp`
 checks that the encoded bytes of every function in the e2e module match
 what `as` makes of the text emitter's output, and that the encoder's fixups
@@ -203,6 +216,9 @@ these:
   cleanup entry that reads the unwind block above its return address
 - `argcheck` in each compare form: the right counts run on, a wrong count traps
   with RCX, RDI/RSI/RDX, RAX, the stack arguments and rsp as the caller left them
+- `holdargs`: under register pressure, a trap inside the entry's range sees RCX,
+  RDI/RSI/RDX and the stack arguments as the caller left them; where the range
+  calls, the values are at the slots the encoder reports
 - a C call from Lisp code, with SysV stack alignment
 - a walk of the rbp chain through Lisp frames
 

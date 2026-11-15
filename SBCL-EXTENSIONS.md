@@ -38,9 +38,9 @@ describes the parts and how they hang together.
 `src/amd64-emit.lisp`):
 
 ```
-parse            lisp / framearea / call lisp [tail|pushed] / ctx N / abs $x /
-                 class o / name (a, b, c) -> xarg / blkaddr -> :nlx / argcheck /
-                 target ops
+parse            lisp / framearea / holdargs / call lisp [tail|pushed] / ctx N /
+                 abs $x / class o / name (a, b, c) -> xarg / blkaddr -> :nlx /
+                 argcheck / target ops
 fill-cfg         a lisp function keeps each ret (no merged return block)
 gcr-check-classes  class o as written
 promote/loadopt/coalesce   skipped in a function with jump-in entries (:nlx)
@@ -56,10 +56,15 @@ abi1             lisp-conv-check / target-op-check; Lisp convention; jump-in ent
                  argcheck's shape
 isel             check-abs-cons; target ops (:fixed-regs, :isel, xargs);
                  asmval; ctx moved onto the SSE instruction
+argholds-plan    holdargs: each held value's home; the moved values' stores,
+                 holdready, hold marks at the range's exits (A12)
 dbg-final-live   debug points: which recorded temps are still live
-spill            8-byte slots for single floats in lisp functions; xargs in regs
+spill            8-byte slots for single floats in lisp functions; xargs in regs;
+                 held registers live in the entry's range
 rega             dbg-rega-note (locations); a dead non-removable target op kept;
-                 edge-move blocks at the end of their predecessor's segment
+                 edge-move blocks at the end of their predecessor's segment;
+                 no temp in a held register in the entry's range
+argholds-check   holdargs: nothing in the entry's range writes a home
 emit / encode    Lisp prologue/epilogue (argcheck's compare and jump before rsp
                  moves), call sequences; the encoder's reports; the gap a
                  :boundary op's :gap asks for before its segment
@@ -81,6 +86,7 @@ emitter writes none of them; only the encoder reports them.
 | `:debug-start` | the op's address | a target op declared `:ctx :start`, marked | `(N ((name slot)...) ((name reason)...))` |
 | `:segment-gap` | the gap's first byte | a `:boundary` op whose `:gap` asks for N > 0 bytes (E7) | `N` |
 | `:arg-check` | the first byte of the argument-count check | a `lisp` function with `argcheck` (A11) | `(MIN . MAX)` |
+| `:arg-homes` | where every held value is in its home (`holdready`) | a `lisp` function with `holdargs` (A12) | `((key location moved) ...)` |
 
 **The `ctx N` mark** (`ins-ctx`, `src/ir.lisp`) is the one hook behind four of
 these. It is an integer the producer gives meaning to (qbcl: an index into its
@@ -110,6 +116,7 @@ would first be lowered:
 | a declared target op / jump on another target | `target-op-check` (its `:targets`) | the same places |
 | a target op with a `:gap` (E7) | `target-op-check` (`target-segment-gaps` nil) | the same places but the amd64 targets' abi1 |
 | `argcheck` (A11) | `target-op-check` (`target-arg-check` nil) | the same places as `lisp function` |
+| `holdargs` (A12) | `target-op-check` (`target-arg-holds` nil) | the same places as `lisp function` |
 | `abs $name` | `check-abs-cons` (`target-abs-cons` nil) | isel of amd64 (non-sbcl), arm64, rv64; wasm |
 | class `o` | `gcr-has-o-p` | arm64 and rv64 pipelines |
 
@@ -123,7 +130,7 @@ that every target but `amd64_sbcl` refuses each form of `lisp function` and
 `call lisp`, each Lisp-only op and each op declared for `amd64_sbcl` only, with
 these messages; that every target but the amd64 ones refuses a `:gap` op
 declared for all of them; and that every target but `amd64_sbcl` refuses
-`argcheck`.
+`argcheck` and `holdargs`.
 
 ## 2. Catalogue
 
@@ -341,6 +348,65 @@ a stub that passes two stack arguments: the trap's RCX, RDI/RSI/RDX, RAX, rsp
 and stack slots are the caller's; the refused shapes), sbcl-encode,
 sbcl-refusals. Scope: the meaning is target-agnostic; amd64_sbcl implements
 it; the other targets refuse it.
+
+**A12. The arguments' homes through the entry's range: `holdargs` (qbcl #11).**
+What: `lisp holdargs N [count] function ...` (`fn-argholds` = `(N . COUNT-P)`)
+gives each of the function's first N parameters, and with `count` the
+incoming argument count, ONE home from the entry until the function's *entry
+range* ends. Its meaning is target-agnostic. The entry range is the start
+block and every block reachable from it without entering a block that holds
+a `:boundary` op (E6), `argcheck`'s `@bad` left out (A11: the prologue enters
+it before the start block runs, with the entry state); the boundary blocks it
+reaches are its exits. No block outside the range may enter it or one of its
+exits (refused: the producer gives such an exit a block of its own). A value's
+home is where the caller passed it (`target-arg-holds`: amd64_sbcl's
+RDI/RSI/RDX, the incoming stack slot `[rbp-16-8j]`, RCX for the count),
+unless the range's own code writes that register (an explicit definition, or
+a call, which clobbers every caller-save register): then the start block
+stores the register into a fresh 8-byte slot of the function's own, first
+thing (the passing registers are as the caller left them there), and that
+slot is the home. A register home is kept by a code-less `hold` mark that
+reads it at each exit, right after the boundary op, and at the end of each
+range block without a successor: liveness has the register live through the
+range, spill counts it, and rega gives it to no temp there (a temp rega gave
+that register after the mark moves out of it at the mark). A stack home is
+only read (qbe-cl stores to an incoming argument slot only for a tail call;
+nothing else gets a moved home's slot). `argholds-check`, after rega,
+refuses the function if anything in the range (rega's edge blocks included)
+writes a home anyway. Stores through a pointer the IL computes (a `getfp`
+offset) are the IL's own business. `holdready`, after the moved values'
+stores, is reported by the encoder as `:arg-homes`, `((key location moved)
+...)`: KEY a parameter index or `:count`, LOCATION as E4 writes it, MOVED
+true for a slot the value was stored into. The common case is the same plan
+with no store: one report, every home in it.
+Why: SBCL keeps each of an XEP's argument variables in one home for the
+whole XEP (a `:debug-environment` TN, environment-live: ir2tran.lisp
+`init-xep-environment`, gtn.lisp `assign-lambda-var-tns`): normally where the
+argument was passed, and where the XEP's code needs that register, another
+home it moves the argument to first. sb-di reads an environment-live
+variable at one location at every pc from its debug function's start, so a
+debugger stopped anywhere in the XEP -- the argument-count trap, a
+breakpoint at its start, an interrupt -- shows the arguments only if each
+stays in one place there. Without this, qbe-cl's allocator reused the passing
+registers inside the XEP (qbcl docs/debug-info-study.md 18.5, 19, 20).
+Where: `src/parse.lisp` (the attribute); `src/ir.lisp` `fn-argholds`,
+`fn-argholds-plan`; `src/target.lisp` `arg-holds` (amd64_sbcl's
+`lisp-arg-passing-location`, `src/amd64-sbcl.lisp`, set in
+`src/amd64-targ.lisp`); `src/target-ops.lisp` `target-op-check` (the
+refusal); `src/backend.lisp` `argholds-range`, `ins-reg-writes`,
+`argholds-plan`, `argholds-live-regs`, `argholds-check`; `src/ops.lisp`
+(`hold`, `holdready`); `src/spill.lisp` (the block-start invariant);
+`src/rega.lisp` `ra-doblk` (the `hold` mark), `rega` (hints past the
+stores); `src/amd64-emit.lisp` `be-backend-pipeline`, `be-emitins`;
+`src/amd64-encode.lisp` `enc-ins`, `enc-note-arg-homes`.
+Tests: sbcl-e2e (a range under register pressure trapping with RCX,
+RDI/RSI/RDX and the stack arguments as the caller left them; a range that
+calls, its homes moved, trapping with the values at the reported slots; the
+reports; the shapes refused; a write to a held register, a call and a store
+to a stack home put into the range after allocation, each refused by
+`argholds-check`), sbcl-encode, sbcl-refusals. Scope: the meaning and the
+passes are target-agnostic; amd64_sbcl implements it; the other targets
+refuse it.
 
 ### B. Ops and constants
 

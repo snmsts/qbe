@@ -504,6 +504,72 @@ export lisp function l $acm2(l %a, l %b) {
   testargtrap
   hlt
 }
+# `holdargs` (qbcl #11, SBCL-EXTENSIONS.md A12): the arguments and the count
+# keep the homes the caller passed them in through the entry's range (up to
+# `testlamstart`), whatever the register pressure there (the test reads every
+# value computed there); a trap in the range (a = 7777) sees RCX, RDI/RSI/RDX and the stack arguments as the caller left
+# them.  hdm's range calls (every register is written), so qbe-cl moves its
+# homes to slots of their own first: the trap reads them at the offsets the
+# encoder reports (trap-table-c).
+export lisp holdargs 5 count function l $hd5(l %a, l %b, l %c, l %d, l %e) {
+@start
+  %n =l lispargc
+  argcheck 5, 5, @bad, @ok
+@ok
+  %x1 =l add %a, 1
+  %x2 =l mul %b, 3
+  %x3 =l add %c, %x1
+  %x4 =l xor %d, %x2
+  %x5 =l sub %e, %x3
+  %x6 =l add %x1, %x2
+  %x7 =l mul %x3, %x4
+  %x8 =l add %x5, %x6
+  %x9 =l xor %x7, %x8
+  %x10 =l add %x9, %n
+  %s1 =l add %x1, %x2
+  %s2 =l add %s1, %x3
+  %s3 =l add %s2, %x4
+  %s4 =l add %s3, %x5
+  %s5 =l add %s4, %x6
+  %s6 =l add %s5, %x7
+  %s7 =l add %s6, %x8
+  %s8 =l add %s7, %x9
+  %s =l add %s8, %x10
+  %u =l xor %a, 7777
+  %v =l mul %u, %s
+  %t1 =l ceql %v, 0
+  jnz %t1, @trap, @body
+@trap
+  testargtrap
+  hlt
+@body
+  testlamstart
+  %r =l call lisp $sum5(l %e, l %d, l %c, l %b, l %a)
+  %q =l add %r, %s
+  ret %q
+@bad
+  testargtrap
+  hlt
+}
+export lisp holdargs 3 count function l $hdm(l %a, l %b, l %c) {
+@start
+  %n =l lispargc
+  argcheck 3, 3, @bad, @ok
+@ok
+  %y =l call lisp $add3(l %c, l %b, l %a)
+  %t1 =l ceql %a, 7777
+  jnz %t1, @trap, @body
+@trap
+  testargtrap
+  hlt
+@body
+  testlamstart
+  %q =l add %y, %n
+  ret %q
+@bad
+  testargtrap
+  hlt
+}
 # `call lisp pushed` (qbcl #31, SBCL's CALL-VARIABLE): N values pushed below
 # %st (value i at [%st-8(i+1)], i+2 here) become %fn's arguments in place.
 # The callee pops them: rsp must be back at %st after the call, which the
@@ -2547,6 +2613,7 @@ extern long trap4(), trap4loop(), trap8();
 extern long fpgvn(), fploop(), fpsel();
 extern long call_lisp5(void *fn, long a0, long a1, long a2, long a3, long a4, long nargs);
 extern long ac2(), ac5(), ac0(), acr(), acz(), acm(), acm2();
+extern long hd5(), hdm();
 ~a
 static const int hw2greg[16] = { REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI,
   REG_RDI, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15 };
@@ -2691,6 +2758,61 @@ static void argcheck_tests(void) {
   ac_case(\"acm2 (2 or more, &more)\", acm2, 0, 1, 0);
   signal(SIGTRAP, SIG_DFL);
 }
+/* qbcl #11 (holdargs): at a trap inside the entry's range the homes still hold
+   what the caller passed: RCX = 2n, RDI/RSI/RDX, the stack arguments at
+   [rbp-16] and [rbp-24] (hd5); for hdm, whose range calls, the slots qbe-cl
+   moved them to, at the offsets its encoder reported (hm_off: a, b, c, the
+   count). */
+static long hd_seen[11];
+static void on_holdtrap(int sig, siginfo_t *si, void *ctx) {
+  ucontext_t *uc = ctx;
+  greg_t *g = uc->uc_mcontext.gregs;
+  unsigned char *pc = (unsigned char *)g[REG_RIP];
+  long *fp = (long *)g[REG_RBP];
+  (void)sig; (void)si;
+  hd_seen[0] = pc[-1] == 0xcc && pc[0] == argtrap_code;
+  hd_seen[1] = g[REG_RCX]; hd_seen[2] = g[REG_RDI]; hd_seen[3] = g[REG_RSI]; hd_seen[4] = g[REG_RDX];
+  hd_seen[5] = fp[-2]; hd_seen[6] = fp[-3];
+  for (int k = 0; k < 4; k++) hd_seen[7 + k] = fp[hm_off[k] / 8];
+  siglongjmp(ac_jb, 1);
+}
+static long hd5_want(const long *a) {
+  long n = 10, x1 = a[0] + 1, x2 = a[1] * 3, x3 = a[2] + x1, x4 = a[3] ^ x2, x5 = a[4] - x3, x6 = x1 + x2,
+       x7 = x3 * x4, x8 = x5 + x6, x9 = x7 ^ x8, x10 = x9 + n;
+  return a[4] + 2 * a[3] + 3 * a[2] + 4 * a[1] + 5 * a[0]
+         + x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8 + x9 + x10;
+}
+static void hold_tests(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = on_holdtrap; sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGTRAP, &sa, 0);
+  const long a[5] = {101, 202, 303, 404, 505}, t[5] = {7777, 202, 303, 404, 505};
+  volatile int trapped;
+  long r = call_lisp5(hd5, a[0], a[1], a[2], a[3], a[4], 5);
+  int ok = r == hd5_want(a);
+  printf(\"%s hd5 (holdargs 5 count) => %ld (want %ld)\\n\", ok ? \"ok  \" : \"FAIL\", r, hd5_want(a));
+  if (!ok) fails++;
+  trapped = 0; memset(hd_seen, 0, sizeof hd_seen);
+  if (sigsetjmp(ac_jb, 1) == 0) call_lisp5(hd5, t[0], t[1], t[2], t[3], t[4], 5); else trapped = 1;
+  ok = trapped && hd_seen[0] && hd_seen[1] == 10 && hd_seen[2] == t[0] && hd_seen[3] == t[1]
+       && hd_seen[4] == t[2] && hd_seen[5] == t[3] && hd_seen[6] == t[4];
+  printf(\"%s hd5 trap in the range: %s, rcx=%ld rdi=%ld rsi=%ld rdx=%ld [rbp-16]=%ld [rbp-24]=%ld\\n\",
+         ok ? \"ok  \" : \"FAIL\", trapped ? \"trap\" : \"no trap\",
+         hd_seen[1], hd_seen[2], hd_seen[3], hd_seen[4], hd_seen[5], hd_seen[6]);
+  if (!ok) fails++;
+  r = call_lisp(hdm, a[0], a[1], a[2], 3);
+  ok = r == a[2] + 2 * a[1] + 3 * a[0] + 6;
+  printf(\"%s hdm (homes moved) => %ld (want %ld)\\n\", ok ? \"ok  \" : \"FAIL\", r, a[2] + 2 * a[1] + 3 * a[0] + 6);
+  if (!ok) fails++;
+  trapped = 0; memset(hd_seen, 0, sizeof hd_seen);
+  if (sigsetjmp(ac_jb, 1) == 0) call_lisp(hdm, t[0], t[1], t[2], 3); else trapped = 1;
+  ok = trapped && hd_seen[0] && hd_seen[7] == t[0] && hd_seen[8] == t[1] && hd_seen[9] == t[2] && hd_seen[10] == 6;
+  printf(\"%s hdm trap after the call: %s, homes %ld %ld %ld count %ld\\n\", ok ? \"ok  \" : \"FAIL\",
+         trapped ? \"trap\" : \"no trap\", hd_seen[7], hd_seen[8], hd_seen[9], hd_seen[10]);
+  if (!ok) fails++;
+  signal(SIGTRAP, SIG_DFL);
+}
 int trap_tests(void) {
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
@@ -2709,6 +2831,8 @@ int trap_tests(void) {
   fptrap_tests();
   printf(\"-- argcheck: the entry's argument count, checked before rsp moves (qbcl #11)\\n\");
   argcheck_tests();
+  printf(\"-- holdargs: the arguments' homes kept through the entry's range (qbcl #11)\\n\");
+  hold_tests();
   return fails;
 }
 ")
@@ -2722,7 +2846,65 @@ int trap_tests(void) {
             (loop for r below 16
                   collect (format nil "{~{~d~^, ~}}" (qbe::test-trap-sc+offset-bytes r))))
     (format s "static const int trap_enc_len[16] = {~{~d~^, ~}};~%"
-            (loop for r below 16 collect (length (qbe::test-trap-sc+offset-bytes r))))))
+            (loop for r below 16 collect (length (qbe::test-trap-sc+offset-bytes r))))
+    ;; qbcl #11 (holdargs): where hdm's homes are (its :arg-homes report)
+    (format s "static const int hm_off[4] = {~{~d~^, ~}};~%"
+            (loop for (nil (kind nil disp) moved) in (arg-homes-of "hdm")
+                  collect (if (and moved (eq kind :frame)) disp (error "hdm: a home not moved to a slot"))))))
+
+(defun arg-homes-of (name &optional (module *lisp-module*))
+  "Function NAME of MODULE through the pipeline and the encoder: its
+:arg-homes report's homes, or NIL (with its fixups and fn as more values)."
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*))
+    (qbe::reset-stash)
+    (let ((fn (find name (qbe::module-funcs (qbe:parse-string module)) :key #'qbe::fn-name :test #'string=)))
+      (qbe::be-backend-pipeline fn)
+      (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+        (declare (ignore code syms))
+        (values (getf (find :arg-homes fixups :key (lambda (f) (getf f :kind))) :addend) fixups fn)))))
+
+;;; qbcl #11 (holdargs): what the encoder reports (one :arg-homes, where the
+;;; caller passed each value unless the range writes its register), none for
+;;; a function without holdargs; and the post-allocation check: an
+;;; instruction written into the range afterwards that writes a held home is
+;;; refused.
+(defun check-arg-homes ()
+  (flet ((fail (fmt &rest args) (format t "FAIL arg homes: ~?~%" fmt args) (uiop:quit 1)))
+    (multiple-value-bind (homes fixups) (arg-homes-of "hd5")
+      (unless (= 1 (count :arg-homes fixups :key (lambda (f) (getf f :kind))))
+        (fail "hd5: not one :arg-homes report"))
+      (unless (equal homes '((0 (:gpr :l 7) nil) (1 (:gpr :l 6) nil) (2 (:gpr :l 2) nil)
+                             (3 (:frame :l -16 5) nil) (4 (:frame :l -24 5) nil) (:count (:gpr :l 1) nil)))
+        (fail "hd5 reports ~s" homes))
+      (format t "ok   arg homes: hd5 ~s~%" homes))
+    (let ((homes (arg-homes-of "hdm")))
+      (unless (and (equal (mapcar #'first homes) '(0 1 2 :count))
+                   (every (lambda (h) (and (third h) (eq (first (second h)) :frame))) homes)
+                   (= 4 (length (remove-duplicates (mapcar (lambda (h) (third (second h))) homes)))))
+        (fail "hdm reports ~s" homes))
+      (format t "ok   arg homes: hdm (moved) ~s~%" homes))
+    (multiple-value-bind (homes fixups) (arg-homes-of "ac2")
+      (when (or homes (find :arg-homes fixups :key (lambda (f) (getf f :kind))))
+        (fail "ac2 (no holdargs) reports homes"))
+      (format t "ok   arg homes: none without holdargs~%"))
+    (dolist (w (list (list "a held register written" "register"
+                           (qbe::make-ins :op :copy :cls :l :to (qbe::rg qbe::+rdi+) :arg0 (qbe::rg qbe::+rax+)))
+                     (list "a call" "register"
+                           (qbe::make-ins :op :call :cls :l :arg0 (qbe::rg qbe::+rax+)
+                                          :arg1 (qbe::make-call-ref (qbe::lisp-mask :nreg 0))))
+                     (list "a stack home written" "slot"
+                           (qbe::make-ins :op :storel :cls :w :arg0 (qbe::rg qbe::+rax+)
+                                          :arg1 (qbe::lisp-stack-arg-slot 0)))))
+      (destructuring-bind (what needle ins) w
+        (let ((fn (nth-value 2 (arg-homes-of "hd5"))))
+          (let* ((start (qbe::fn-start fn)) (at (position :holdready (qbe::blk-ins start) :key #'qbe::ins-op)))
+            (setf (qbe::blk-ins start) (append (subseq (qbe::blk-ins start) 0 (1+ at)) (list ins)
+                                               (subseq (qbe::blk-ins start) (1+ at)))))
+          (let ((err (let ((qbe::*target* qbe::*amd64-sbcl-target*))
+                       (handler-case (progn (qbe::argholds-check fn) nil) (error (c) (princ-to-string c))))))
+            (unless (and err (search "a held home inside the entry's range" err) (search needle err))
+              (fail "~a in the range not refused (~a)" what err))
+            (format t "ok   arg homes: ~a in the range refused~%" what)))))))
 
 (defun write-file (path text)
   (with-open-file (s path :direction :output :if-exists :supersede) (write-string text s))
@@ -2828,6 +3010,46 @@ int trap_tests(void) {
 @bad
   testargtrap
   jmp @ok
+}")
+    ;; qbcl #11 (holdargs): nothing outside the entry's range enters it or
+    ;; one of its exits (backend.lisp argholds-plan); the parameters named
+    ;; exist; `lisp` only
+    ("holdargs: an exit also reached from outside the range" "also reached from @e1"
+     "export lisp holdargs 1 function l $hdout(l %a) {
+@start
+  %c =l ceql %a, 0
+  jnz %c, @e1, @e2
+@e1
+  testlamstart
+  jmp @e2
+@e2
+  testlamstart
+  ret %a
+}")
+    ("holdargs: a range block entered from outside" "also reached from @e1"
+     "export lisp holdargs 1 function l $hdin(l %a) {
+@start
+  %c =l ceql %a, 0
+  jnz %c, @r, @e1
+@r
+  %b =l add %a, 1
+  jmp @e2
+@e1
+  testlamstart
+  jmp @r
+@e2
+  testlamstart
+  ret %a
+}")
+    ("holdargs: more than the parameters" "holdargs 2, but"
+     "export lisp holdargs 2 function l $hdmany(l %a) {
+@start
+  ret %a
+}")
+    ("holdargs on a plain function" "holdargs without lisp"
+     "export holdargs 1 function l $hdplain(l %a) {
+@start
+  ret %a
 }")
     ("lispsetcount for 4 values" "lispsetcount"
      "export lisp function l $four(l %n) {
@@ -3254,6 +3476,7 @@ export lisp function l $ds2(l %x, l %f) {
 
 (defun run ()
   (check-refused)
+  (check-arg-homes)
   (check-contexts)
   (check-call-returns)
   (check-debug-points)

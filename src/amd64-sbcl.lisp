@@ -273,12 +273,29 @@ down."
     (dolist (i mores) (emit :copy :l (ins-to i) (rg *lisp-more-ctx-reg*) nil))
     (setf (fn-lispstk fn) (if nmore (max nstk (- nmore +lisp-nregargs+)) nstk)
           (fn-lispmore fn) nmore)
-    ;; fn-reg = the registers live on entry, i.e. the ones read above
+    ;; not upstream (qbcl #11, backend.lisp argholds-plan): `holdargs N`
+    ;; names parameters the function has
+    (let ((h (fn-argholds fn)))
+      (when (and h (> (car h) (+ nreg nstk)))
+        (error "qbe amd64_sbcl: holdargs ~d, but ~a has ~d parameters" (car h) (fn-name fn) (+ nreg nstk))))
+    ;; fn-reg = the registers live on entry, i.e. the ones read above (and
+    ;; the count's, which `holdargs N count` reads: backend.lisp)
     (setf (fn-reg fn)
-          (let ((m (logior (if env (ash 1 +rax+) 0) (if argcs (ash 1 +rcx+) 0)
+          (let ((m (logior (if env (ash 1 +rax+) 0)
+                           (if (or argcs (cdr (fn-argholds fn))) (ash 1 +rcx+) 0)
                            (if mores (ash 1 *lisp-more-ctx-reg*) 0))))
             (dotimes (j nreg m) (setf m (logior m (ash 1 (aref *lisp-arg-regs* j)))))))
     0))
+
+(defun lisp-arg-passing-location (fn key)
+  "Not upstream (qbcl #11; target.lisp arg-holds, backend.lisp argholds-plan):
+where a `lisp` function's value KEY arrives -- parameter KEY's register
+(RDI/RSI/RDX) or incoming stack slot ([rbp-16-8j] for parameter 3+j), or for
+:count the argument count's register (RCX)."
+  (declare (ignore fn))
+  (cond ((eq key :count) (rg +rcx+))
+        ((< key +lisp-nregargs+) (rg (aref *lisp-arg-regs* key)))
+        (t (lisp-stack-arg-slot (- key +lisp-nregargs+)))))
 
 (defun sel-ret-lisp (b fn setvals setcount &optional setregs retasm)
   "Lower a Lisp function's return.  RDI = the `ret` value, RSI/RDX = values 1/2

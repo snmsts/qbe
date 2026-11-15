@@ -347,6 +347,21 @@ or NIL if C names something else."
                         :addend (list (car key) (cdr key) entries)))
               (enc-fixups e))))))
 
+;;; Not upstream (qbcl #11, backend.lisp argholds-plan): at `holdready`, where
+;;; every held value is in its home,
+;;;   (:offset pc :symbol nil :kind :arg-homes
+;;;    :addend ((key location moved) ...))
+;;; KEY a parameter index or :count, LOCATION as ctx-operand writes it, MOVED
+;;; true for a home the function stored the value into (its register is
+;;; written in the entry's range), NIL for where the caller passed it.  No
+;;; relocation.
+(defun enc-note-arg-homes (e)
+  (let* ((es (enc-es e)) (p (fn-argholds-plan (es-fn es))))
+    (push (list :offset (here e) :symbol nil :kind :arg-homes
+                :addend (loop for (k home moved) in (getf p :homes)
+                              collect (list k (ctx-operand home :l es) moved)))
+          (enc-fixups e))))
+
 (defun enc-note-ctx (e i reg-ref reg-cls rm-ref rm-cls)
   "Report I's context mark, if any, for the instruction about to be encoded at
 (here E), whose operands are REG-REF and RM-REF."
@@ -680,7 +695,9 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
     ;; qbcl #11 S3: a debug point as the instruction starts
     (when (and (ins-ctx i) (not (eq op :call))) (enc-note-dbg e i :before))
     (cond
-      ((member op '(:nop :keepalive)))   ; keepalive: gcroots.lisp, emits nothing
+      ;; keepalive: gcroots.lisp; hold: backend.lisp (qbcl #11)
+      ((member op '(:nop :keepalive :hold)))
+      ((eq op :holdready) (enc-note-arg-homes e))   ; qbcl #11 (backend.lisp)
       ((target-op op) (funcall (target-op-encode (target-op op)) e i)) ; target-ops.lisp
       ((eq op :call) (enc-call e i))
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))

@@ -272,10 +272,12 @@ in place and replaces in/out with register-resident sets (spill.c spill)."
                        (when (>= tid +tmp0+) (bs-clr v tid)))))
                  (emiti i)
                  (let ((r (bs-regmask v))) (unless (zerop r) (sp-sethint v r))))))))
-        ;; invariant: only rglob (+ params at start) remain in registers
+        ;; invariant: only rglob (+ params at start) remain in registers;
+        ;; not upstream (qbcl #11, backend.lisp argholds-plan): also a held
+        ;; home's register, live through the entry's range
         (if (eq b (fn-start fn))
             (assert (= (bs-regmask v) (logior (tg-rglob) (fn-reg fn))))
-            (assert (= (bs-regmask v) (tg-rglob))))
+            (assert (= (logandc2 (bs-regmask v) (argholds-live-regs fn b)) (tg-rglob))))
         ;; phis: store if register-resident, else demote live phi to a slot
         (dolist (p (blk-phis b))
           (let ((tid (tmp-id (phi-to p))))

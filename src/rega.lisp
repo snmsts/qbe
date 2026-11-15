@@ -311,6 +311,27 @@ a slot; the other recorded temps go to its skipped list with the reason."
                ;; and the argument copies before the call need to find it here.
                (dolist (rid argr)
                  (when (= (ra-rfind cur rid) -1) (ra-move rid nil cur)))))
+            ;; not upstream (qbcl #11, backend.lisp argholds-plan): a `hold`
+            ;; mark reads the registers it holds, so up from here no temp
+            ;; may be in them.  A temp given one of them below the mark is
+            ;; moved to another register here: the copy back runs right
+            ;; after the mark.
+            (:hold
+             (pop *emitted*)
+             (dolist (a (ins-xargs i))
+               (let ((r (reg-id a)))
+                 (when (= (ra-rfind cur r) -1)
+                   (when (bs-has (rmap-b cur) r)
+                     (let* ((n (position r (rmap-rr cur) :end (rmap-n cur)))
+                            (tt (aref (rmap-tt cur) n)))
+                       (ra-rfree cur tt)
+                       (bs-set (rmap-b cur) r)
+                       (let ((r2 (ref-tid (ra-ralloc cur tt))))
+                         (bs-clr (rmap-b cur) r)
+                         (emit :copy (tmp-cls (ra-tmp tt)) (tid-ref r *ra-fn*) (tid-ref r2 *ra-fn*) nil)
+                         (incf *ra-stmov*))))
+                   (ra-radd cur r r))))
+             (push i *emitted*))
             (:copy
              (when (ra-regcpy i)
                (pop *emitted*)                ; curi++
@@ -431,7 +452,9 @@ vector; bubbles t* left while it should precede its left neighbour."
                             (lambda (a b) (if (= (blk-loop a) (blk-loop b))
                                               (< (blk-id a) (blk-id b))
                                               (> (blk-loop a) (blk-loop b)))))))
-      (loop for i in (blk-ins (fn-start fn))
+      ;; not upstream (qbcl #11): past `holdargs`' stores (backend.lisp)
+      (loop for i in (let ((ins (blk-ins (fn-start fn))))
+                       (if (fn-argholds-plan fn) (rest (member :holdready ins :key #'ins-op)) ins))
             while (and (eq (ins-op i) :copy) (reg-p (ins-arg0 i)))
             do (ra-sethint (tmp-id (ins-to i)) (reg-id (ins-arg0 i))))
       (dolist (b blk)
