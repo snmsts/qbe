@@ -355,9 +355,12 @@ gives each of the function's first N parameters, and with `count` the
 incoming argument count, ONE home from the entry until the function's *entry
 range* ends. Its meaning is target-agnostic. The entry range is the start
 block and every block reachable from it without entering a block that holds
-a `:boundary` op (E6), `argcheck`'s `@bad` left out (A11: the prologue enters
-it before the start block runs, with the entry state); the boundary blocks it
-reaches are its exits. No block outside the range may enter it or one of its
+a target op declared `:range-end t` (qbcl's `lamstart.K`, where its next
+lambda starts), `argcheck`'s `@bad` left out (A11: the prologue enters it
+before the start block runs, with the entry state); the `:range-end` blocks it
+reaches are its exits. Other layout segments (E6) it reaches are in it (qbcl's
+`elsstart.0`: the entry's own elsewhere code, such as an allocation's slow
+path, which jumps back), as SBCL's XEP covers its elsewhere code. No block outside the range may enter it or one of its
 exits (refused: the producer gives such an exit a block of its own). A value's
 home is where the caller passed it (`target-arg-holds`: amd64_sbcl's
 RDI/RSI/RDX, the incoming stack slot `[rbp-16-8j]`, RCX for the count),
@@ -366,7 +369,7 @@ a call, which clobbers every caller-save register): then the start block
 stores the register into a fresh 8-byte slot of the function's own, first
 thing (the passing registers are as the caller left them there), and that
 slot is the home. A register home is kept by a code-less `hold` mark that
-reads it at each exit, right after the boundary op, and at the end of each
+reads it at each exit, right after the `:range-end` op, and at the end of each
 range block without a successor: liveness has the register live through the
 range, spill counts it, and rega gives it to no temp there (a temp rega gave
 that register after the mark moves out of it at the mark; a parameter's temp
@@ -395,7 +398,7 @@ Where: `src/parse.lisp` (the attribute); `src/ir.lisp` `fn-argholds`,
 `fn-argholds-plan`; `src/target.lisp` `arg-holds` (amd64_sbcl's
 `lisp-arg-passing-location`, `src/amd64-sbcl.lisp`, set in
 `src/amd64-targ.lisp`); `src/target-ops.lisp` `target-op-check` (the
-refusal); `src/backend.lisp` `argholds-range`, `ins-reg-writes`,
+refusal), `:range-end`, `blk-range-end-p`; `src/backend.lisp` `argholds-range`, `ins-reg-writes`,
 `argholds-plan`, `argholds-live-regs`, `argholds-check`; `src/ops.lisp`
 (`hold`, `holdready`); `src/spill.lisp` (the block-start invariant);
 `src/rega.lisp` `ra-doblk` (the `hold` mark), `rega` (hints past the
@@ -403,7 +406,8 @@ stores); `src/amd64-emit.lisp` `be-backend-pipeline`, `be-emitins`;
 `src/amd64-encode.lisp` `enc-ins`, `enc-note-arg-homes`.
 Tests: sbcl-e2e (a range under register pressure trapping with RCX,
 RDI/RSI/RDX and the stack arguments as the caller left them; a range that
-calls, its homes moved, trapping with the values at the reported slots; the
+calls, its homes moved, trapping with the values at the reported slots; a
+range reaching a segment that does not end it, which calls and jumps back; the
 reports; the shapes refused; a write to a held register, a call and a store
 to a stack home put into the range after allocation, each refused by
 `argholds-check`), sbcl-encode, sbcl-refusals. Scope: the meaning and the
@@ -723,3 +727,8 @@ that SBCL's code happened to hit first.
 - print: an op known only by an alias prints the alias, so `-d` dumps parse
   again (`*alias-print-names*`, `src/ops.lisp`).
 - Tests and CI write scratch files under `TMPDIR`.
+- spill ranks every register above every temp when it limits what stays in
+  registers (`tcmp0-lt`, `src/spill.lisp`). A temp's cost is an integer here,
+  not spill.c's wrapping `uint`, and deep loop nests made it a bignum above the
+  registers' `most-positive-fixnum`; `sp-limit` then tried to spill a register
+  ("cannot spill register", qbcl #11). Test: `test/spill.lisp`.

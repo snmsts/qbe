@@ -222,10 +222,13 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
 ;;; one place for the whole XEP.
 ;;;
 ;;; The entry range is the start block and every block reachable from it
-;;; without entering a block that starts a layout segment (a :boundary op,
-;;; E6), leaving out `argcheck`'s @bad (A11: the prologue enters it with the
-;;; entry state, before the start block runs).  The boundary blocks it reaches
-;;; are its exits.  Nothing outside the range may enter it, nor an exit
+;;; without entering a block that holds a :range-end target op (qbcl's
+;;; `lamstart.K`, where the next lambda starts: target-ops.lisp), leaving out
+;;; `argcheck`'s @bad (A11: the prologue enters it with the entry state,
+;;; before the start block runs).  The :range-end blocks it reaches are its
+;;; exits.  Other layout segments the range reaches (the entry's own
+;;; elsewhere code, such as an allocation's slow path that jumps back) are
+;;; part of it, as SBCL's XEP covers its elsewhere code.  Nothing outside the range may enter it, nor an exit
 ;;; (refused: a producer gives such an exit a block of its own).
 ;;;
 ;;; A value's home is where the caller passed it (target-arg-holds: its
@@ -238,7 +241,7 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
 ;;; value's home there (:arg-homes).
 ;;;
 ;;; A register home is kept by a code-less `hold` mark reading it at each
-;;; exit (right after the boundary op) and at the end of each range block
+;;; exit (right after the :range-end op) and at the end of each range block
 ;;; without a successor (hlt, ret).  Liveness then has it live through the
 ;;; whole range, spill counts it there, and rega gives that register to no
 ;;; temp there (and moves a temp it gave the register after the mark out of
@@ -250,7 +253,7 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
 
 (defun argholds-range (fn)
   "FN's entry range (see above): (values BLOCKS EXITS IN), BLOCKS from the
-start block on, EXITS the boundary blocks it reaches, IN a table of BLOCKS."
+start block on, EXITS the :range-end blocks it reaches, IN a table of BLOCKS."
   (let* ((start (fn-start fn))
          (bad (and (eq (blk-jmp-type start) :argcheck) (blk-s2 start)))
          (in (make-hash-table :test 'eq)) (exits '()) (order '()) (work (list start)))
@@ -260,7 +263,7 @@ start block on, EXITS the boundary blocks it reaches, IN a table of BLOCKS."
         (push b order)
         (dolist (s (list (blk-s1 b) (blk-s2 b)))
           (when (and s (not (eq s bad)) (not (gethash s in)) (not (member s exits)))
-            (if (blk-boundary-p s)
+            (if (blk-range-end-p s)
                 (push s exits)
                 (progn (setf (gethash s in) t) (push s work)))))))
     (values (nreverse order) (nreverse exits) in)))
@@ -316,7 +319,7 @@ successor -- in fn-argholds-plan.  Nothing for a function without
                   (append (nreverse stores) (list (make-ins :op :holdready :cls :w)) (blk-ins start)))
             (when marks
               (dolist (x exits)
-                (let ((at (position-if (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-boundary d))))
+                (let ((at (position-if (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-range-end d))))
                                        (blk-ins x))))
                   (setf (blk-ins x) (append (subseq (blk-ins x) 0 (1+ at))
                                             (list (make-ins :op :hold :cls :w :xargs (copy-list marks)))

@@ -183,8 +183,8 @@ it.
 The arguments' homes (qbcl #11): `lisp holdargs N [count] function ...` keeps
 each of the first N parameters, and with `count` the argument count, in one
 home from the entry until the entry's range ends (the start block and what it
-reaches before a block holding a `:boundary` op, `argcheck`'s `@bad` left
-out). The home is where the caller passed the value (RDI/RSI/RDX, the incoming
+reaches before a block holding a target op declared `:range-end`, `argcheck`'s
+`@bad` left out). The home is where the caller passed the value (RDI/RSI/RDX, the incoming
 stack slot, RCX), unless the range's own code writes that register (a
 definition, or a call): then the start block first stores the register into a
 slot of its own, and that slot is the home. The allocator gives a held

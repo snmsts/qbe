@@ -78,11 +78,17 @@
       :emit (lambda (i e) (declare (ignore e)) (error "~a reached emit: ~s" name i))
       :encode (lambda (e i) (declare (ignore e)) (error "~a reached the encoder: ~s" name i)))))
 
-;;; qbcl #11 (holdargs, SBCL-EXTENSIONS.md A12): a test-only layout-segment
-;;; boundary (E6) standing in for qbcl's `lamstart.K`, the end of an entry's
-;;; range.  Emits nothing.
+;;; qbcl #11 (holdargs, SBCL-EXTENSIONS.md A12): test-only layout-segment
+;;; boundaries (E6) standing in for qbcl's `lamstart.K`, which ends an entry's
+;;; range (:range-end), and `elsstart.K`, which does not (the entry's own
+;;; elsewhere code is in its range).  Both emit nothing.
 (register-target-op :test-lamstart
   :il-name "testlamstart" :targets '("amd64_sbcl") :result nil :args '()
+  :effect :writes-state :boundary t :range-end t
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore e i))))
+(register-target-op :test-elsstart
+  :il-name "testelsstart" :targets '("amd64_sbcl") :result nil :args '()
   :effect :writes-state :boundary t
   :emit (lambda (i e) (declare (ignore i e)))
   :encode (lambda (e i) (declare (ignore e i))))

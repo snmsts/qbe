@@ -570,6 +570,34 @@ export lisp holdargs 3 count function l $hdm(l %a, l %b, l %c) {
   testargtrap
   hlt
 }
+# hdel: a segment that does not end the range (testelsstart, as an entry's own
+# elsewhere code) is in it: its call moves the homes, and it may jump back.
+export lisp holdargs 2 function l $hdel(l %a, l %b) {
+@start
+  argcheck 2, 2, @bad, @ok
+@ok
+  %c =l ceql %a, 0
+  jnz %c, @slow, @join
+@join
+  %z =l phi @ok 1, @slow %y
+  %t1 =l ceql %b, 7777
+  jnz %t1, @trap, @body
+@trap
+  testargtrap
+  hlt
+@body
+  testlamstart
+  %r =l add %a, %b
+  %q =l add %r, %z
+  ret %q
+@slow
+  testelsstart
+  %y =l call lisp $id(l %b)
+  jmp @join
+@bad
+  testargtrap
+  hlt
+}
 # `call lisp pushed` (qbcl #31, SBCL's CALL-VARIABLE): N values pushed below
 # %st (value i at [%st-8(i+1)], i+2 here) become %fn's arguments in place.
 # The callee pops them: rsp must be back at %st after the call, which the
@@ -2613,7 +2641,7 @@ extern long trap4(), trap4loop(), trap8();
 extern long fpgvn(), fploop(), fpsel();
 extern long call_lisp5(void *fn, long a0, long a1, long a2, long a3, long a4, long nargs);
 extern long ac2(), ac5(), ac0(), acr(), acz(), acm(), acm2();
-extern long hd5(), hdm();
+extern long hd5(), hdm(), hdel();
 ~a
 static const int hw2greg[16] = { REG_RAX, REG_RCX, REG_RDX, REG_RBX, REG_RSP, REG_RBP, REG_RSI,
   REG_RDI, REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15 };
@@ -2811,6 +2839,14 @@ static void hold_tests(void) {
   printf(\"%s hdm trap after the call: %s, homes %ld %ld %ld count %ld\\n\", ok ? \"ok  \" : \"FAIL\",
          trapped ? \"trap\" : \"no trap\", hd_seen[7], hd_seen[8], hd_seen[9], hd_seen[10]);
   if (!ok) fails++;
+  r = call_lisp(hdel, 5, 6, 0, 2);
+  ok = r == 12;
+  printf(\"%s hdel (no elsewhere call) => %ld (want 12)\\n\", ok ? \"ok  \" : \"FAIL\", r);
+  if (!ok) fails++;
+  r = call_lisp(hdel, 0, 6, 0, 2);
+  ok = r == 12;
+  printf(\"%s hdel (the elsewhere call) => %ld (want 12)\\n\", ok ? \"ok  \" : \"FAIL\", r);
+  if (!ok) fails++;
   signal(SIGTRAP, SIG_DFL);
 }
 int trap_tests(void) {
@@ -2883,6 +2919,10 @@ int trap_tests(void) {
                    (= 4 (length (remove-duplicates (mapcar (lambda (h) (third (second h))) homes)))))
         (fail "hdm reports ~s" homes))
       (format t "ok   arg homes: hdm (moved) ~s~%" homes))
+    (let ((homes (arg-homes-of "hdel")))
+      (unless (and (equal (mapcar #'first homes) '(0 1)) (every #'third homes))
+        (fail "hdel (a call in a segment inside the range) reports ~s" homes))
+      (format t "ok   arg homes: hdel (the range's own other segment calls: moved) ~s~%" homes))
     (multiple-value-bind (homes fixups) (arg-homes-of "ac2")
       (when (or homes (find :arg-homes fixups :key (lambda (f) (getf f :kind))))
         (fail "ac2 (no holdargs) reports homes"))

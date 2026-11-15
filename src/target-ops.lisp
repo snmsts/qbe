@@ -79,6 +79,11 @@
   ;; end (BLK-BOUNDARY-P).  A function without such an op is laid out as
   ;; upstream does.
   boundary
+  ;; not upstream (qbcl #11, backend.lisp argholds-plan): t if a block holding
+  ;; the op ends a `holdargs` function's entry range (qbcl's `lamstart.K`: the
+  ;; next lambda starts there).  Other blocks, :boundary ones included (the
+  ;; entry's own elsewhere code), are in the range when the range reaches them.
+  range-end
   ;; not upstream (qbcl #11 S5): NIL, or a function of the instruction giving
   ;; a number of bytes N >= 0.  On a :boundary op only.  The encoder leaves N
   ;; bytes free right before the segment the op starts, at the address the
@@ -107,6 +112,12 @@ predecessor, and rega puts each edge-move block at the end of its
 predecessor's segment (ra-edge-blocks).  A segment runs from one boundary
 block (or the function's first block) up to the next."
   (some (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-boundary d))))
+        (blk-ins b)))
+
+(defun blk-range-end-p (b)
+  "Not upstream (qbcl #11): does block B hold a :range-end target op, the end
+of a `holdargs` function's entry range (backend.lisp argholds-range)?"
+  (some (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-range-end d))))
         (blk-ins b)))
 
 (defun ins-gap-op (i)
@@ -161,7 +172,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 (defun register-target-op (op &key il-name targets result args list-args
                                    (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
-                                   isel emit encode ctx boundary gap)
+                                   isel emit encode ctx boundary gap range-end)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
@@ -207,7 +218,8 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :needs-frame needs-frame :fixed-regs fixed-regs
                         :clobbers clobbers :lower lower :isel isel
                         :emit emit :encode encode :ctx ctx
-                        :boundary (and boundary t) :gap gap))
+                        :boundary (and boundary t) :gap gap
+                        :range-end (and range-end t)))
   op)
 
 (defmacro define-target-op (op &body options)
@@ -223,7 +235,8 @@ instruction and the function that emits what isel should produce.
 :ctx :before, :after or :start lets the IL mark the op `ctx N` (a debug
 point, dbglive.lisp).  :boundary t makes the op a layout segment's start
 (BLK-BOUNDARY-P); :gap, a function of the instruction, the bytes to leave
-free before that segment (BLK-SEGMENT-GAP).
+free before that segment (BLK-SEGMENT-GAP).  :range-end t: a block holding the
+op ends a `holdargs` function's entry range (BLK-RANGE-END-P).
 Every option is data (unevaluated) except :emit, :encode, :isel and :gap, which are code;
 register names in :fixed-regs and :clobbers are constants, read at
 registration."
