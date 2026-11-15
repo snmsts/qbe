@@ -99,6 +99,21 @@
             (format t "~&~a: ~a~%" (qbe:fn-name fn) e)))))
     (values raw norm sup unsup total)))
 
+;;; Not upstream: a temp whose spill cost (an integer here, deep loop nests
+;;; make it a bignum) exceeds a register's most-positive-fixnum must still rank
+;;; below every register, which sp-limit can never spill (qbcl #11 run53: a
+;;; "cannot spill register" in compiler.impure-cload.lisp).
+(let* ((fn (qbe::make-fn :name "costs")) (qbe::*sp-fn* fn))
+  (setf (qbe::fn-tmp fn) (make-array (+ qbe:+tmp0+ 1) :adjustable t :fill-pointer (+ qbe:+tmp0+ 1)))
+  (dotimes (i (+ qbe:+tmp0+ 1))
+    (setf (aref (qbe::fn-tmp fn) i) (qbe::make-tmp nil i)
+          (qbe::tmp-cost (aref (qbe::fn-tmp fn) i)) (if (< i qbe:+tmp0+) most-positive-fixnum (expt 10 50))))
+  (let ((big qbe:+tmp0+) (reg 3))
+    (unless (and (qbe::tcmp0-lt reg big) (not (qbe::tcmp0-lt big reg)))
+      (format t "~&FAIL a temp of cost 10^50 ranks above a register~%")
+      (sb-ext:exit :code 1))
+    (format t "~&ok   a temp of cost 10^50 ranks below every register~%")))
+
 (let ((raw 0) (norm 0) (sup 0) (unsup 0) (tot 0))
   (dolist (p (corpus-files))
     (handler-case

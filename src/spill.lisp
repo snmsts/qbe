@@ -61,8 +61,16 @@
 
 ;;; --------------------------------------------------------------- tcmp / limit
 (defun tcmp0-lt (a b)
-  "spill.c tcmp0: order by cost DESCENDING (higher-cost kept in registers)."
-  (> (tmp-cost (sp-tmp a)) (tmp-cost (sp-tmp b))))
+  "spill.c tcmp0: order by cost DESCENDING (higher-cost kept in registers).
+Not upstream: a register (cost most-positive-fixnum, fill-cost) comes before
+every temp.  A temp's cost is an integer here, not spill.c's wrapping uint,
+and in deep loop nests it grows past most-positive-fixnum; ranked above a
+register, it made sp-limit try to spill that register (\"cannot spill
+register\").  The kept set differs only where that happened."
+  (let ((ra (< a +tmp0+)) (rb (< b +tmp0+)))
+    (if (or ra rb)
+        (and ra (not rb))
+        (> (tmp-cost (sp-tmp a)) (tmp-cost (sp-tmp b))))))
 
 (defun tcmp1-lt (a b)
   "spill.c tcmp1: members of *sp-fst* first, then by tcmp0."
