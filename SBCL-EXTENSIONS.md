@@ -369,7 +369,9 @@ slot is the home. A register home is kept by a code-less `hold` mark that
 reads it at each exit, right after the boundary op, and at the end of each
 range block without a successor: liveness has the register live through the
 range, spill counts it, and rega gives it to no temp there (a temp rega gave
-that register after the mark moves out of it at the mark). A stack home is
+that register after the mark moves out of it at the mark; a parameter's temp
+is not hinted to its held register, which it could have only past the range,
+at the cost of edge moves). A stack home is
 only read (qbe-cl stores to an incoming argument slot only for a tail call;
 nothing else gets a moved home's slot). `argholds-check`, after rega,
 refuses the function if anything in the range (rega's edge blocks included)

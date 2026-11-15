@@ -452,11 +452,15 @@ vector; bubbles t* left while it should precede its left neighbour."
                             (lambda (a b) (if (= (blk-loop a) (blk-loop b))
                                               (< (blk-id a) (blk-id b))
                                               (> (blk-loop a) (blk-loop b)))))))
-      ;; not upstream (qbcl #11): past `holdargs`' stores (backend.lisp)
-      (loop for i in (let ((ins (blk-ins (fn-start fn))))
+      ;; not upstream (qbcl #11): past `holdargs`' stores (backend.lisp),
+      ;; and no hint to a held register: the temp cannot have it in the
+      ;; entry's range, and having it only past the range costs edge moves
+      (loop with held = (getf (fn-argholds-plan fn) :held 0)
+            for i in (let ((ins (blk-ins (fn-start fn))))
                        (if (fn-argholds-plan fn) (rest (member :holdready ins :key #'ins-op)) ins))
             while (and (eq (ins-op i) :copy) (reg-p (ins-arg0 i)))
-            do (ra-sethint (tmp-id (ins-to i)) (reg-id (ins-arg0 i))))
+            do (unless (logbitp (reg-id (ins-arg0 i)) held)
+                 (ra-sethint (tmp-id (ins-to i)) (reg-id (ins-arg0 i)))))
       (dolist (b blk)
         (let ((n (blk-id b)))
           (setf *ra-loop* (blk-loop b) (rmap-n cur) 0)
