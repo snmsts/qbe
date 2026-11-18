@@ -124,7 +124,7 @@ would first be lowered:
 `check-abs-cons` is in `src/target.lisp`. wasm (`src/wasm.lisp`) has no abi1
 and no target record: `wa-emit-module` runs `lisp-conv-check` on every function
 first, under `*wasm-target*`, a record that holds only the name `wasm64`
-(qbcl #38 P4; before, wasm compiled a `lisp function` as an ordinary function
+(qbcl #38 QP4; before, wasm compiled a `lisp function` as an ordinary function
 and stopped on the rest with internal names). `test/sbcl-refusals.lisp` checks
 that every target but `amd64_sbcl` refuses each form of `lisp function` and
 `call lisp`, each Lisp-only op and each op declared for `amd64_sbcl` only, with
