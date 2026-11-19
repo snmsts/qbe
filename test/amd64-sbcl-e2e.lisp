@@ -3510,6 +3510,105 @@ export lisp function l $ds2(l %x, l %f) {
         (progn (format t "FAIL debug start: a :ctx :start op with an argument accepted~%") (uiop:quit 1))
         (format t "ok   debug start: a :ctx :start op with an argument refused~%"))))
 
+;;; dbgkeep (qbcl #11, the constants of debug variables;
+;;; src/amd64-sbcl-ops.lisp): `%j =l dbgkeep 10` is a copy the optimizer does
+;;; not see through.  Encoded only, as the debug points above.  In $dk1, %k
+;;; (copy 10) becomes the constant 10 in gvn and no point reports it; %j
+;;; (dbgkeep 10) and %f (dbgkeep of a double) stay temps and are reported at
+;;; both points, %j at the trap in a register that the code loads with 10.
+;;; In $dk2 (the shape of a definition gcm would move past the point: used in
+;;; one successor only) %m (an add) moves to @b and is not reported at mark 5;
+;;; %j (dbgkeep) stays in @start, live across the call, and is.  $dk3 and
+;;; $dk4 differ only by an unused dbgkeep: dropped, the same bytes.
+(defparameter *dbgkeep-module* "
+export lisp function l $dk1(l %x, l %y) {
+@start
+  %k =l copy 10
+  %j =l dbgkeep 10
+  %f =d dbgkeep d_1.5
+  %b =l call lisp %y(l %x) ctx 3
+  dbgtrap %b ctx 4
+  %g =d add %f, %f
+  %gi =l dtosi %g
+  %r =l add %k, %j
+  %r =l add %r, %gi
+  %r =l add %r, %b
+  ret %r
+}
+export lisp function l $dk2(l %x, l %y) {
+@start
+  %j =l dbgkeep 7
+  %m =l add %x, 7
+  %b =l call lisp %y(l %x) ctx 5
+  jnz %b, @a, @b
+@a
+  ret %b
+@b
+  %r =l add %j, %m
+  ret %r
+}
+export lisp function l $dk3(l %x) {
+@start
+  %r =l add %x, 1
+  ret %r
+}
+export lisp function l $dk4(l %x) {
+@start
+  %u =l dbgkeep 99
+  %r =l add %x, 1
+  ret %r
+}
+")
+
+(defun check-dbgkeep ()
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*) (bytes '()))
+    (qbe::reset-stash)
+    (flet ((fail (fmt &rest args)
+             (format t "FAIL dbgkeep: ~?~%" fmt args) (uiop:quit 1)))
+      (dolist (fn (qbe::module-funcs (qbe:parse-string *dbgkeep-module*)))
+        (let ((name (qbe::fn-name fn)))
+          (qbe::be-backend-pipeline fn)
+          (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+            (declare (ignore syms))
+            (push (cons name code) bytes)
+            (let ((pts (remove :debug-live fixups :key (lambda (f) (getf f :kind)) :test-not #'eq)))
+              (flet ((entries (n)
+                       (let ((f (find n pts :key (lambda (f) (second (getf f :addend))))))
+                         (unless f (fail "~a: no report for mark ~d" name n))
+                         (values (third (getf f :addend)) (getf f :offset))))
+                     (has (name entries) (assoc name entries :test #'string=)))
+                (cond
+                  ((string= name "dk1")
+                   (dolist (n '(3 4))
+                     (let ((e (entries n)))
+                       (when (has "k" e) (fail "dk1 mark ~d reports k (a copy of a constant): ~s" n e))
+                       (unless (and (has "j" e) (has "f" e)) (fail "dk1 mark ~d lacks j or f: ~s" n e))))
+                   ;; at the trap j is where the code wrote 10: a register
+                   ;; (movl $10, r32), or its frame slot (live across the
+                   ;; call: that, then movq r64, disp8(%rbp))
+                   (multiple-value-bind (e off) (entries 4)
+                     (let ((loc (second (has "j" e))) (before (coerce (subseq code 0 off) 'list)))
+                       (flet ((movimm (r) (append (if (>= r 8) (list #x41) '()) (list (+ #xb8 (logand r 7)) 10 0 0 0))))
+                         (unless (ecase (first loc)
+                                   (:gpr (search (movimm (car (last loc))) before))
+                                   (:frame (loop for r below 16
+                                                 thereis (search (append (movimm r)
+                                                                         (list (if (>= r 8) #x4c #x48) #x89
+                                                                               (logior #x45 (ash (logand r 7) 3))
+                                                                               (logand (third loc) #xff)))
+                                                                 before))))
+                           (fail "dk1: j at ~s, but no write of 10 there before the trap" loc)))))
+                   (format t "ok   dbgkeep: dk1 (k gone, j and f reported: ~s)~%" (entries 4)))
+                  ((string= name "dk2")
+                   (let ((e (entries 5)))
+                     (when (has "m" e) (fail "dk2 mark 5 reports m (control: gcm moves it to @b): ~s" e))
+                     (unless (has "j" e) (fail "dk2 mark 5 lacks j (dbgkeep kept in @start): ~s" e))
+                     (format t "ok   dbgkeep: dk2 (m moved and not reported, j kept: ~s)~%" e))))))))))
+    (unless (equalp (cdr (assoc "dk3" bytes :test #'string=)) (cdr (assoc "dk4" bytes :test #'string=)))
+      (format t "FAIL dbgkeep: an unused dbgkeep changed the code~%") (uiop:quit 1))
+    (format t "ok   dbgkeep: an unused dbgkeep is dropped (dk3 = dk4, ~d bytes)~%"
+            (length (cdr (assoc "dk3" bytes :test #'string=))))))
+
 (defun count-substr (needle hay)
   (loop with start = 0 for p = (search needle hay :start2 start)
         while p count t do (setf start (1+ p))))
@@ -3521,6 +3620,7 @@ export lisp function l $ds2(l %x, l %f) {
   (check-call-returns)
   (check-debug-points)
   (check-debug-start)
+  (check-dbgkeep)
   (check-spill-slots)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname (merge-pathnames "sbcl-e2e-lisp.s" (uiop:temporary-directory))) asm))

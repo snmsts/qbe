@@ -421,7 +421,8 @@ What: an op (or terminator) that exists for some targets only is declared
 once, and every stage reads the declaration: the parser, optab, print, the
 abi1 refusal, isel, the text emitter and the encoder. Properties:
 `:il-name`, `:targets` (others refuse it, naming it), `:result`, `:args`,
-`:effect` (`:pure`; `:reads-state`, pinned but droppable; `:writes-state`;
+`:effect` (`:pure`; `:reads-state`, pinned but droppable; `:opaque`, the same
+for every pass, for a value the optimizer must not see through (B6); `:writes-state`;
 `:mem-write`; `:barrier`: anything but `:pure` sets optab's pinned flag, which
 gvn and gcm read, and gcm's `canelim`, loadopt, isel's dead code elimination
 and rega read the effect itself), `:commutes`, `:needs-frame` (keeps an rbp frame),
@@ -491,6 +492,29 @@ Where: `src/parse.lisp` `parse-abs`; `src/ir.lisp` `abscon-p`;
 `as`, bytes and relocations; refused on the other amd64 targets).
 Scope: syntax everywhere; taken by amd64_sbcl only (`abs-cons t`), refused by
 the others.
+
+**B6. `dbgkeep` (qbcl #11, the constants of debug variables).**
+What: `%x =l dbgkeep 10` is `copy` that the optimizer does not see through
+(effect `:opaque`: pinned, droppable when unused). gvn does not replace `%x`
+by its operand, gcm does not move it out of its block, ifconvert leaves its
+branch alone; isel selects it as a plain `copy`, so nothing after isel sees
+it. Any class (w, l, s, d, o). A function without it compiles as before.
+Why: SBCL keeps a variable's value in its TN even when the value is a
+constant (a `MOVE` that copy propagation left), so the debugger shows it. In
+qbe-cl gvn turns `%x =l copy 10` into the constant 10, and a debug point
+(E4) has no temp to report. qbcl writes `dbgkeep` instead of `copy` for a
+constant moved into a variable that some code location shows (qbcl
+docs/debug-info-study.md 24, 25).
+Where: `src/amd64-sbcl-ops.lisp` (the declaration and its `:isel`);
+`src/target-ops.lisp` (`:opaque`, `target-op-removable-p`); `src/gcm.lisp`
+`canelim`. Tests: target-ops (gvn keeps it where a copy is replaced, gcm
+leaves it in its block and removes it unused), sbcl-e2e (`check-dbgkeep`: a
+debug point reports it, the copy of the same constant is not reported, the
+code writes the constant where it is reported, an unused one leaves the code
+unchanged), sbcl-refusals (refused on every other target, naming it).
+Scope: the meaning is target-agnostic; declared for amd64_sbcl only (the
+target that reports debug points), so other targets refuse it as any
+declared op. Moving it into optab later changes only where it is declared.
 
 ### C. The garbage collector
 

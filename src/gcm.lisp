@@ -106,13 +106,13 @@
 
 (defun canelim (i fn)
   "gcm.c canelim: pinned ins removable when unused (load/alloc/int-div).
-Not upstream: also a declared target op whose :effect is :reads-state
-(target-ops.lisp) -- pinned to keep its place, but harmless to drop; and
+Not upstream: also a declared target op whose :effect is :reads-state or
+:opaque (target-ops.lisp) -- pinned to keep its place, but harmless to drop; and
 (qbcl #37 D22) a float instruction pinned because it can trap, as an int-div."
   (or (isload-op (ins-op i)) (isalloc-op (ins-op i)) (isdivwl i)
       (and (fptrap-ins-p i) (sbcl-float-env-p fn))
       (let ((d (target-op (ins-op i))))
-        (and d (eq (target-op-effect d) :reads-state)))))
+        (and d (member (target-op-effect d) '(:reads-state :opaque))))))
 
 (defun copy-ins (i)
   (make-ins :op (ins-op i) :cls (ins-cls i) :to (ins-to i)

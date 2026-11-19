@@ -86,6 +86,7 @@
     ("setthread" "export function $f(l %x) {~%@s~%	setthread %x~%	ret~%}~%")
     ("setnil" "export function $f(l %x) {~%@s~%	setnil %x~%	ret~%}~%")
     ("setsp" "export function $f(l %x) {~%@s~%	setsp %x~%	ret~%}~%")
+    ("dbgkeep" "export function l $f() {~%@s~%	%r =l dbgkeep 10~%	ret %r~%}~%")
     ("nlxreturn" "export function $f() {~%@s~%	nlxreturn~%}~%")))
 
 (defun note (ok what)

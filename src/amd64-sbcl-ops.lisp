@@ -69,3 +69,24 @@
   :il-name "nlxreturn" :targets ("amd64_sbcl")
   :emit "ret"
   :bytes #(#xc3))
+
+;;; `%x =l dbgkeep 10` (qbcl #11, the constants of debug variables) is `copy`
+;;; whose result the optimizer must not see through: gvn does not replace %x
+;;; by its operand, gcm does not move it out of its block, and an if-convert
+;;; leaves its branch alone (pinned, effect :opaque).  So %x stays a temp
+;;; with a location, which a debug point (dbglive.lisp) can report, as SBCL
+;;; keeps a variable's value in its TN.  Dropped when unused, as a state read
+;;; (a temp with no use is live at no debug point).  isel selects it as a
+;;; plain copy, so nothing past isel sees it.  Any class (a variable may be a
+;;; word, an object, or a float).  Its meaning is target-agnostic; it is
+;;; declared here, for amd64_sbcl alone, because only this target reports
+;;; debug points to a client today.
+(define-target-op :dbgkeep
+  :il-name "dbgkeep" :targets ("amd64_sbcl") :result (:w :l :s :d :o) :args (:same)
+  :effect :opaque
+  :isel (lambda (i fn)
+          (let ((ic (copy-ins i)))
+            (setf (ins-op ic) :copy)
+            (emit-fix ic fn)))
+  :emit (lambda (i e) (declare (ignore i e)) (error "qbe: dbgkeep reached the emitter (isel selects it as copy)"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "qbe: dbgkeep reached the encoder (isel selects it as copy)")))

@@ -24,12 +24,14 @@
 ;;;   :pure          an ordinary computation: CSE'd, moved, dropped if unused
 ;;;   :reads-state   reads machine state (a register): pinned so it keeps its
 ;;;                  place against writes of that state, dropped if unused
+;;;   :opaque        a value the optimizer must not see through (qbcl #11:
+;;;                  amd64_sbcl's dbgkeep): as :reads-state for every pass
 ;;;   :writes-state  writes machine state outside memory: pinned, never dropped
 ;;;   :mem-write     writes memory: as :writes-state, and a store for loadopt
 ;;;   :barrier       as :writes-state, and a call for loadopt (memory is
 ;;;                  unknown afterwards)
 (defparameter *target-op-effects*
-  '(:pure :reads-state :writes-state :mem-write :barrier))
+  '(:pure :reads-state :opaque :writes-state :mem-write :barrier))
 
 (defstruct target-op
   op            ; internal keyword (the optab key)
@@ -275,7 +277,7 @@ keep the old rule (isel drops any unused result: upstream has no op with both
 a result and a side effect except call, whose result abi1 turns into a
 register)."
   (let ((d (target-op op)))
-    (or (null d) (and (member (target-op-effect d) '(:pure :reads-state)) t))))
+    (or (null d) (and (member (target-op-effect d) '(:pure :reads-state :opaque)) t))))
 
 ;;; ---- terminators -----------------------------------------------------------
 ;;;

@@ -152,6 +152,31 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
 	ret
 }"))))
 
+;;; :opaque (amd64_sbcl's dbgkeep, qbcl #11): gvn does not replace the
+;;; result by its operand (a copy of the same constant is, the control), gcm
+;;; does not move it to the block of its only use, and removes it unused.
+(let ((fmt "function l $f(l %x) {
+@s
+	%k =l ~a 10
+	jnz %x, @a, @b
+@a
+	ret %x
+@b
+	ret %k
+}"))
+  (let ((ctl (through-gcm (format nil fmt "copy")))
+        (fn (through-gcm (format nil fmt "dbgkeep"))))
+    (check "gvn replaces a copy of a constant (control)" (not (member :copy (fn-ops ctl))))
+    (check "gvn keeps a dbgkeep of a constant" (member :dbgkeep (fn-ops fn)))
+    (check "gcm leaves a dbgkeep in its block"
+           (member :dbgkeep (mapcar #'ins-op (blk-ins (fn-start fn)))))))
+(check "gcm removes an unused :opaque op (dbgkeep)"
+       (not (member :dbgkeep (fn-ops (through-gcm "function $f() {
+@s
+	%r =l dbgkeep 10
+	ret
+}")))))
+
 ;;; rega drops an instruction whose result is dead (rega.c, upstream).  A
 ;;; declared op whose :effect forbids dropping must survive the whole backend
 ;;; pipeline with its (unused) result given some register; a dropped state read
