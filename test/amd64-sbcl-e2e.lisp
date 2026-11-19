@@ -3609,6 +3609,106 @@ export lisp function l $dk4(l %x) {
     (format t "ok   dbgkeep: an unused dbgkeep is dropped (dk3 = dk4, ~d bytes)~%"
             (length (cdr (assoc "dk3" bytes :test #'string=))))))
 
+;;; Same values through copies (qbcl #11, src/dbglive.lisp step 2): when a
+;;; recorded temp and what gvn replaced it with are dead at a point, a temp
+;;; holding the same value through `copy` chains (isel makes dbgkeep a copy)
+;;; and live there is reported under the recorded name.  Encoded only.  In
+;;; each function gcm hoists the loop-invariant `mul` out of the loop, so its
+;;; operand dies before the call.  $fc1: %a dies, %j (a copy of %a) lives:
+;;; a is reported at j's place.  $fc2: the other way (%j dies, its source %a
+;;; lives).  $fc4: two copies deep (%a, %j die; %k = copy of %j lives).
+;;; $fc3: %j is a `w` copy of the `l` %a (another width): a is not reported.
+(defparameter *follow-copies-module* "
+export lisp function l $fc1(l %x, l %y) {
+@start
+  %a =l add %x, 1
+  %j =l dbgkeep %a
+  jmp @loop
+@loop
+  %i =l phi @start 0, @loop %i2
+  %b =l call lisp %y(l %i) ctx 3
+  %m =l mul %a, 3
+  %i2 =l add %b, %m
+  jnz %i2, @loop, @end
+@end
+  %r =l add %i2, %j
+  ret %r
+}
+export lisp function l $fc2(l %x, l %y) {
+@start
+  %a =l add %x, 1
+  %j =l dbgkeep %a
+  jmp @loop
+@loop
+  %i =l phi @start 0, @loop %i2
+  %b =l call lisp %y(l %i) ctx 3
+  %m =l mul %j, 3
+  %i2 =l add %b, %m
+  jnz %i2, @loop, @end
+@end
+  %r =l add %i2, %a
+  ret %r
+}
+export lisp function l $fc3(l %x, l %y) {
+@start
+  %a =l add %x, 1
+  %j =w dbgkeep %a
+  jmp @loop
+@loop
+  %i =l phi @start 0, @loop %i2
+  %b =l call lisp %y(l %i) ctx 3
+  %m =l mul %a, 3
+  %i2 =l add %b, %m
+  jnz %i2, @loop, @end
+@end
+  %jl =l extsw %j
+  %r =l add %i2, %jl
+  ret %r
+}
+export lisp function l $fc4(l %x, l %y) {
+@start
+  %a =l add %x, 1
+  %j =l dbgkeep %a
+  %k =l dbgkeep %j
+  jmp @loop
+@loop
+  %i =l phi @start 0, @loop %i2
+  %b =l call lisp %y(l %i) ctx 3
+  %m =l mul %a, 3
+  %n =l mul %j, 5
+  %i2 =l add %b, %m
+  %i2 =l add %i2, %n
+  jnz %i2, @loop, @end
+@end
+  %r =l add %i2, %k
+  ret %r
+}
+")
+
+(defun check-follow-copies ()
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*))
+    (qbe::reset-stash)
+    (flet ((fail (fmt &rest args)
+             (format t "FAIL follow copies: ~?~%" fmt args) (uiop:quit 1)))
+      (dolist (fn (qbe::module-funcs (qbe:parse-string *follow-copies-module*)))
+        (let ((name (qbe::fn-name fn)))
+          (qbe::be-backend-pipeline fn)
+          (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+            (declare (ignore code syms))
+            (let* ((f (find 3 (remove :debug-live fixups :key (lambda (f) (getf f :kind)) :test-not #'eq)
+                            :key (lambda (f) (second (getf f :addend)))))
+                   (e (if f (third (getf f :addend)) (fail "~a: no report for mark 3" name))))
+              (flet ((loc (n) (second (assoc n e :test #'string=))))
+                (multiple-value-bind (same absent)
+                    (cond ((string= name "fc3") (values '("j") '("a")))
+                          ((string= name "fc4") (values '("a" "j" "k") '()))
+                          (t (values '("a" "j") '())))
+                  (dolist (n same) (unless (loc n) (fail "~a: ~a not reported: ~s" name n e)))
+                  (unless (every (lambda (n) (equal (loc n) (loc (first same)))) same)
+                    (fail "~a: ~{~a~^, ~} not at one place: ~s" name same e))
+                  (dolist (n absent) (when (loc n) (fail "~a: ~a reported (another width): ~s" name n e)))
+                  (format t "ok   follow copies: ~a (~s)~%" name e))))))))))
+
 (defun count-substr (needle hay)
   (loop with start = 0 for p = (search needle hay :start2 start)
         while p count t do (setf start (1+ p))))
@@ -3621,6 +3721,7 @@ export lisp function l $dk4(l %x) {
   (check-debug-points)
   (check-debug-start)
   (check-dbgkeep)
+  (check-follow-copies)
   (check-spill-slots)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname (merge-pathnames "sbcl-e2e-lisp.s" (uiop:temporary-directory))) asm))

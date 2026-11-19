@@ -58,7 +58,8 @@ isel             check-abs-cons; target ops (:fixed-regs, :isel, xargs);
                  asmval; ctx moved onto the SSE instruction
 argholds-plan    holdargs: each held value's home; the moved values' stores,
                  holdready, hold marks at the range's exits (A12)
-dbg-final-live   debug points: which recorded temps are still live
+dbg-final-live   debug points: which recorded temps are still live (or a
+                 temp of the same value through copies)
 spill            8-byte slots for single floats in lisp functions; xargs in regs;
                  held registers live in the entry's range
 rega             dbg-rega-note (locations); a dead non-removable target op kept;
@@ -626,8 +627,20 @@ What: for each `ctx N` point (E1, E3, or a target op declared `:ctx :before`
 register) at that point. Computed in three steps: `dbg-snapshot` right after
 SSA (the temps live at the point: at most one version of each IL name),
 `dbg-final-live` before spill (keeps those whose value, the temp or what gvn
-replaced it with, is still live), `dbg-rega-note` in rega (the location). A
-point whose mark ended up on more than one instruction is not reported.
+replaced it with, is still live; when neither is, a temp holding the same
+value through `copy` chains that is live there, below), `dbg-rega-note` in
+rega (the location). A point whose mark ended up on more than one instruction
+is not reported.
+Same values through copies (qbcl #11, qbcl docs/debug-info-study.md 26.4
+option 2, 27, 28): on the final instructions (after isel, so `dbgkeep` (B6)
+and gcroots' `objbits` are plain copies) the candidates are the value itself,
+then its copy sources nearest first, then, breadth first, the temps defined as
+copies of those; the first one live at the point is reported, under the
+recorded temp's name. Only copies between temps (not registers) that are
+defined once and have the same width (w, l, s, d): such a temp holds its
+source's value wherever it is live. The same applies to start points (E5).
+Two names may then be reported at one location (as with gvn's replacement); a
+client that writes there changes both. Nothing in the code changes.
 Why: SBCL's debugger shows a frame's variables from a table written by the
 compiler: at each code location, which variables are live and where. qbcl's
 translator knows which variables SBCL would show; only qbe-cl's allocator
@@ -635,7 +648,9 @@ knows where their values are.
 Where: `src/dbglive.lisp`; `src/gvn.lisp` (`fn-dbg-repl`); `src/rega.lisp`
 `dbg-rega-note`; `src/amd64-encode.lisp` `enc-note-dbg`; the pipelines call
 `dbg-snapshot` / `dbg-final-live` (amd64, arm64, rv64). Tests: sbcl-e2e (debug
-points; gvn's replacement followed). Scope: the analysis is target-agnostic;
+points; gvn's replacement followed; `check-follow-copies`: a value reported
+through a copy, either way and two deep, and not through a copy of another
+width). Scope: the analysis is target-agnostic;
 only the amd64 encoder reports.
 
 **E5. Start points: `:debug-start` (qbcl #11).**

@@ -32,7 +32,15 @@
 ;;;;      spilling, keeps the recorded temps whose value -- the temp itself or
 ;;;;      what replaced it -- is still live at the point.  A value that is live
 ;;;;      there was computed on every path to it (strict SSA), so its location
-;;;;      holds it.
+;;;;      holds it.  When neither is live there, another temp may still hold
+;;;;      the same value (qbcl #11, docs/debug-info-study.md 26.4 option 2):
+;;;;      the value's own `copy` source, that one's source and so on, or a
+;;;;      temp defined as a `copy` of one of those.  By then isel has made
+;;;;      `dbgkeep` and gcroots `objbits` plain copies.  Each such temp is
+;;;;      defined once, so wherever it is live it holds the value; the first
+;;;;      one live at the point is kept instead (DBG-SAME-VALUE-LIVE).
+;;;;      Two recorded temps may then share one location (as with gvn's
+;;;;      replacement): a client that writes a value there changes both.
 ;;;;   3. rega (DBG-REGA-NOTE, rega.lisp) gives each kept value its location
 ;;;;      there: its spill slot if it has one (spill writes a temp's slot right
 ;;;;      after its one definition and nothing else writes it, so the slot holds
@@ -51,11 +59,12 @@
 ;;;; start point (qbcl: the debug fun's start).  There qbe-cl reports, instead
 ;;;; of every live value, the IL temps whose value is in one stack slot at
 ;;;; every pc from the op on: a temp the IL defines once (so its name has one
-;;;; version: SSA does not rename it) whose value -- the temp or what gvn
-;;;; replaced it with -- is live at the op in the final code and has a spill
-;;;; slot.  The op must be in the start block, which no edge enters: then a
-;;;; value live there was defined in that block before the op, spill stored it
-;;;; to its slot right after that definition, nothing else writes the slot,
+;;;; version: SSA does not rename it) whose value -- the temp, what gvn
+;;;; replaced it with, or a temp of the same value through copies (step 2) --
+;;;; is live at the op in the final code and has a spill slot.  The op must
+;;;; be in the start block, which no edge enters: then a value live there
+;;;; was defined in that block before the op, spill stored it to its slot
+;;;; right after that definition, nothing else writes the slot,
 ;;;; slots are never shared or reused, and every pc past the op in the
 ;;;; function's code is reached only through the op -- except the code of an
 ;;;; `argcheck`'s @bad block (amd64-sbcl.lisp, SBCL-EXTENSIONS.md A11), which
@@ -219,27 +228,77 @@ constant), following replacements."
           do (setf r (gethash r repl)))
     r))
 
+(defun dbg-copy-graph (fn)
+  "For DBG-FINAL-LIVE: FN's copies from one temp to another, as two tables:
+BACK, a temp -> the temp it is a copy of; FWD, a temp -> the temps that are
+copies of it, in instruction order.  Only temps (not registers) that have
+exactly one definition, and only copies whose two sides have the same width
+(w, l -- `o` is already `l` here --, s, d): such a copy has its source's
+value wherever it is live."
+  (let ((ndef (make-hash-table :test 'eq)) (cls (make-hash-table :test 'eq))
+        (back (make-hash-table :test 'eq)) (fwd (make-hash-table :test 'eq)))
+    (flet ((def (x c) (when (tmp-p x) (incf (gethash x ndef 0)) (setf (gethash x cls) c)))
+           (width (c) (if (member c '(:l :o)) :l c)))
+      (dolist (b (fn-blocks fn))
+        (dolist (p (blk-phis b)) (def (phi-to p) (phi-cls p)))
+        (dolist (i (blk-ins b)) (def (ins-to i) (ins-cls i))))
+      (dolist (b (fn-blocks fn))
+        (dolist (i (blk-ins b))
+          (let ((y (ins-to i)) (x (ins-arg0 i)))
+            (when (and (eq (ins-op i) :copy) (tmp-p y) (tmp-p x)
+                       (>= (tmp-id y) +tmp0+) (>= (tmp-id x) +tmp0+)
+                       (eql (gethash y ndef) 1) (eql (gethash x ndef) 1)
+                       (eq (width (gethash y cls)) (width (gethash x cls))))
+              (setf (gethash y back) x)
+              (push y (gethash x fwd))))))
+      (maphash (lambda (x ys) (setf (gethash x fwd) (nreverse ys))) fwd))
+    (values back fwd)))
+
+(defun dbg-same-value-live (r v back fwd)
+  "A temp live in V (a bitset) that holds R's value: R itself; else the
+nearest of R's copy sources (BACK, followed back); else, breadth first from
+R and those sources in that order, a temp that is a copy of one of them
+(FWD).  NIL if none is live."
+  (flet ((live (x) (and (< (tmp-id x) (length v)) (bs-has v (tmp-id x)))))
+    (let ((chain (loop with seen = '()
+                       for x = r then (gethash x back)
+                       while (and x (not (member x seen)))
+                       do (push x seen) collect x)))
+      (or (find-if #'live chain)
+          (let ((seen (make-hash-table :test 'eq)) (queue chain))
+            (dolist (x chain) (setf (gethash x seen) t))
+            (loop while queue
+                  do (let ((x (pop queue)))
+                       (dolist (y (gethash x fwd))
+                         (unless (gethash y seen)
+                           (setf (gethash y seen) t)
+                           (when (live y) (return-from dbg-same-value-live y))
+                           (setf queue (append queue (list y))))))))))))
+
 (defun dbg-final-live (fn)
   "Step 2 (file header): after the backend liveness (be-fill-live), before
-spill: keep each point's recorded temps whose value is a temp live there."
+spill: keep each point's recorded temps whose value -- the temp, what gvn
+replaced it with, or a temp of the same value through copies -- is a temp
+live there."
   (when (fn-dbg fn)
-    (dbg-walk fn (let ((v (make-array (fn-nblk fn))))
-                   (dotimes (k (fn-nblk fn) v)
-                     (let ((b (aref (fn-rpo fn) k))) (setf (aref v (blk-id b)) (blk-out b)))))
-              (lambda (i kind v)
-                (declare (ignore kind))
-                (let ((p (gethash (dbg-key i) (fn-dbg fn))))
-                  (when p
-                    (incf (dbg-point-nfinal p))
-                    ;; a start point still in an entry-less start block
-                    (when (and (eq (dbg-point-start p) t)
-                               (not (dbg-in-start-block-p fn (dbg-key i))))
-                      (setf (dbg-point-start p) :bad))
-                    (setf (dbg-point-pairs p)
-                          (loop for tm in (dbg-point-temps p)
-                                for r = (dbg-resolve fn tm)
-                                when (and (tmp-p r) (< (tmp-id r) (length v)) (bs-has v (tmp-id r)))
-                                  collect (cons tm r)))))))))
+    (multiple-value-bind (back fwd) (dbg-copy-graph fn)
+      (dbg-walk fn (let ((v (make-array (fn-nblk fn))))
+                     (dotimes (k (fn-nblk fn) v)
+                       (let ((b (aref (fn-rpo fn) k))) (setf (aref v (blk-id b)) (blk-out b)))))
+                (lambda (i kind v)
+                  (declare (ignore kind))
+                  (let ((p (gethash (dbg-key i) (fn-dbg fn))))
+                    (when p
+                      (incf (dbg-point-nfinal p))
+                      ;; a start point still in an entry-less start block
+                      (when (and (eq (dbg-point-start p) t)
+                                 (not (dbg-in-start-block-p fn (dbg-key i))))
+                        (setf (dbg-point-start p) :bad))
+                      (setf (dbg-point-pairs p)
+                            (loop for tm in (dbg-point-temps p)
+                                  for r = (dbg-resolve fn tm)
+                                  for s = (and (tmp-p r) (dbg-same-value-live r v back fwd))
+                                  when s collect (cons tm s))))))))))
 
 (defun dbg-point-reportable-p (p)
   "Was P's mark on exactly one instruction at every step?"
