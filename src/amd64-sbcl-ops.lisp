@@ -90,3 +90,23 @@
             (emit-fix ic fn)))
   :emit (lambda (i e) (declare (ignore i e)) (error "qbe: dbgkeep reached the emitter (isel selects it as copy)"))
   :encode (lambda (e i) (declare (ignore e i)) (error "qbe: dbgkeep reached the encoder (isel selects it as copy)")))
+
+;;; `dbgslot %s, N` (qbcl #11, SBCL's closure-save; dbglive.lisp "Slot
+;;; reports"): the frame location of %s, a fixed-size alloc of the start
+;;; block, reported under the key N (an integer constant) as a :debug-slot
+;;; pseudo-fixup (amd64-encode.lisp enc-note-dbg-slot).  No code.  The op
+;;; reads %s's address, so the slot escapes (promote and coalesce leave it and
+;;; its stores alone); writes state, so it is never dropped.  isel replaces
+;;; the operand by the slot itself (no `lea`).  Its meaning is
+;;; target-agnostic; declared for amd64_sbcl alone, which alone reports debug
+;;; information to a client today (as dbgkeep).
+(define-target-op :dbgslot
+  :il-name "dbgslot" :targets ("amd64_sbcl") :result nil :args (:l :l)
+  :effect :writes-state
+  :isel (lambda (i fn)
+          (declare (ignore fn))
+          (emiti (make-ins :op :dbgslot :cls :w :to nil
+                           :arg0 (make-slot-ref (dbg-slot-of (ins-arg0 i)))
+                           :arg1 (progn (dbg-slot-key (ins-arg1 i)) (ins-arg1 i)))))
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (enc-note-dbg-slot e i)))

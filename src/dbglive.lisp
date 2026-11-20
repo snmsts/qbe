@@ -303,3 +303,36 @@ live there."
 (defun dbg-point-reportable-p (p)
   "Was P's mark on exactly one instruction at every step?"
   (and p (= 1 (dbg-point-nsnap p) (dbg-point-nfinal p) (dbg-point-nrega p))))
+
+;;;; Slot reports (qbcl #11, docs/debug-info-study.md 31: SBCL's closure-save).
+;;;; Some debug values do not belong to a temp but to a stack slot the IL
+;;;; manages itself: an `alloc` in the start block whose address it stores
+;;;; through.  SBCL's closure-save is one (the closure pointer, stored once
+;;;; at the entry into a slot nothing else writes, read by the debugger from
+;;;; the debug fun's start on); a non-local-exit function's volatile slots
+;;;; are another kind.  `dbgslot %s, N` (an op without code) asks for the
+;;;; frame location of %s, a fixed-size alloc of the start block, reported
+;;;; under the client's key N (an integer).  The location is all qbe-cl
+;;;; says: what the slot holds and from which pc on is the IL's business (its
+;;;; own stores).  The op reads %s's address as an ordinary argument, so the
+;;;; slot escapes: promote does not turn it into a temp, and coalesce
+;;;; neither drops its stores nor shares it with another slot.  The fixed
+;;;; slots are assigned by isel (amd64: assign-fast-locals); the target's isel
+;;;; replaces the operand by the slot (DBG-SLOT-OF) and the encoder reports it
+;;;; (amd64-encode.lisp enc-note-dbg-slot).  Nothing else changes: no code for
+;;;; the op, the stores are the IL's.
+
+(defun dbg-slot-of (r)
+  "The fixed stack slot of R, the operand of a `dbgslot` (file part \"Slot
+reports\"): R must be a temp that isel gave a slot of the start block's
+constant-size allocs."
+  (unless (and (tmp-p r) (/= (tmp-slot r) -1))
+    (error "qbe: dbgslot: ~a is not a fixed-size alloc of the start block"
+           (if (tmp-p r) (format nil "%~a" (tmp-name r)) r)))
+  (tmp-slot r))
+
+(defun dbg-slot-key (k)
+  "The key of a `dbgslot`: K must be an integer constant."
+  (unless (and (con-p k) (eq (con-kind k) :bits) (integerp (con-value k)))
+    (error "qbe: dbgslot: the key must be an integer constant"))
+  (con-value k))

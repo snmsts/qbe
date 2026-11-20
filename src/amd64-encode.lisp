@@ -362,6 +362,16 @@ or NIL if C names something else."
                               collect (list k (ctx-operand home :l es) moved)))
           (enc-fixups e))))
 
+;;; Not upstream (qbcl #11, dbglive.lisp "Slot reports"): at `dbgslot %s, N`,
+;;;   (:offset pc :symbol nil :kind :debug-slot :addend (N location))
+;;; LOCATION as ctx-operand writes it, (:frame :l disp fp): where the slot is
+;;; in the function's frame, for the whole function (a fixed slot).  PC is the
+;;; op's place, which says nothing about the slot.  No relocation.
+(defun enc-note-dbg-slot (e i)
+  (push (list :offset (here e) :symbol nil :kind :debug-slot
+              :addend (list (dbg-slot-key (ins-arg1 i)) (ctx-operand (ins-arg0 i) :l (enc-es e))))
+        (enc-fixups e)))
+
 (defun enc-note-ctx (e i reg-ref reg-cls rm-ref rm-cls)
   "Report I's context mark, if any, for the instruction about to be encoded at
 (here E), whose operands are REG-REF and RM-REF."

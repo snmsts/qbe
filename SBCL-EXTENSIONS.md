@@ -88,6 +88,7 @@ emitter writes none of them; only the encoder reports them.
 | `:segment-gap` | the gap's first byte | a `:boundary` op whose `:gap` asks for N > 0 bytes (E7) | `N` |
 | `:arg-check` | the first byte of the argument-count check | a `lisp` function with `argcheck` (A11) | `(MIN . MAX)` |
 | `:arg-homes` | where every held value is in its home (`holdready`) | a `lisp` function with `holdargs` (A12) | `((key location moved) ...)` |
+| `:debug-slot` | the op's address (meaningless) | `dbgslot %s, N` on a fixed-size alloc of the start block (E8) | `(N location)` |
 
 **The `ctx N` mark** (`ins-ctx`, `src/ir.lisp`) is the one hook behind four of
 these. It is an integer the producer gives meaning to (qbcl: an index into its
@@ -727,6 +728,31 @@ text emitter's `.skip`), sbcl-refusals (an op with a `:gap` declared for
 every target: refused on arm64*, rv64 and wasm, accepted on the amd64 ones).
 Scope: the property and its meaning are target-agnostic; the amd64 emitter
 and encoder implement it; the other targets refuse it until they do.
+
+**E8. Slot reports: `dbgslot` and `:debug-slot` (qbcl #11).**
+What: `dbgslot %s, N` asks where %s, a fixed-size `alloc` of the start block,
+is in the function's frame; the encoder reports `(:offset pc :symbol nil
+:kind :debug-slot :addend (N location))`, N the IL's integer key and
+LOCATION as E4 writes it (`(:frame :l disp fp)`), valid for the whole
+function (a fixed slot). The op has no code. It reads the slot's address as an
+ordinary operand, so the slot escapes: promote does not turn it into a temp
+and coalesce neither drops its stores nor shares it with another slot. What
+the slot holds, and from which pc on, is the IL's business (its own stores).
+Why: SBCL's closure-save (qbcl docs/debug-info-study.md 30, 31): with
+`store-closure-debug-pointer` > 1 a closure's XEP stores the closure pointer
+in one stack slot before its debug function's start, and the debug functions
+of the XEP and its body name that slot; sb-di reads the closure there for a
+frame's name. The IL stores the pointer into a slot of its own and the
+client names the reported place. The same report fits other values kept in a
+slot the IL manages (a non-local-exit function's volatile slots, A9).
+Where: `src/dbglive.lisp` ("Slot reports", `dbg-slot-of`, `dbg-slot-key`);
+`src/amd64-sbcl-ops.lisp` (`dbgslot`: its isel puts the slot itself in the
+operand, no `lea`); `src/amd64-encode.lisp` `enc-note-dbg-slot`. Tests:
+sbcl-e2e (`check-debug-slots`: two slots reported apart and each stored; the
+same function without the ops loses the stores to promote; a second report
+of one slot changes no byte; a parameter as the slot and a non-constant key
+refused). Scope: the meaning is target-agnostic; declared for amd64_sbcl
+only (as B6 `dbgkeep`), which alone reports debug information today.
 
 ### F. Loading qbe-cl into SBCL itself
 

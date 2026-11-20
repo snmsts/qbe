@@ -3709,6 +3709,126 @@ export lisp function l $fc4(l %x, l %y) {
                   (dolist (n absent) (when (loc n) (fail "~a: ~a reported (another width): ~s" name n e)))
                   (format t "ok   follow copies: ~a (~s)~%" name e))))))))))
 
+;;; Slot reports (qbcl #11, SBCL's closure-save; src/dbglive.lisp "Slot
+;;; reports", src/amd64-sbcl-ops.lisp dbgslot): `dbgslot %s, N` reports the
+;;; frame location of %s, a fixed-size alloc of the start block, under key N,
+;;; and emits nothing.  Encoded only, as the debug points above.  $sl1: two
+;;; slots, each stored once (one value is also live across the call, so it
+;;; has a spill slot too): two reports, two 8-byte slots off rbp, each
+;;; written by a `movq %reg, disp(%rbp)` before the call.  $sl0: $sl1 without
+;;; the ops: no report, and promote turns the slots into temps (the stores
+;;; go: fewer bytes).  $sl3 / $sl4: one slot reported once / twice (keys 5
+;;; and 6): the same bytes, both reports at one place.  Refused: a parameter
+;;; as the slot, a key that is not a constant.
+(defparameter *debug-slot-module* "
+export lisp function l $sl1(l %x, l %y) {
+@start
+  %cs =l alloc8 8
+  %c2 =l alloc8 8
+  dbgslot %cs, 3
+  dbgslot %c2, 4
+  storel %x, %cs
+  storel %y, %c2
+  %b =l call lisp %y(l %x)
+  %r =l add %b, %x
+  ret %r
+}
+export lisp function l $sl0(l %x, l %y) {
+@start
+  %cs =l alloc8 8
+  %c2 =l alloc8 8
+  storel %x, %cs
+  storel %y, %c2
+  %b =l call lisp %y(l %x)
+  %r =l add %b, %x
+  ret %r
+}
+export lisp function l $sl3(l %x, l %y) {
+@start
+  %cs =l alloc8 8
+  dbgslot %cs, 5
+  storel %y, %cs
+  %b =l call lisp %y(l %x)
+  ret %b
+}
+export lisp function l $sl4(l %x, l %y) {
+@start
+  %cs =l alloc8 8
+  dbgslot %cs, 5
+  dbgslot %cs, 6
+  storel %y, %cs
+  %b =l call lisp %y(l %x)
+  ret %b
+}
+")
+
+(defun debug-slot-encode (text)
+  "Each function of TEXT through the pipeline and the encoder: ((name code
+reports) ...), REPORTS its :debug-slot addends."
+  (let ((qbe::*target* qbe::*amd64-sbcl-target*))
+    (qbe::reset-stash)
+    (loop for fn in (qbe::module-funcs (qbe:parse-string text))
+          collect (progn
+                    (qbe::be-backend-pipeline fn)
+                    (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
+                      (declare (ignore syms))
+                      (list (qbe::fn-name fn) code
+                            (loop for f in fixups when (eq (getf f :kind) :debug-slot) collect (getf f :addend))))))))
+
+(defun check-debug-slots ()
+  (flet ((fail (fmt &rest args)
+           (format t "FAIL debug slots: ~?~%" fmt args) (uiop:quit 1))
+         (stores-to (code disp)
+           ;; movq r64, disp8(%rbp): REX.W(.R) 89 /r with mod 01, rm 101
+           (loop for r below 16
+                 thereis (search (list (if (>= r 8) #x4c #x48) #x89 (logior #x45 (ash (logand r 7) 3))
+                                       (logand disp #xff))
+                                 code)))
+         (rbp () (qbe::rhw (qbe::rg qbe::+rbp+))))
+    (let* ((all (debug-slot-encode *debug-slot-module*))
+           (by (lambda (n) (or (assoc n all :test #'string=) (fail "no function ~a" n)))))
+      (destructuring-bind (code reps) (rest (funcall by "sl1"))
+        (unless (equal (sort (mapcar #'first reps) #'<) '(3 4)) (fail "sl1: reports ~s" reps))
+        (let ((locs (mapcar #'second reps)))
+          (dolist (l locs)
+            (destructuring-bind (kind cls disp fp) l
+              (unless (and (eq kind :frame) (eq cls :l) (eql fp (rbp)) (minusp disp) (zerop (mod disp 8))
+                           (>= disp -128))
+                (fail "sl1: location ~s" l))
+              (unless (stores-to (coerce code 'list) disp)
+                (fail "sl1: no movq to ~d(%rbp) for ~s" disp l))))
+          (unless (/= (third (first locs)) (third (second locs))) (fail "sl1: one place for two slots ~s" locs))
+          (format t "ok   debug slots: sl1 (~s, each stored)~%" reps)))
+      (destructuring-bind (code reps) (rest (funcall by "sl0"))
+        (when reps (fail "sl0: reports ~s" reps))
+        (unless (< (length code) (length (second (funcall by "sl1"))))
+          (fail "sl0: ~d bytes, not fewer than sl1's ~d (the stores kept?)" (length code) (length (second (funcall by "sl1")))))
+        (format t "ok   debug slots: sl0 (no op: no report, slots promoted, ~d bytes)~%" (length code)))
+      (destructuring-bind (c3 r3) (rest (funcall by "sl3"))
+        (destructuring-bind (c4 r4) (rest (funcall by "sl4"))
+          (unless (equalp c3 c4) (fail "sl3 / sl4: a second dbgslot changed the code"))
+          (unless (and (= 1 (length r3)) (= 2 (length r4))
+                       (equal (sort (mapcar #'first r4) #'<) '(5 6))
+                       (every (lambda (r) (equal (second r) (second (first r3)))) r4))
+            (fail "sl3 / sl4: reports ~s / ~s" r3 r4))
+          (unless (stores-to (coerce c3 'list) (third (second (first r3)))) (fail "sl3: no store to ~s" r3))
+          (format t "ok   debug slots: sl3 = sl4 (~d bytes; ~s)~%" (length c3) r4))))
+    (dolist (bad '(("a parameter" "export lisp function l $sb1(l %x) {
+@start
+  dbgslot %x, 1
+  ret %x
+}")
+                   ("a key that is not a constant" "export lisp function l $sb2(l %x) {
+@start
+  %cs =l alloc8 8
+  storel %x, %cs
+  dbgslot %cs, %x
+  ret %x
+}")))
+      (if (ignore-errors (debug-slot-encode (second bad)) t)
+          (fail "~a accepted" (first bad))
+          (format t "ok   debug slots: ~a refused~%" (first bad))))))
+
 (defun count-substr (needle hay)
   (loop with start = 0 for p = (search needle hay :start2 start)
         while p count t do (setf start (1+ p))))
@@ -3722,6 +3842,7 @@ export lisp function l $fc4(l %x, l %y) {
   (check-debug-start)
   (check-dbgkeep)
   (check-follow-copies)
+  (check-debug-slots)
   (check-spill-slots)
   (let* ((asm (qbe:be-emit-module (qbe:parse-string *lisp-module*) qbe:*amd64-sbcl-target*))
          (lisp-s (write-file (uiop:tmpize-pathname (merge-pathnames "sbcl-e2e-lisp.s" (uiop:temporary-directory))) asm))
