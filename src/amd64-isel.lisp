@@ -250,6 +250,10 @@ the instruction that can trap (not upstream, qbcl #31)."
 
 (defvar *num* nil "Current block's Num array (temp id -> num).")
 
+(defvar *getfp-tmps* nil
+  "Temp ids defined by `getfp` (RBP) in the function isel is selecting, or NIL.
+Not upstream (qbcl #11): amatch makes such a base RBP itself.")
+
 (defconstant +addr-int-min+ -1000000000
   "Sentinel for refn's INT_MIN (regs/other): never a valid match index.")
 
@@ -431,7 +435,11 @@ the instruction that can trap (not upstream, qbcl #31)."
         (setf (mem-base a) ri (mem-index a) rb))
       (let ((b (mem-base a)))
         (when (and (tmp-p b) (/= (tmp-slot b) -1))
-          (setf (mem-base a) (make-slot-ref (tmp-slot b)))))
+          (setf (mem-base a) (make-slot-ref (tmp-slot b))))
+        ;; not upstream (qbcl #11): a base that is `getfp`'s result is RBP
+        ;; itself, so [RBP+off] without the copy (the getfp then unused)
+        (when (and (tmp-p b) *getfp-tmps* (gethash (tmp-id b) *getfp-tmps*))
+          (setf (mem-base a) (rg +rbp+))))
       t)))
 
 (defun seladdr (r fn)
@@ -869,6 +877,15 @@ the instruction that can trap (not upstream, qbcl #31)."
               (setf (ins-op i) :nop (ins-to i) nil
                     (ins-arg0 i) nil (ins-arg1 i) nil))))))))
 
+(defun getfp-tmps (fn)
+  "A table of the temp ids FN's `getfp`s define (each once: SSA), or NIL."
+  (let ((h nil))
+    (dolist (b (fn-blocks fn) h)
+      (dolist (i (blk-ins b))
+        (when (and (eq (ins-op i) :rgetfp) (tmp-p (ins-to i)))
+          (unless h (setf h (make-hash-table)))
+          (setf (gethash (tmp-id (ins-to i)) h) t))))))
+
 (defun amd64-isel (fn)
   "amd64 instruction selection (M3/B3 + slice d: addressing modes / fast locals)."
   ;; `abs $x` only where the target takes it (amd64_sbcl; target.lisp)
@@ -882,7 +899,8 @@ the instruction that can trap (not upstream, qbcl #31)."
               (fn-blocks fn))
     (setf (fn-dynalloc fn) t))
   (assign-fast-locals fn)
-  (let ((ntmp (fn-ntmp fn)))
+  (let ((ntmp (fn-ntmp fn))
+        (*getfp-tmps* (getfp-tmps fn)))
     (dolist (b (fn-blocks fn))
       (let ((*emitted* nil)
             (*num* (let ((v (make-array ntmp)))
