@@ -68,6 +68,7 @@ case "$OS" in
     run amd64-sbcl-encode
     run amd64-sbcl-abs                        # `abs $name`: bytes + relocations vs `as`
     run amd64-mulh
+    run amd64-msb
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`

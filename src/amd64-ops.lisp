@@ -19,3 +19,23 @@
   :result (:w :l) :args (:same :same) :effect :pure :commutes t
   :fixed-regs ((:arg0 . +rax+) (:result . +rdx+)) :clobbers (+rax+)
   :lower :xsmul)
+
+;;; `%i =l msb %x`: the index of the highest set bit of %x (BSR), for qbcl #37's
+;;; integer-length (SBCL's FIXNUM-LEN and POSITIVE-FIXNUM-LEN are a BSR).  %x
+;;; must not be 0: BSR then leaves its destination as it was, an undefined
+;;; value here, so the IL tests for 0 first.  Pure: moving it past that test
+;;; computes a value no path uses.  The argument is a register or memory (a
+;;; constant is copied to a temp first).
+(define-target-op :msb
+  :il-name "msb" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
+  :result :l :args (:l) :effect :pure
+  :isel (lambda (i fn)
+          (let ((a (ins-arg0 i)))
+            (if (and (tmp-p a) (not (rslot a)))
+                (sel-emit i fn)
+                (let ((tm (newtmp "isel" :l fn)))
+                  (emit :msb :l (ins-to i) tm nil)
+                  (emit :copy :l tm a nil)
+                  (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))))))
+  :emit "bsrq %L0, %="
+  :encode (lambda (e i) (sse-op e nil #xbd (ins-to i) (ins-arg0 i) 1)))
