@@ -125,10 +125,18 @@ nlx-entry-call-p.)"
 ;;;               friends, assembly/x86-64/array.lisp).  The op that makes the
 ;;;               call is followed by `%w =l asmval %v, 1` (%v its first
 ;;;               result), which reads RSI right after the call (amd64-isel).
+;;;   bit 22      (qbcl #37 D4/D10/D18) the registers are named: bits 24-40
+;;;               the argument registers (bit 24+r for register number r, as
+;;;               asmjmp-mask's set), bits 44-48 the result register (0: no
+;;;               result).  Bits 4-5 and 16-21 are 0.  For SBCL's routines that
+;;;               take their arguments in registers other than RDI/RSI (THROW:
+;;;               RDI RBX RCX; VECTOR-FILL/T: RDI RAX RSI RCX; ALLOC-TLS-INDEX:
+;;;               RAX, the index back in RAX).
 ;;;   arg0        the NIL-relative displacement, a constant: an integer, or
 ;;;               `abs $name` when it is fixed at load time (qbcl fasl step 3)
 (defconstant +lisp-asmcall-bit+ 15)
 (defconstant +asmcall-rsi-bit+ 21)
+(defconstant +asmcall-regs-bit+ 22)
 
 (defun asmcall-mask (nargs &optional cc rsi)
   (when (and cc rsi) (error "qbe amd64_sbcl: an assembly-routine call answering in the flags has no second result"))
@@ -136,7 +144,26 @@ nlx-entry-call-p.)"
           (if cc (ash (1+ cc) 16) 0)
           (if rsi (ash 1 +asmcall-rsi-bit+) 0)))
 
+(defun asmcall-regs-mask (argregs result)
+  "Mask for an assembly-routine call with its arguments in the registers
+ARGREGS (amd64_sbcl register numbers) and its result in RESULT (or NIL)."
+  (dolist (r (if result (cons result argregs) argregs))
+    (unless (<= 1 r 16) (error "qbe amd64_sbcl: assembly-routine register ~s is not a GPR" r)))
+  (logior (ash 1 +lisp-asmcall-bit+) (ash 1 +asmcall-regs-bit+)
+          (ash (reduce (lambda (m r) (logior m (ash 1 r))) argregs :initial-value 0) 24)
+          (ash (or result 0) 44)))
+
 (defun asmcall-mask-p (mask) (logbitp +lisp-asmcall-bit+ mask))
+
+(defun asmcall-regs-p (mask)
+  "Does the assembly-routine call with MASK name its registers (bit 22)?"
+  (and (asmcall-mask-p mask) (logbitp +asmcall-regs-bit+ mask)))
+
+(defun asmcall-arg-regs (mask)
+  (loop for r from 1 to 16 when (logbitp (+ 24 r) mask) collect r))
+
+(defun asmcall-result-reg (mask)
+  (let ((r (ldb (byte 5 44) mask))) (if (zerop r) nil r)))
 
 (defun asmcall-rsi-p (mask)
   "Does the assembly-routine call with MASK return a second result in RSI?"
@@ -154,6 +181,8 @@ nlx-entry-call-p.)"
   "amd64_sbcl retregs.  A Lisp call may set all of RDI/RSI/RDX (values) and RCX
 (count); a Lisp return sets RCX and the value registers its mask names."
   (cond
+    ((asmcall-regs-p mask)
+     (let ((r (asmcall-result-reg mask))) (if r (values (list r) 1 0) (values nil 0 0))))
     ((asmcall-mask-p mask)
      (cond ((asmcall-cc mask) (values (list +rax+) 1 0))
            ((asmcall-rsi-p mask) (values (list +rdi+ +rsi+) 2 0))
@@ -180,6 +209,8 @@ nlx-entry-call-p.)"
 
 (defun sbcl-argregs (mask)
   (cond
+    ((asmcall-regs-p mask)
+     (let ((regs (asmcall-arg-regs mask))) (values regs (length regs) 0)))
     ((asmcall-mask-p mask)
      (let ((regs (subseq (list +rdi+ +rsi+) 0 (logand (ash mask -4) 3))))
        (values regs (length regs) 0)))

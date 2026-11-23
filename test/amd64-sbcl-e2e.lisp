@@ -2032,6 +2032,59 @@ export lisp function l $asm2loop(l %n) {
   setnil %onil
   ret %acc
 }
+# qbcl #37 D4/D10/D18: assembly-routine calls with named registers.  `tasmr`
+# (test/sbcl-trap-op.lisp) calls regs_routine (cell -1464) with RAX RBX RCX
+# RSI = a b c d and gets RAX = a + 10b + 100c + 1000d back; it clobbers RDI
+# and RDX.  `tasmr1` calls regs1_routine (cell -1456): RAX = 7a.  asmr: the
+# call; asmrlive: values made before it used after a Lisp call; asmrloop: in
+# a loop, with tasmr1 too.
+export lisp function l $asmr(l %a, l %b, l %c) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  %d =l add %a, %b
+  %v =l tasmr (%a, %b, %c, %d)
+  setnil %onil
+  ret %v
+}
+export lisp function l $asmrlive(l %a, l %b, l %c) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  %x =l mul %a, 3
+  %y =l add %b, 5
+  %v =l tasmr (%c, %x, %y, %a)
+  %z =l call lisp $id(l %v)
+  setnil %onil
+  %s1 =l mul %x, 100000
+  %s2 =l mul %y, 10000000
+  %s3 =l add %z, %s1
+  %r =l add %s3, %s2
+  ret %r
+}
+export lisp function l $asmrloop(l %n) {
+@start
+  %onil =l nil
+  %fake =l add $fake_nil, 2048
+  setnil %fake
+  jmp @loop
+@loop
+  %i =l phi @start %n, @body %i1
+  %acc =l phi @start 0, @body %acc1
+  jnz %i, @body, @done
+@body
+  %v =l tasmr (%i, %i, %i, %i)
+  %w =l tasmr1 %i
+  %t =l add %w, %v
+  %acc1 =l add %acc, %t
+  %i1 =l sub %i, 1
+  jmp @loop
+@done
+  setnil %onil
+  ret %acc
+}
 # qbcl #37 D22: an instruction that can raise a float exception runs only on
 # the paths it is on in the source.  SBCL runs with the invalid trap enabled;
 # the driver unmasks it (fptrap_tests) and passes x whose high dword is a
@@ -2342,6 +2395,25 @@ dv2_routine:
 	leaq (%rsi,%rsi,2), %rsi
 	ret
 
+# regs_routine / regs1_routine (qbcl #37 D4/D10/D18): arguments in RAX RBX
+# RCX RSI, the result in RAX; RDI and RDX are scratch.
+	.globl regs_routine
+regs_routine:
+	imulq $10, %rbx, %rbx
+	addq %rbx, %rax
+	imulq $100, %rcx, %rcx
+	addq %rcx, %rax
+	imulq $1000, %rsi, %rsi
+	addq %rsi, %rax
+	movq $-1, %rdi
+	movq $-1, %rdx
+	ret
+	.globl regs1_routine
+regs1_routine:
+	imulq $7, %rax, %rax
+	movq $-1, %rdi
+	ret
+
 # mv_return_routine: SBCL's return-multiple (assembly/x86-64/assem-rtns.lisp,
 # not tls-based-mv-return), with NIL = r12: RCX = count (fixnum), RSI = where
 # the values are ([rsi-8], [rsi-16], ...); the frame to return from is rbp's.
@@ -2410,7 +2482,7 @@ long on_other_stack(long x) { seen_frame = (long)__builtin_frame_address(0); ret
 extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   tls(), tlsacross(), isnil(), three(), recv3(), mvloop(), argc(),
   even(), odd(), tail5(), call_from5(), tailreg(), loop5_start(), fa_start(),
-  catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(),
+  catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(), asmr(), asmrlive(), asmrloop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
   ctxarith(), ctxpress(), ctxpresss();
@@ -2418,6 +2490,7 @@ extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
 extern void dv2_routine(void);
+extern void regs_routine(void), regs1_routine(void);
 long fake_nil[512] __attribute__((aligned(16)));
 extern void nlx_jump(long fp, void *pc);
 extern void nlx_jump_mv(long fp, void *pc, long start, long count);
@@ -2546,6 +2619,13 @@ static void run_all(void) {
   check(\"asm routine, two results live across calls\", call(asm2live, 5, 7, 0, 2),
         (15 + 1000) + 3 * 12 + 1500 + 120000);
   check(\"asm routine, two results in a loop\", call(asm2loop, 10, 0, 0, 1), 4 * 55 + 10 * 1000);
+  /* assembly routines with named registers (qbcl #37 D4/D10/D18) */
+  fake_nil[(2048 - 1464) / 8] = (long)regs_routine;
+  fake_nil[(2048 - 1456) / 8] = (long)regs1_routine;
+  check(\"asm routine, named registers\", call(asmr, 1, 2, 3, 3), 1 + 20 + 300 + 3000);
+  check(\"asm routine, named registers, values live across calls\", call(asmrlive, 5, 7, 9, 3),
+        (9 + 150 + 1200 + 5000) + 1500000 + 120000000);
+  check(\"asm routine, named registers in a loop\", call(asmrloop, 10, 0, 0, 1), 1111 * 55 + 7 * 55);
   check(\"mv: 0 values on the stack\", call(mvtest, 0, 0, 0, 1), 0);
   check(\"mv: 1 value\", call(mvtest, 1, 0, 0, 1), 100 + 8000);
   check(\"mv: 3 values\", call(mvtest, 3, 0, 0, 1), 303 + 24000);

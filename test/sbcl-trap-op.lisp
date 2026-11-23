@@ -78,6 +78,30 @@
       :emit (lambda (i e) (declare (ignore e)) (error "~a reached emit: ~s" name i))
       :encode (lambda (e i) (declare (ignore e)) (error "~a reached the encoder: ~s" name i)))))
 
+;;; qbcl #37 D4/D10/D18: test-only ops standing in for qbcl's routine calls
+;;; with named registers (sbcl-ops *register-routines*: THROW, VECTOR-FILL/T,
+;;; ALLOC-TLS-INDEX), declared from outside qbe-cl the same way.
+;;; `%v =l tasmr (%a, %b, %c, %d)` calls the routine at NIL-relative -1464
+;;; (the e2e driver's regs_routine) with RAX RBX RCX RSI = a b c d, the result
+;;; back in RAX; `%v =l tasmr1 %a` calls the one at -1456 (regs1_routine) with
+;;; RAX = a, the result in RAX.
+(dolist (row '((:test-asmr "tasmr" -1464 4) (:test-asmr1 "tasmr1" -1456 1)))
+  (destructuring-bind (op name cell n) row
+    (let ((regs (subseq (list +rax+ +rbx+ +rcx+ +rsi+) 0 n)) (cell cell))
+      (register-target-op op
+        :il-name name :targets '("amd64_sbcl") :result :l
+        :args (make-list n :initial-element :l) :list-args (> n 2)
+        :effect :barrier
+        :isel (lambda (i fn)
+                (let ((vals (append (list (ins-arg0 i) (ins-arg1 i)) (ins-xargs i))))
+                  (emit :copy :l (ins-to i) (rg +rax+) nil)
+                  (emit :call :l nil (getcon cell fn) (make-call-ref (asmcall-regs-mask regs +rax+)))
+                  (loop for j from (1- n) downto 0 do
+                    (emit :copy :l (rg (nth j regs)) (nth j vals) nil)
+                    (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn)))))
+        :emit (lambda (i e) (declare (ignore e)) (error "~a reached emit: ~s" name i))
+        :encode (lambda (e i) (declare (ignore e)) (error "~a reached the encoder: ~s" name i))))))
+
 ;;; qbcl #11 (holdargs, SBCL-EXTENSIONS.md A12): test-only layout-segment
 ;;; boundaries (E6) standing in for qbcl's `lamstart.K`, which ends an entry's
 ;;; range (:range-end), and `elsstart.K`, which does not (the entry's own
