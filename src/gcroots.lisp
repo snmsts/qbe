@@ -51,7 +51,9 @@
 ;;;;     a derived pointer is rejected; under :c a phi ends the chain).
 ;;;;   - The word mkobj tags (a fresh allocation's raw address) must not be
 ;;;;     used after the mkobj: once the object is visible only as an `o`, the
-;;;;     untagged address no longer names it to the GC.  mkobj is also
+;;;;     untagged address no longer names it to the GC.  A word from `objbits`
+;;;;     is no such address (the producer says the GC need not see it), so
+;;;;     a tagged word made from one by adding a constant is not checked.  mkobj is also
 ;;;;     pinned (ops.lisp optab): producers tag inside pseudo-atomic, and
 ;;;;     GCM had sunk the tagging past pa_end and past a second allocation,
 ;;;;     leaving the first object reachable only through its untagged address.
@@ -261,7 +263,18 @@ use as one) or of a declared target op."
                                            (push r acc)))
                                     finally (return acc))))
                      (dolist (r raw)
+                       ;; a word from `objbits` (through copies) is no address
+                       ;; (an immediate, NIL's static bits): a fixnum step
+                       ;; (objbits, add 2, mkobj) or a static symbol at NIL + disp
+                       ;; is no fresh allocation's untagged address (qbcl #37)
                        (when (and (eq (tmp-cls r) :l)
+                                  (not (loop with x = r repeat 8
+                                             for d = (and (tmp-p x) (tmp-def x))
+                                             while d
+                                             do (case (ins-op d)
+                                                  (:objbits (return t))
+                                                  (:copy (setf x (ins-arg0 d)))
+                                                  (t (return nil)))))
                                   (or (bs-has (blk-out b) (tmp-id r))
                                       (eq (blk-jmp-arg b) r)
                                       (some (lambda (j) (or (eq (ins-arg0 j) r) (eq (ins-arg1 j) r))) rest)))

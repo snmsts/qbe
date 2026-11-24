@@ -128,6 +128,33 @@
 }")))
   (check "rejected: the tagged word used after its mkobj" (and (stringp r) (search "after its mkobj" r)) r))
 
+;;; qbcl #37: a word from objbits is no untagged address: a fixnum step
+;;; (objbits, add 2, mkobj) with the old word used after, and NIL's bits plus
+;;; a displacement (a static symbol) with NIL's bits used again
+(let ((r (mid "export lisp function o $f(o %x) {
+@s
+  %w =l objbits %x
+  %v =l add %w, 2
+  %o =o mkobj %v
+  %u =l sar %w, 1
+  storel %u, %v
+  ret %o
+}")))
+  (check "a fixnum step from objbits: the old word may be used after the mkobj" (not (stringp r)) r))
+
+(let ((r (mid "export lisp function o $f(o %n) {
+@s
+  %b =l objbits %n
+  %c =l copy %b
+  %w =l add %c, -1045752
+  %o =o mkobj %w
+  %z =l add %b, 41
+  %y =l load %z
+  storel %y, %w
+  ret %o
+}")))
+  (check "NIL's bits plus a displacement: NIL's bits may be used after the mkobj" (not (stringp r)) r))
+
 ;;; ------------------------------------------------------------ aliases and immediates
 (let ((r (mid "export lisp function o $f(o %x) {
 @s
