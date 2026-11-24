@@ -523,7 +523,10 @@ declared op. Moving it into optab later changes only where it is declared.
 **C1. Class `o`, `mkobj`, `objbits`, `keepalive`: the `gcroots` pass (qbcl (ロ)).**
 What: `o` is a 64-bit class whose value is always a valid Lisp object. `%o =o
 mkobj %w` makes a word an object (a fresh allocation just tagged, or an
-immediate); `%w =l objbits %o` takes an immediate's bits. gcroots checks where
+immediate); `%w =l objbits %o` takes an immediate's bits, or bits the producer
+uses as a number while it keeps the object from moving itself (an object's
+address, a vector's SAP under the program's pinning; NIL in static space): no
+alias, no derived pointer, no keepalive. gcroots checks where
 an `o` may come from, finds *derived pointers* (words computed from an object
 by address arithmetic, or by any arithmetic under the default `:c` rule), adds
 `keepalive %base` after their last use in each block so the base object stays

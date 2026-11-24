@@ -19,7 +19,12 @@
 ;;;;                           allocation just tagged, or an immediate.
 ;;;;       `%w =l objbits %o`  the object's bits as a word that is no pointer
 ;;;;                           (the object is an immediate: a fixnum, a
-;;;;                           character).  Not an alias, not a derived pointer.
+;;;;                           character), or that the producer takes as a
+;;;;                           number whose object it keeps where the GC
+;;;;                           does not move it (SBCL: an object's address,
+;;;;                           a vector's SAP, under WITH-PINNED-OBJECTS;
+;;;;                           NIL in static space).  Not an alias, not a
+;;;;                           derived pointer: nothing keeps the object live.
 ;;;;     gcroots lowers both to `copy`; on amd64 they cost nothing.
 ;;;;   - A word that is a copy of an `o` is an alias: the same bits, so the GC
 ;;;;     sees it as it sees the object (x86-64 scans words conservatively).
