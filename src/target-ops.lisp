@@ -98,7 +98,11 @@
   ;; :addend N) pseudo-fixup.  N = 0 encodes exactly as an op without the
   ;; property.  BLK-SEGMENT-GAP reads it; a target without segment-gaps
   ;; refuses the op (target-op-check).
-  gap)
+  gap
+  second-result ; not upstream (qbcl #37): a register the machine instruction
+                ; leaves a second result in (cmpxchg16b: RDX), read with
+                ; `%w =l asmval %v, 1` right after the op (sel-asmval)
+  )
 
 (defvar *target-ops* (make-hash-table :test 'eq)
   "op keyword -> target-op, for every declared target op.")
@@ -174,7 +178,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 (defun register-target-op (op &key il-name targets result args list-args
                                    (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
-                                   isel emit encode ctx boundary gap range-end)
+                                   isel emit encode ctx boundary gap range-end second-result)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
@@ -221,7 +225,8 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :clobbers clobbers :lower lower :isel isel
                         :emit emit :encode encode :ctx ctx
                         :boundary (and boundary t) :gap gap
-                        :range-end (and range-end t)))
+                        :range-end (and range-end t)
+                        :second-result second-result))
   op)
 
 (defmacro define-target-op (op &body options)

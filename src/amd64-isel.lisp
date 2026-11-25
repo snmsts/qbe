@@ -936,7 +936,7 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
                 ;; target op defining %v -- the op's isel makes an
                 ;; assembly-routine call with a second result, read from RSI
                 ;; by a copy right after the call's own result copy
-                ((eq (ins-op i) :asmval) (sel-asmval fn vec k) (decf k 2))
+                ((eq (ins-op i) :asmval) (decf k (sel-asmval fn vec k)))
                 (t (sel i fn) (decf k))))))
         (setf (blk-ins b) *emitted*)))))
 
@@ -952,6 +952,20 @@ have made an assembly-routine call whose mask says RSI is a result
                  (eq (ins-to op) (ins-arg0 i)))
       (error "qbe: asmval not right after the target op that defines ~a"
              (if (tmp-p (ins-arg0 i)) (tmp-name (ins-arg0 i)) (ins-arg0 i))))
+    ;; not upstream (qbcl #37): an op that declares a second-result
+    ;; register (cmpxchg16b's RDX) leaves it there; its isel keeps that
+    ;; register busy from before the op to here (it puts a value in it first)
+    (let ((r2 (target-op-second-result (target-op (ins-op op)))))
+      (when r2
+        ;; the op's values past the second ride in the `xarg`s before it,
+        ;; as the loop of sel collects them for a list op
+        (let* ((nx (target-op-nxargs (ins-op op))) (j0 (- k 1 nx)) (ic (copy-ins op)))
+          (unless (and (>= j0 0) (loop for j from j0 below (1- k) always (eq (ins-op (aref vec j)) :xarg)))
+            (error "qbe: ~a: its ~d values past the second are not right before it" (op-name (ins-op op)) nx))
+          (setf (ins-xargs ic) (loop for j from j0 below (1- k) collect (ins-arg0 (aref vec j))))
+          (emit :copy :l (ins-to i) (rg r2) nil)
+          (sel ic fn)
+          (return-from sel-asmval (+ 2 nx)))))
     (emit :copy :l (ins-to i) (rg +rsi+) nil)
     (let ((mark *emitted*))
       (sel op fn)
@@ -959,4 +973,5 @@ have made an assembly-routine call whose mask says RSI is a result
                     thereis (and (eq (ins-op (car e)) :call) (call-ref-p (ins-arg1 (car e)))
                                  (asmcall-rsi-p (call-ref-val (ins-arg1 (car e))))))
         (error "qbe: asmval after ~a, whose isel makes no assembly-routine call with a second result"
-               (op-name (ins-op op)))))))
+               (op-name (ins-op op))))))
+  2)
