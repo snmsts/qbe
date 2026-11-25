@@ -758,6 +758,14 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
 ;;; ---- calls (be-emit-call) ------------------------------------------------
 ;;; callq sym -> E8 rel32 (field 0) + a PLT32 fixup; solder patches it, resolving
 ;;; internal symbols directly and externs through a stub.  Reg call = FF /2.
+;; not upstream (qbcl #37 D9 (b)): a function of (e symbol-name) that writes
+;; the call to that symbol itself and returns true, or returns NIL to leave
+;; it to the plain `call rel32` below.  qbcl's amd64_sbcl uses it for C
+;; calls through SBCL's alien linkage table (stock's `mov ebx, fixup;
+;; add rbx, [table]; call rbx`): every register is caller-save on that
+;; target, so RBX is free at the call.
+(defvar *call-symbol-encoder* nil)
+
 (defun enc-call (e i)
   (when (nlx-entry-call-p i) (return-from enc-call))   ; emits nothing (be-emit-call)
   (when (asmcall-p i)                    ; call *disp32(%r12) [; setcc %al; movzbl %al,%eax]
@@ -778,6 +786,8 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
     (when (lisp-call-ins-p i)
       (rr-hw e #x89 (hwid +lisp-newfp-reg+) (hwid +rbp+) 1))      ; movq %r11, %rbp
     (cond
+      ((and (con-p a0) *call-symbol-encoder* (con-symname a0)
+            (funcall *call-symbol-encoder* e (con-symname a0))))
       ((con-p a0)
        (e8 e #xe8)
        (let ((pos (here e)))
