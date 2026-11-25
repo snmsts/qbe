@@ -271,13 +271,21 @@ use as one) or of a declared target op."
                        ;; a word from `objbits` (through copies) is no address
                        ;; (an immediate, NIL's static bits): a fixnum step
                        ;; (objbits, add 2, mkobj) or a static symbol at NIL + disp
-                       ;; is no fresh allocation's untagged address (qbcl #37)
+                       ;; is no fresh allocation's untagged address (qbcl #37).
+                       ;; Nor is a word a foreign (non-Lisp) call returned: the
+                       ;; memory is the callee's, not an allocation this
+                       ;; function made inside pseudo-atomic (qbcl #37 D9 (b):
+                       ;; ALLOCATE-STATIC-VECTOR tags the static-space address
+                       ;; a C function returns and stores through it after)
                        (when (and (eq (tmp-cls r) :l)
                                   (not (loop with x = r repeat 8
                                              for d = (and (tmp-p x) (tmp-def x))
                                              while d
                                              do (case (ins-op d)
                                                   (:objbits (return t))
+                                                  ;; a Lisp call's mark (:lisp, :lisp-tail,
+                                                  ;; :lisp-push) rides in arg1 until abi1
+                                                  (:call (return (not (keywordp (ins-arg1 d)))))
                                                   (:copy (setf x (ins-arg0 d)))
                                                   (t (return nil)))))
                                   (or (bs-has (blk-out b) (tmp-id r))

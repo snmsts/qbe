@@ -155,6 +155,29 @@
 }")))
   (check "NIL's bits plus a displacement: NIL's bits may be used after the mkobj" (not (stringp r)) r))
 
+;;; qbcl #37 D9 (b): a word a foreign call returned is the callee's memory, no
+;;; allocation of this function (ALLOCATE-STATIC-VECTOR: a static-space
+;;; address from C, tagged, then stored through); a Lisp call's is not exempt
+(let ((r (mid "export lisp function o $f(o %x) {
+@s
+  %p =l call $bump(l 32)
+  %t =l or %p, 15
+  %o =o mkobj %t
+  storeb 1, %p
+  ret %o
+}")))
+  (check "a word from a foreign call may be used after the mkobj" (not (stringp r)) r))
+
+(let ((r (mid "export lisp function o $f(o %x) {
+@s
+  %p =l call lisp $g(o %x)
+  %t =l or %p, 15
+  %o =o mkobj %t
+  storeb 1, %p
+  ret %o
+}")))
+  (check "rejected: a word from a Lisp call used after its mkobj" (and (stringp r) (search "after its mkobj" r)) r))
+
 ;;; ------------------------------------------------------------ aliases and immediates
 (let ((r (mid "export lisp function o $f(o %x) {
 @s
