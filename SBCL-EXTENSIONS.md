@@ -306,6 +306,25 @@ Where: `src/amd64-sbcl.lisp` `asmcall-mask`, `asmcall-p`, `sbcl-retregs`;
 `src/amd64-encode.lisp` `enc-call`. Tests: sbcl-e2e (asm2, asm2live, asm2loop,
 and three refused forms), `test/sbcl-trap-op.lisp` (`tasm2`). Scope:
 amd64_sbcl only.
+Since 2026-11-25 (qbcl #37, `e5e5967`): a target op may declare
+`:second-result REG`, a register its machine instruction leaves a second
+result in (qbcl's `cas16`, cmpxchg16b: RDX); `asmval %v, 1` right after such
+an op reads REG instead of RSI, and `sel-asmval` collects the op's `xarg`s as
+the isel loop does for a list op. The op's own isel keeps REG busy up to the
+op (it puts a value there first). Where: `src/target-ops.lisp`
+(`second-result`), `src/amd64-isel.lisp` `sel-asmval`.
+
+**A10b. A hook for calls to a symbol: `*call-symbol-encoder*` (qbcl #37 D9 (b)).**
+What: `enc-call` first offers a call whose callee is a symbol constant to
+`*call-symbol-encoder*`, a function of the encoder state and the symbol name;
+if it returns true it has written the call, else the plain `call rel32` is
+written. NIL by default (upstream behaviour).
+Why: qbcl writes SBCL's alien call-outs as one IL `call $__fx<n>(...)`; the
+hook makes it stock's call for code outside text space (`mov ebx, fixup; add
+rbx, [r12 + table]; call rbx`), wherever the code is placed. RBX is free at
+the call because every allocatable register is caller-save on amd64_sbcl.
+Where: `src/amd64-encode.lisp` `enc-call`. Tests: qbcl's spike (C calls).
+Scope: the hook is target-agnostic; only qbcl's amd64_sbcl sets it.
 
 **A11. The entry's argument-count check: `argcheck` (qbcl #11).**
 What: `argcheck MIN, MAX, @bad, @ok` (or `argcheck MIN, @bad, @ok`, no upper
@@ -545,7 +564,11 @@ Where: `src/gcroots.lisp`; `src/ops.lisp` (`keepalive`, `mkobj`, `objbits`,
 class char `o`); `src/parse.lisp` (class `o`); `src/ir.lisp` `tmp-boxed`;
 `src/load.lisp` (mkobj forwarding); `src/mem.lisp`, `src/gvn.lisp`
 `cls-code`, `src/amd64-abi.lisp` `cls-base` (`o` reads as `l`);
-`src/amd64-emit.lisp` `be-backend-pipeline`. Tests: gcroots (27 cases),
+`src/amd64-emit.lisp` `be-backend-pipeline`. The check that the word mkobj
+tags is dead after the mkobj leaves out words from `objbits` (qbcl #37, worklog
+165) and words a foreign (non-Lisp) `call` returned (qbcl #37 D9 (b),
+`29b6533`: the callee's memory, not an allocation of this function; both
+provisional until reviewed). Tests: gcroots (31 cases),
 target-ops (keepalive with xargs). Scope: the pass is target-agnostic but
 stage 1 assumes x86-64's conservative scan of registers and stack; arm64 and
 rv64 refuse class `o` until the register-bank split (stage 3).
