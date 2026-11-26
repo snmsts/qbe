@@ -41,7 +41,9 @@
     :flagfeq :flagfge :flagfgt :flagfle :flagflt :flagfne :flagfo :flagfuo))
 (defparameter *jf-jumps-vec*
   #(:jfieq :jfine :jfisge :jfisgt :jfisle :jfislt :jfiuge :jfiugt :jfiule :jfiult
-    :jffeq :jffge :jffgt :jffle :jfflt :jffne :jffo :jffuo))
+    :jffeq :jffge :jffgt :jffle :jfflt :jffne :jffo :jffuo
+    ;; 18: signed overflow of the add / sub before it (OVERFLOW-JUMP-TESTS)
+    :jfio))
 (defparameter *xsel-ops*
   #(:xselieq :xseline :xselisge :xselisgt :xselisle :xselislt
     :xseliuge :xseliugt :xseliule :xseliult
@@ -725,6 +727,49 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
           ((op-lflag (ins-op i)))
           (t (return nil)))))
 
+;;; Signed overflow (qbcl #41 P6b, the user's decision 2026-11-26).  The
+;;; producer writes the overflow test of an add or sub as plain IL, the same
+;;; on every target:
+;;;   r =l add x, y ; a =l xor x, r ; b =l xor y, r ; c =l and a, b ; o =w csltl c, 0
+;;;   r =l sub x, y ; a =l xor x, y ; b =l xor x, r ; c =l and a, b ; o =w csltl c, 0
+;;; and `jnz o`.  When those are the block's last five instructions and a, b,
+;;; c, o have no other use, the jump becomes `jo` on the add's / sub's own
+;;; flags (the four tests die): x86's instruction, and the flags a trap
+;;; handler then reads (SBCL's ADD-SUB-OVERFLOW-ERROR takes OF and CF from
+;;; the context).  Nothing between the add and the jump touches the flags:
+;;; the tests are gone, and what register allocation adds is moves.
+
+(defun same-ref-p (p q)
+  (or (eq p q)
+      (and (con-p p) (con-p q) (eq (con-kind p) :bits) (eq (con-kind q) :bits)
+           (eql (con-value p) (con-value q)))))
+
+(defun overflow-jump-tests (b r)
+  "If B's jnz on R tests the signed overflow of the add / sub right before it
+(the shape above), the four test instructions, else NIL."
+  (let ((ins (blk-ins b)))
+    (when (>= (length ins) 5)
+      (destructuring-bind (iop ia ib ic io) (last ins 5)
+        (flet ((args-are (i p q)
+                 (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
+                     (and (same-ref-p (ins-arg0 i) q) (same-ref-p (ins-arg1 i) p))))
+               (one-use-p (x) (and (tmp-p x) (= 1 (tmp-nuse x)))))
+          (let ((res (ins-to iop)) (x (ins-arg0 iop)) (y (ins-arg1 iop))
+                (a (ins-to ia)) (bb (ins-to ib)) (c (ins-to ic)))
+            (and (eq (ins-to io) r) (eq (ins-op io) :csltl) (eq (ins-cls io) :w)
+                 (eq (ins-arg0 io) c)
+                 (let ((z (ins-arg1 io))) (and (con-p z) (eq (con-kind z) :bits) (eql (con-value z) 0)))
+                 (member (ins-op iop) '(:add :sub)) (eq (ins-cls iop) :l) (tmp-p res)
+                 (eq (ins-op ia) :xor) (eq (ins-cls ia) :l)
+                 (eq (ins-op ib) :xor) (eq (ins-cls ib) :l)
+                 (eq (ins-op ic) :and) (eq (ins-cls ic) :l)
+                 (one-use-p a) (one-use-p bb) (one-use-p c) (one-use-p r)
+                 (args-are ic a bb)
+                 (if (eq (ins-op iop) :add)
+                     (and (args-are ia x res) (args-are ib y res))
+                     (and (args-are ia x y) (args-are ib x res)))
+                 (list ia ib ic io))))))))
+
 (defun seljmp (b fn)
   (when (eq (blk-jmp-type b) :jnz)
     (let* ((r (blk-jmp-arg b)) (tm r))
@@ -732,6 +777,22 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
       (cond
         ((eq (blk-s1 b) (blk-s2 b))
          (chuse r -1) (setf (blk-jmp-type b) :jmp (blk-s2 b) nil))
+        ((overflow-jump-tests b r)
+         ;; the csltl goes; its operand's last use with it, so the and and the
+         ;; xors die in SEL (dead-code elimination, last first)
+         (let* ((tests (overflow-jump-tests b r)) (io (fourth tests))
+                (res (ins-to (first (last (blk-ins b) 5)))))
+           (chuse (ins-arg0 io) -1)
+           (setf (ins-op io) :nop (ins-to io) nil (ins-arg0 io) nil (ins-arg1 io) nil)
+           ;; the jump reads the add's flags: it uses the add's result (as
+           ;; its argument, which liveness and register allocation see and
+           ;; the jf emitters ignore), so the add stays when its value has
+           ;; no other use (GCM may have sunk a copy of it into the successor
+           ;; that uses the value); nothing a later pass puts before the
+           ;; jump for it (a reload, a move) touches the flags
+           (chuse res 1)
+           (setf (blk-jmp-arg b) res))
+         (setf (blk-jmp-type b) :jfio))
         (t
          (let ((fi (flagi (blk-ins b))))
            (cond

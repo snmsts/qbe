@@ -43,7 +43,8 @@
   #(#("z" "nz") #("nz" "z") #("ge" "l") #("g" "le") #("le" "g") #("l" "ge")
     #("ae" "b") #("a" "be") #("be" "a") #("b" "ae")
     #("z" "nz") #("ae" "b") #("a" "be") #("?" "?") #("?" "?")
-    #("nz" "z") #("np" "p") #("p" "np")))
+    #("nz" "z") #("np" "p") #("p" "np")
+    #("o" "no")))                       ; 18 :jfio (amd64-isel OVERFLOW-JUMP-TESTS)
 (defparameter *flag-op-code*
   (let ((h (make-hash-table))) (loop for op across *flag-ops* for c from 0
                                      do (setf (gethash op h) c)) h))

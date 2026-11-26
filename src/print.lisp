@@ -12,7 +12,7 @@
 ;;; isel flag-conditioned jump terminators (all.h JMPS jf* entries).
 (defparameter *jf-jumps*
   '(:jfieq :jfine :jfisge :jfisgt :jfisle :jfislt :jfiuge :jfiugt :jfiule :jfiult
-    :jffeq :jffge :jffgt :jffle :jfflt :jffne :jffo :jffuo))
+    :jffeq :jffge :jffgt :jffle :jfflt :jffne :jffo :jffuo :jfio))
 
 (defun jf-jump-p (jt) (and (member jt *jf-jumps*) t))
 

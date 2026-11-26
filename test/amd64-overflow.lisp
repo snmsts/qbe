@@ -1,0 +1,165 @@
+;;;; amd64-overflow.lisp --- the signed-overflow test of an add / sub recognized as `jo` (qbcl #41 P6b)
+;;;;
+;;;; usage:  ros -Q run -- --script test/amd64-overflow.lisp
+;;;;
+;;;; qbcl writes the overflow check of SBCL's OVERFLOW+ / OVERFLOW- VOPs as
+;;;; plain IL (the sign test ((x^r) & (y^r)) < 0, or ((x^y) & (x^r)) < 0 for
+;;;; a sub) and a jnz; amd64 isel turns it into the add's own `jo`
+;;;; (OVERFLOW-JUMP-TESTS).  Checked natively against the C compiler's
+;;;; __builtin_add_overflow / __builtin_sub_overflow, the assembly checked for
+;;;; the jump (and for no left-over test where the shape matches; a shape that
+;;;; does not match keeps its test and stays right), and encoded and compared
+;;;; byte for byte with `as`.
+(require :asdf)
+(push (truename (merge-pathnames "../" (directory-namestring *load-pathname*))) asdf:*central-registry*)
+(handler-bind ((warning #'muffle-warning))
+  (asdf:load-system "qbe-cl" :verbose nil))
+(in-package #:qbe)
+
+(defparameter *module* "
+export function l $add_ov(l %x, l %y) {
+@s
+  %r =l add %x, %y
+  %a =l xor %x, %r
+  %b =l xor %y, %r
+  %c =l and %a, %b
+  %o =w csltl %c, 0
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
+export function l $sub_ov(l %x, l %y) {
+@s
+  %r =l sub %x, %y
+  %a =l xor %x, %y
+  %b =l xor %x, %r
+  %c =l and %a, %b
+  %o =w csltl %c, 0
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
+export function l $add_ov_k(l %x) {
+@s
+  %r =l add %x, 10
+  %a =l xor %x, %r
+  %b =l xor 10, %r
+  %c =l and %a, %b
+  %o =w csltl %c, 0
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
+# not the shape (the test's value is used again): no jo, still right
+export function l $add_ov_used(l %x, l %y) {
+@s
+  %r =l add %x, %y
+  %a =l xor %x, %r
+  %b =l xor %y, %r
+  %c =l and %a, %b
+  %o =w csltl %c, 0
+  jnz %o, @ov, @ok
+@ok
+  %z =l add %r, %c
+  %z2 =l sub %z, %c
+  ret %z2
+@ov
+  ret 7777
+}
+")
+
+(defparameter *driver* "
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t);
+static long checks, fails;
+#define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
+  printf(\"FAIL %s(%ld, %ld): got %ld want %ld\\n\", name, (long)a, (long)b, (long)(got), (long)(want)); } } while (0)
+static int64_t want_add(int64_t a, int64_t b) { int64_t r; return __builtin_add_overflow(a, b, &r) ? 7777 : r; }
+static int64_t want_sub(int64_t a, int64_t b) { int64_t r; return __builtin_sub_overflow(a, b, &r) ? 7777 : r; }
+int main(void) {
+  int64_t vals[64]; int n = 0;
+  int64_t edge[] = {0, 1, -1, 2, -2, 10, -10, INT64_MAX, INT64_MIN, INT64_MAX - 1, INT64_MIN + 1,
+                    INT64_MAX - 10, INT64_MAX - 9, INT64_MIN + 10, 0x4000000000000000, -0x4000000000000000};
+  for (unsigned i = 0; i < sizeof edge / sizeof *edge; i++) vals[n++] = edge[i];
+  srand(4242);
+  while (n < 64) vals[n++] = ((int64_t)rand() << 42) ^ ((int64_t)rand() << 21) ^ rand();
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < n; j++) {
+      int64_t a = vals[i], b = vals[j];
+      CHECK(\"add_ov\", add_ov(a, b), want_add(a, b));
+      CHECK(\"sub_ov\", sub_ov(a, b), want_sub(a, b));
+      CHECK(\"add_ov_used\", add_ov_used(a, b), want_add(a, b));
+    }
+  for (int i = 0; i < n; i++) { int64_t a = vals[i], b = 10; CHECK(\"add_ov_k\", add_ov_k(a), want_add(a, 10)); }
+  printf(\"%ld checks, %ld failed\\n\", checks, fails);
+  return fails != 0;
+}
+")
+
+(defun read-octets (path)
+  (with-open-file (s path :element-type '(unsigned-byte 8))
+    (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8))))
+      (read-sequence v s) v)))
+
+(defun as-bytes (fn)
+  (reset-stash)
+  (let ((asm (with-output-to-string (s) (be-emit-fn fn s 0)
+               (format s ".section .note.GNU-stack,\"\",@progbits~%"))))
+    (uiop:with-temporary-file (:pathname sf :type "s" :keep t)
+      (with-open-file (o sf :direction :output :if-exists :supersede) (write-string asm o))
+      (let ((of (concatenate 'string (namestring sf) ".o"))
+            (bf (concatenate 'string (namestring sf) ".bin")))
+        (uiop:run-program (list "as" (namestring sf) "-o" of))
+        (uiop:run-program (list "objcopy" "--only-section=.text" "-O" "binary" of bf))
+        (read-octets bf)))))
+
+(let ((ok t))
+  ;; 1. natively, against the C compiler
+  (let* ((asm (be-emit-module (parse-string *module*)))
+         (dir (merge-pathnames (format nil "qbe-overflow-~d/" (random 1000000 (make-random-state t))) (uiop:temporary-directory)))
+         (s (merge-pathnames "m.s" dir)) (c (merge-pathnames "d.c" dir)) (exe (merge-pathnames "t" dir)))
+    (ensure-directories-exist dir)
+    (with-open-file (o s :direction :output :if-exists :supersede) (write-string asm o))
+    (with-open-file (o c :direction :output :if-exists :supersede) (write-string *driver* o))
+    (uiop:run-program (list "cc" "-O1" (namestring s) (namestring c) "-o" (namestring exe))
+                      :output t :error-output t)
+    (multiple-value-bind (out err code)
+        (uiop:run-program (list (namestring exe)) :output :string :error-output :string
+                                                  :ignore-error-status t)
+      (declare (ignore err))
+      (format t "~&native: ~a" out)
+      (unless (zerop code) (setf ok nil))))
+  ;; 2. the encoder against `as`
+  (let ((pass 0) (bad '()))
+    (dolist (fn (module-funcs (parse-string *module*)))
+      (handler-case
+          (progn (be-backend-pipeline fn)
+                 (if (equalp (nth-value 0 (enc-fn fn)) (as-bytes fn)) (incf pass)
+                     (push (fn-name fn) bad)))
+        (error (e) (push (format nil "~a: ~a" (fn-name fn) e) bad))))
+    (format t "~&encoder vs as: ~d byte-exact~@[, differ: ~{~a~^, ~}~]~%" pass bad)
+    (when bad (setf ok nil)))
+    ;; 3. the jump: `jo` / `jno` where the shape matches, no test left there
+  (let ((asm (be-emit-module (parse-string *module*))))
+    (flet ((body (name)
+             (let* ((a (search (format nil "~a:" name) asm))
+                    (z (search ".text" asm :start2 (1+ a))))
+               (subseq asm a z))))
+      (dolist (name '("add_ov" "sub_ov" "add_ov_k"))
+        (let ((b (body name)))
+          (unless (and (or (search "	jo " b) (search "	jno " b)) (not (search "xor" b)))
+            (format t "~&no jo (or a test left) in ~a:~%~a" name b)
+            (setf ok nil))))
+      (when (or (search "	jo " (body "add_ov_used")) (search "	jno " (body "add_ov_used")))
+        (format t "~&a jo in add_ov_used, whose test has another use~%")
+        (setf ok nil))))
+  (format t "~&overflow: ~:[FAIL~;all passed~]~%" ok)
+  (uiop:quit (if ok 0 1)))
