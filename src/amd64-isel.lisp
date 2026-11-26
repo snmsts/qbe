@@ -732,7 +732,8 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
 ;;; on every target:
 ;;;   r =l add x, y ; a =l xor x, r ; b =l xor y, r ; c =l and a, b ; o =w csltl c, 0
 ;;;   r =l sub x, y ; a =l xor x, y ; b =l xor x, r ; c =l and a, b ; o =w csltl c, 0
-;;; and `jnz o`.  When those are the block's last five instructions and a, b,
+;;; and `jnz o` (and for a doubling, r =l add x, x, the shorter
+;;;   a =l xor x, r ; o =w csltl a, 0).  When those are the block's last instructions and a, b,
 ;;; c, o have no other use, the jump becomes `jo` on the add's / sub's own
 ;;; flags (the four tests die): x86's instruction, and the flags a trap
 ;;; handler then reads (SBCL's ADD-SUB-OVERFLOW-ERROR takes OF and CF from
@@ -745,30 +746,46 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            (eql (con-value p) (con-value q)))))
 
 (defun overflow-jump-tests (b r)
-  "If B's jnz on R tests the signed overflow of the add / sub right before it
-(the shape above), the four test instructions, else NIL."
+  "If B's jnz on R tests the signed overflow of the add / sub before it (the
+shapes above), (IOP . IO): that add / sub and the csltl, else NIL."
   (let ((ins (blk-ins b)))
-    (when (>= (length ins) 5)
-      (destructuring-bind (iop ia ib ic io) (last ins 5)
-        (flet ((args-are (i p q)
-                 (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
-                     (and (same-ref-p (ins-arg0 i) q) (same-ref-p (ins-arg1 i) p))))
-               (one-use-p (x) (and (tmp-p x) (= 1 (tmp-nuse x)))))
-          (let ((res (ins-to iop)) (x (ins-arg0 iop)) (y (ins-arg1 iop))
-                (a (ins-to ia)) (bb (ins-to ib)) (c (ins-to ic)))
-            (and (eq (ins-to io) r) (eq (ins-op io) :csltl) (eq (ins-cls io) :w)
-                 (eq (ins-arg0 io) c)
-                 (let ((z (ins-arg1 io))) (and (con-p z) (eq (con-kind z) :bits) (eql (con-value z) 0)))
-                 (member (ins-op iop) '(:add :sub)) (eq (ins-cls iop) :l) (tmp-p res)
-                 (eq (ins-op ia) :xor) (eq (ins-cls ia) :l)
-                 (eq (ins-op ib) :xor) (eq (ins-cls ib) :l)
-                 (eq (ins-op ic) :and) (eq (ins-cls ic) :l)
-                 (one-use-p a) (one-use-p bb) (one-use-p c) (one-use-p r)
-                 (args-are ic a bb)
-                 (if (eq (ins-op iop) :add)
-                     (and (args-are ia x res) (args-are ib y res))
-                     (and (args-are ia x y) (args-are ib x res)))
-                 (list ia ib ic io))))))))
+    (flet ((args-are (i p q)
+             (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
+                 (and (same-ref-p (ins-arg0 i) q) (same-ref-p (ins-arg1 i) p))))
+           (one-use-p (x) (and (tmp-p x) (= 1 (tmp-nuse x))))
+           (sign-test-p (io v)          ; io: r =w csltl v, 0
+             (and (eq (ins-to io) r) (eq (ins-op io) :csltl) (eq (ins-cls io) :w)
+                  (eq (ins-arg0 io) v)
+                  (let ((z (ins-arg1 io))) (and (con-p z) (eq (con-kind z) :bits) (eql (con-value z) 0)))))
+           (op-p (iop)
+             (and (member (ins-op iop) '(:add :sub)) (eq (ins-cls iop) :l) (tmp-p (ins-to iop))))
+           (xor-p (i) (and (eq (ins-op i) :xor) (eq (ins-cls i) :l))))
+      (or
+       ;; the five-instruction shape (an add's operands in either order: the
+       ;; add may have been commuted before isel)
+       (when (>= (length ins) 5)
+         (destructuring-bind (iop ia ib ic io) (last ins 5)
+           (let ((res (ins-to iop)) (x (ins-arg0 iop)) (y (ins-arg1 iop))
+                 (a (ins-to ia)) (bb (ins-to ib)) (c (ins-to ic)))
+             (and (sign-test-p io c) (op-p iop) (xor-p ia) (xor-p ib)
+                  (eq (ins-op ic) :and) (eq (ins-cls ic) :l)
+                  (one-use-p a) (one-use-p bb) (one-use-p c) (one-use-p r)
+                  (args-are ic a bb)
+                  (if (eq (ins-op iop) :add)
+                      (or (and (args-are ia x res) (args-are ib y res))
+                          (and (args-are ia y res) (args-are ib x res)))
+                      (and (args-are ia x y) (args-are ib x res)))
+                  (cons iop io)))))
+       ;; r = add x, x (a doubling: the shl 1 of a tagging): it overflows
+       ;; when r's sign differs from x's, (x^r) < 0
+       (when (>= (length ins) 3)
+         (destructuring-bind (iop ia io) (last ins 3)
+           (let ((res (ins-to iop)) (x (ins-arg0 iop)))
+             (and (sign-test-p io (ins-to ia)) (op-p iop) (eq (ins-op iop) :add)
+                  (same-ref-p (ins-arg1 iop) x) (xor-p ia)
+                  (one-use-p (ins-to ia)) (one-use-p r)
+                  (args-are ia x res)
+                  (cons iop io)))))))))
 
 (defun seljmp (b fn)
   (when (eq (blk-jmp-type b) :jnz)
@@ -780,8 +797,8 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
         ((overflow-jump-tests b r)
          ;; the csltl goes; its operand's last use with it, so the and and the
          ;; xors die in SEL (dead-code elimination, last first)
-         (let* ((tests (overflow-jump-tests b r)) (io (fourth tests))
-                (res (ins-to (first (last (blk-ins b) 5)))))
+         (let* ((tests (overflow-jump-tests b r)) (io (cdr tests))
+                (res (ins-to (car tests))))
            (chuse (ins-arg0 io) -1)
            (setf (ins-op io) :nop (ins-to io) nil (ins-arg0 io) nil (ins-arg1 io) nil)
            ;; the jump reads the add's flags: it uses the add's result (as
@@ -799,7 +816,7 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            ;; A constant y that is no immediate would be put in a temp by
            ;; sel itself, whose register the result could then take (run178:
            ;; (- a most-positive-fixnum)): it goes in a temp here, kept the same
-           (let* ((iop (first (last (blk-ins b) 5))) (y (ins-arg1 iop)))
+           (let* ((iop (car tests)) (y (ins-arg1 iop)))
              (when (and (eq (ins-op iop) :sub) (noimm y))
                (let ((ty (newtmp "isel" :l fn))
                      (cell (member iop (blk-ins b) :test #'eq)))

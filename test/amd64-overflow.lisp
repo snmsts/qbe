@@ -93,6 +93,33 @@ export function l $bigsub_ov(l %x) {
 @ov
   ret 7777
 }
+# the add's operands the other way round from the xors' (an earlier pass may
+# commute them)
+export function l $add_ov_sw(l %x, l %y) {
+@s
+  %r =l add %y, %x
+  %a =l xor %x, %r
+  %b =l xor %y, %r
+  %c =l and %a, %b
+  %o =w csltl %c, 0
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
+# a doubling (a fixnum's tagging, shl 1): the shorter test (x^r) < 0
+export function l $dbl_ov(l %x) {
+@s
+  %r =l add %x, %x
+  %a =l xor %x, %r
+  %o =w csltl %a, 0
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
 # not the shape (the test's value is used again): no jo, still right
 export function l $add_ov_used(l %x, l %y) {
 @s
@@ -115,7 +142,7 @@ export function l $add_ov_used(l %x, l %y) {
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t);
+extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t), add_ov_sw(int64_t, int64_t), dbl_ov(int64_t);
 int64_t ident(int64_t x) { return x; }
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
@@ -137,10 +164,12 @@ int main(void) {
       CHECK(\"add_ov\", add_ov(a, b), want_add(a, b));
       CHECK(\"sub_ov\", sub_ov(a, b), want_sub(a, b));
       CHECK(\"add_ov_used\", add_ov_used(a, b), want_add(a, b));
+      CHECK(\"add_ov_sw\", add_ov_sw(a, b), want_add(a, b));
     }
   for (int i = 0; i < n; i++) { int64_t a = vals[i], b = 10; CHECK(\"add_ov_k\", add_ov_k(a), want_add(a, 10));
                                CHECK(\"ksub_ov\", ksub_ov(a), want_ksub(a));
-                               CHECK(\"bigsub_ov\", bigsub_ov(a), want_sub(a, 9223372036854775806)); }
+                               CHECK(\"bigsub_ov\", bigsub_ov(a), want_sub(a, 9223372036854775806));
+                               CHECK(\"dbl_ov\", dbl_ov(a), want_add(a, a)); }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
 }
@@ -195,7 +224,7 @@ int main(void) {
              (let* ((a (search (format nil "~a:" name) asm))
                     (z (search ".text" asm :start2 (1+ a))))
                (subseq asm a z))))
-      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov" "bigsub_ov"))
+      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov" "bigsub_ov" "add_ov_sw" "dbl_ov"))
         (let ((b (let* ((all (body name)) (j (or (search "	jo " all) (search "	jno " all))))
                    (if j (subseq all 0 (+ j 4)) all))))
           (unless (and (or (search "	jo " b) (search "	jno " b)) (not (search "xor" b)) (not (search "neg" b)))
