@@ -78,6 +78,21 @@ export function l $ksub_ov(l %y) {
   %v =l xor %w, 7777
   ret %v
 }
+# a sub of a constant that is no immediate (qbcl run178, (- a most-positive-
+# fixnum)): sel would put it in a temp, whose register the result could take
+export function l $bigsub_ov(l %x) {
+@s
+  %r =l sub %x, 9223372036854775806
+  %a =l xor %x, 9223372036854775806
+  %b =l xor %x, %r
+  %c =l and %a, %b
+  %o =w csltl %c, 0
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
 # not the shape (the test's value is used again): no jo, still right
 export function l $add_ov_used(l %x, l %y) {
 @s
@@ -100,7 +115,7 @@ export function l $add_ov_used(l %x, l %y) {
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t);
+extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t);
 int64_t ident(int64_t x) { return x; }
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
@@ -124,7 +139,8 @@ int main(void) {
       CHECK(\"add_ov_used\", add_ov_used(a, b), want_add(a, b));
     }
   for (int i = 0; i < n; i++) { int64_t a = vals[i], b = 10; CHECK(\"add_ov_k\", add_ov_k(a), want_add(a, 10));
-                               CHECK(\"ksub_ov\", ksub_ov(a), want_ksub(a)); }
+                               CHECK(\"ksub_ov\", ksub_ov(a), want_ksub(a));
+                               CHECK(\"bigsub_ov\", bigsub_ov(a), want_sub(a, 9223372036854775806)); }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
 }
@@ -179,7 +195,7 @@ int main(void) {
              (let* ((a (search (format nil "~a:" name) asm))
                     (z (search ".text" asm :start2 (1+ a))))
                (subseq asm a z))))
-      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov"))
+      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov" "bigsub_ov"))
         (let ((b (let* ((all (body name)) (j (or (search "	jo " all) (search "	jno " all))))
                    (if j (subseq all 0 (+ j 4)) all))))
           (unless (and (or (search "	jo " b) (search "	jno " b)) (not (search "xor" b)) (not (search "neg" b)))

@@ -796,7 +796,19 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            ;; x (BE-EMIT-SUB), and jo would read the add's OF: (- 1 b) with b
            ;; most-negative missed the overflow.  `keepalive y` after it keeps
            ;; y live past the sub, so the result never takes y's register
+           ;; A constant y that is no immediate would be put in a temp by
+           ;; sel itself, whose register the result could then take (run178:
+           ;; (- a most-positive-fixnum)): it goes in a temp here, kept the same
            (let* ((iop (first (last (blk-ins b) 5))) (y (ins-arg1 iop)))
+             (when (and (eq (ins-op iop) :sub) (noimm y))
+               (let ((ty (newtmp "isel" :l fn))
+                     (cell (member iop (blk-ins b) :test #'eq)))
+                 (setf (tmp-nuse ty) 0)
+                 ;; the copy right before the sub (IOP's place, the sub after it)
+                 (setf (cdr cell) (cons iop (cdr cell))
+                       (car cell) (make-ins :op :copy :cls :l :to ty :arg0 y))
+                 (setf (ins-arg1 iop) ty y ty)
+                 (chuse ty 1)))
              (when (and (eq (ins-op iop) :sub) (tmp-p y))
                (let ((cell (member iop (blk-ins b) :test #'eq)))
                  (push (make-ins :op :keepalive :cls :w :arg0 y) (cdr cell))
