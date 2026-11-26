@@ -791,7 +791,16 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            ;; that uses the value); nothing a later pass puts before the
            ;; jump for it (a reload, a move) touches the flags
            (chuse res 1)
-           (setf (blk-jmp-arg b) res))
+           (setf (blk-jmp-arg b) res)
+           ;; a sub whose result lands in y's register is emitted neg y; add
+           ;; x (BE-EMIT-SUB), and jo would read the add's OF: (- 1 b) with b
+           ;; most-negative missed the overflow.  `keepalive y` after it keeps
+           ;; y live past the sub, so the result never takes y's register
+           (let* ((iop (first (last (blk-ins b) 5))) (y (ins-arg1 iop)))
+             (when (and (eq (ins-op iop) :sub) (tmp-p y))
+               (let ((cell (member iop (blk-ins b) :test #'eq)))
+                 (push (make-ins :op :keepalive :cls :w :arg0 y) (cdr cell))
+                 (chuse y 1)))))
          (setf (blk-jmp-type b) :jfio))
         (t
          (let ((fi (flagi (blk-ins b))))

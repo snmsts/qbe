@@ -56,6 +56,28 @@ export function l $add_ov_k(l %x) {
 @ov
   ret 7777
 }
+# a constant minus a register.  Where register allocation gives the result
+# y's register, the sub is emitted neg + add, whose OF is not the sub's: qbcl
+# run177, (- 1 b) with b most-negative-fixnum, missed the overflow.  The
+# `keepalive y` OVERFLOW-JUMP-TESTS adds prevents that; SysV's allocation here
+# does not pick y's register either way, so this checks the values only, and
+# qbcl's spike case q_ovf_ksub is the reproduction.
+export function l $ksub_ov(l %y) {
+@s
+  %r =l sub 2, %y
+  %a =l xor 2, %y
+  %b =l xor 2, %r
+  %c =l and %a, %b
+  %o =w csltl %c, 0
+  jnz %o, @ov, @ok
+@ok
+  %z =l call $ident(l %r)
+  ret %z
+@ov
+  %w =l call $ident(l %r)
+  %v =l xor %w, 7777
+  ret %v
+}
 # not the shape (the test's value is used again): no jo, still right
 export function l $add_ov_used(l %x, l %y) {
 @s
@@ -78,12 +100,15 @@ export function l $add_ov_used(l %x, l %y) {
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t);
+extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t);
+int64_t ident(int64_t x) { return x; }
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
   printf(\"FAIL %s(%ld, %ld): got %ld want %ld\\n\", name, (long)a, (long)b, (long)(got), (long)(want)); } } while (0)
 static int64_t want_add(int64_t a, int64_t b) { int64_t r; return __builtin_add_overflow(a, b, &r) ? 7777 : r; }
 static int64_t want_sub(int64_t a, int64_t b) { int64_t r; return __builtin_sub_overflow(a, b, &r) ? 7777 : r; }
+/* the wrapped difference, xor 7777 where it overflows */
+static int64_t want_ksub(int64_t a) { int64_t r; return __builtin_sub_overflow((int64_t)2, a, &r) ? (r ^ 7777) : r; }
 int main(void) {
   int64_t vals[64]; int n = 0;
   int64_t edge[] = {0, 1, -1, 2, -2, 10, -10, INT64_MAX, INT64_MIN, INT64_MAX - 1, INT64_MIN + 1,
@@ -98,7 +123,8 @@ int main(void) {
       CHECK(\"sub_ov\", sub_ov(a, b), want_sub(a, b));
       CHECK(\"add_ov_used\", add_ov_used(a, b), want_add(a, b));
     }
-  for (int i = 0; i < n; i++) { int64_t a = vals[i], b = 10; CHECK(\"add_ov_k\", add_ov_k(a), want_add(a, 10)); }
+  for (int i = 0; i < n; i++) { int64_t a = vals[i], b = 10; CHECK(\"add_ov_k\", add_ov_k(a), want_add(a, 10));
+                               CHECK(\"ksub_ov\", ksub_ov(a), want_ksub(a)); }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
 }
@@ -153,9 +179,10 @@ int main(void) {
              (let* ((a (search (format nil "~a:" name) asm))
                     (z (search ".text" asm :start2 (1+ a))))
                (subseq asm a z))))
-      (dolist (name '("add_ov" "sub_ov" "add_ov_k"))
-        (let ((b (body name)))
-          (unless (and (or (search "	jo " b) (search "	jno " b)) (not (search "xor" b)))
+      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov"))
+        (let ((b (let* ((all (body name)) (j (or (search "	jo " all) (search "	jno " all))))
+                   (if j (subseq all 0 (+ j 4)) all))))
+          (unless (and (or (search "	jo " b) (search "	jno " b)) (not (search "xor" b)) (not (search "neg" b)))
             (format t "~&no jo (or a test left) in ~a:~%~a" name b)
             (setf ok nil))))
       (when (or (search "	jo " (body "add_ov_used")) (search "	jno " (body "add_ov_used")))
