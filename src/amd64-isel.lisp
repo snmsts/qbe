@@ -66,7 +66,11 @@
   (or (isload-op op) (isstore-op op)
       (member op '(:extsb :extub :extsh :extuh :extsw :extuw :exts :truncd
                    :stosi :stoui :dtosi :dtoui :swtof :uwtof :sltof :ultof
-                   :cast :copy :dbgloc :nop :addr))
+                   :cast :copy :dbgloc :nop :addr
+                   ;; not upstream (qbcl (ロ), gcroots.lisp): emits nothing.
+                   ;; gcroots puts one after a compare, before the jnz (qbcl
+                   ;; #41 P6b: fixnum tests were and/cmp/setne/cmp/jne)
+                   :keepalive))
       (and (>= (length (symbol-name op)) 4)
            (string= (symbol-name op) "FLAG" :end1 4))))
 
