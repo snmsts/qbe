@@ -242,6 +242,10 @@ ARGREGS (amd64_sbcl register numbers) and its result in RESULT (or NIL)."
     ;; a tail call's "return": what is live at the jump is the callee's
     ;; arguments -- liveness, spill and rega read a ret's live-out from here
     ((lisp-mask-tail-p mask) (sbcl-argregs mask))
+    ;; a `lisp unboxed function`'s return (cf 3): the registers it names
+    ((and (lisp-mask-p mask) (= (lisp-mask-cf mask) 3))
+     (let* ((regs (lisp-mask-fixed-regs mask)) (nf (count-if (lambda (r) (>= r +xmm0+)) regs)))
+       (values regs (- (length regs) nf) nf)))
     ;; an unboxed call defines the fixed-call registers its values come in
     ((and (lisp-mask-p mask) (logbitp +lisp-unboxed-bit+ mask) (not (lisp-mask-tail-p mask)))
      (let ((g (coerce *lisp-fixed-gprs* 'list))
@@ -381,6 +385,29 @@ where a `lisp` function's value KEY arrives -- parameter KEY's register
         ((< key +lisp-nregargs+) (rg (aref *lisp-arg-regs* key)))
         (t (lisp-stack-arg-slot (- key +lisp-nregargs+)))))
 
+(defun sel-ret-lisp-unboxed (b fn setvals setcount setregs retasm)
+  "The return of a `lisp unboxed function` (qbcl #41, SBCL's KNOWN-RETURN of
+an UNBOXED-RETURN function): the `ret` value in the first fixed-call register
+of its class, `lispsetval N, %v` in the N-th of %v's class; no count, CF
+untouched (the mask's cf 3: the epilogue is leave; ret)."
+  (when (or setcount setregs retasm)
+    (lisp-unsupported "lispsetcount / lispsetreg / lispretasm in a lisp unboxed function"))
+  (let* ((j (blk-jmp-type b))
+         (cls (case j (:retl :l) (:retd :d) (:rets :s) (:ret0 nil)
+                (t (lisp-unsupported (format nil "Lisp unboxed return ~a" j)))))
+         (moves (append (when cls (list (cons (lisp-fixed-reg cls 0) (blk-jmp-arg b))))
+                        (loop for (n . v) in setvals
+                              collect (cons (lisp-fixed-reg (if (tmp-p v) (tmp-cls v) :l) n) v))))
+         (regs (mapcar #'car moves)))
+    (unless (= (length regs) (length (remove-duplicates regs)))
+      (lisp-unsupported "two unboxed return values in one register"))
+    (setf (blk-jmp-type b) :ret0)
+    (loop for (r . v) in moves
+          do (emit :copy (if (>= r +xmm0+) (if (and (tmp-p v) (eq (tmp-cls v) :s)) :s :d) :l) (rg r) v nil))
+    (setf (blk-jmp-arg b)
+          (make-call-ref (logior (lisp-mask :nvals 0 :cf 3)
+                                 (reduce (lambda (m r) (logior m (ash 1 (+ 15 r)))) regs :initial-value 0))))))
+
 (defun sel-ret-lisp (b fn setvals setcount &optional setregs retasm)
   "Lower a Lisp function's return.  RDI = the `ret` value, RSI/RDX = values 1/2
 from `lispsetval`, RCX = the `lispsetcount` value (a fixnum), or fixnum 1 when
@@ -390,6 +417,10 @@ return-multiple routine: the IL ends the block with `lispretasm DISP` and loads
 the routine's registers with `lispsetreg` (qbcl #14); the epilogue is then a
 jump to the routine, which takes the frame down itself."
   (let ((j (blk-jmp-type b)))
+    (when (and (isret-jmp j) (fn-lispunboxed fn))
+      (return-from sel-ret-lisp (sel-ret-lisp-unboxed b fn setvals setcount setregs retasm)))
+    (when (and (isret-jmp j) (some (lambda (sv) (not (member (car sv) '(1 2)))) setvals))
+      (lisp-unsupported "lispsetval index other than 1 or 2"))
     (when (isret-jmp j)
       (when retasm
         (unless (eq j :ret0) (lisp-unsupported "lispretasm with a returned value"))
@@ -464,7 +495,9 @@ Returns (values vec setvals setcount setregs retasm); setvals is
         ((:lispval :lispcount :lispmvstart) (push i pending))
         (:lispsetval
          (let ((n (and (con-p (ins-arg0 i)) (con-value (ins-arg0 i)))))
-           (unless (member n '(1 2)) (lisp-unsupported "lispsetval index other than 1 or 2"))
+           ;; 1 or 2 (RSI / RDX) for a standard return; a `lisp unboxed`
+           ;; function's index within its class (sel-ret-lisp checks)
+           (unless (and (integerp n) (<= 0 n 15)) (lisp-unsupported "lispsetval index out of range"))
            (push (cons n (ins-arg1 i)) setvals)))
         (:lispsetcount (setf setcount (ins-arg0 i)))
         (:lispsetreg

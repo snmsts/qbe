@@ -919,6 +919,7 @@ not through enc-copy, which would pick the shorter movl."
     (when (lisp-fn-p fn)
       (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
         (0 (e8 e #xc9) (e8 e #xf8))                               ; leave; clc
+        (3 (e8 e #xc9))                                           ; leave (qbcl #41, unboxed)
         (1 (enc-rm-mem e (hwid +rbx+) (rbp-mem 16) 1 '(#x8d))      ; leaq 16(%rbp), %rbx
            (e8 e #xc9) (e8 e #xf9))                               ; leave; stc
         (2 (enc-rm-mem e (hwid +rbx+) (rbp-mem 16) 1 '(#x8d))      ; leaq 16(%rbp), %rbx

@@ -76,6 +76,10 @@
   ;; between such functions (amd64-sbcl.lisp lisp-argarea).
   (lispframek nil)
   (lispframen 0)
+  ;; :lisp only, not upstream (qbcl #41): `lisp unboxed function` returns its
+  ;; values raw in SBCL's fixed-call registers (UNBOXED-RETURN, KNOWN-RETURN:
+  ;; leave; ret, no count, CF untouched) -- amd64-sbcl.lisp sel-ret-lisp
+  (lispunboxed nil)
   ;; not upstream (qbcl #11, docs/debug-info-study.md 17.6 option 1): (MIN
   ;; . MAX) when the start block ends in `argcheck MIN, MAX, @bad, @ok` (MAX
   ;; NIL: no upper bound): the incoming argument count is checked on entry,

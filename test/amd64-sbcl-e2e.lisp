@@ -2267,6 +2267,28 @@ export lisp function l $fxtail(l %a, l %b) {
   %r =l call lisp fixed tail $fx_lisp(l %a, d %x, l 1)
   ret %r
 }
+# a function returning raw values (qbcl #41, SBCL's KNOWN-RETURN of an
+# UNBOXED-RETURN function): XMM0 = 4x + 0.5 as a double, RDX = x + 1; leave;
+# ret, no count, CF untouched.  ubret_user calls it unboxed.
+export lisp unboxed function d $ubret(l %x) {
+@start
+  %x4 =l mul %x, 4
+  %d =d sltof %x4
+  %e =d add %d, d_0.5
+  %w =l add %x, 1
+  lispsetval 0, %w
+  ret %e
+}
+export lisp function l $ubret_user(l %x) {
+@start
+  %f =d call lisp unboxed $ubret(l %x)
+  %w =l lispval %f, 0
+  %g =d mul %f, d_2
+  %i =l dtosi %g
+  %r =l add %i, %w
+  %z =l call lisp $id(l %r)
+  ret %z
+}
 # the same with a value live across the call (all registers are clobbered)
 export lisp function l $ubcall_live(l %x) {
 @start
@@ -2580,7 +2602,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(), asmr(), asmrlive(), asmrloop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
-  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail();
+  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail(), ubret_user();
 extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
@@ -2673,6 +2695,7 @@ static void run_all(void) {
   check(\"fixed-args call\", call(fxcall, 3, 4, 0, 2), 3 + 30 + 400);
   check(\"fixed-args unboxed call\", call(fxucall, 21, 0, 0, 1), 42);
   check(\"fixed-args tail call\", call(fxtail, 5, 6, 0, 2), 5 + 60 + 100);
+  check(\"unboxed return\", call(ubret_user, 10, 0, 0, 1), 81 + 11);
   check(\"add3\", call(add3, 10, 20, 30, 3), 10 + 40 + 90);
   check(\"stack args\", call(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
   long want = cl(7);

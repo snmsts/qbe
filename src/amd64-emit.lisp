@@ -527,6 +527,8 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
     (when (lisp-fn-p fn)
       (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
         (0 (format s "~Cleave~%~Cclc~%" #\Tab #\Tab))
+        ;; a `lisp unboxed function` (qbcl #41): KNOWN-RETURN, CF untouched
+        (3 (format s "~Cleave~%" #\Tab))
         ;; multiple values: RBX = RSP before our frame (rbp+16), which a
         ;; caller resets RSP to when CF is set (SBCL's convention:
         ;; return-multiple sets it, assembly/x86-64/assem-rtns.lisp)
