@@ -750,8 +750,8 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            (eql (con-value p) (con-value q)))))
 
 (defun overflow-jump-tests (b r)
-  "If B's jnz on R tests the overflow of the add / sub / mul before it (the
-shapes above), (IOP . IO): that op and the csltl / cnel / cultl, else NIL."
+  "If B's jnz on R tests the overflow of the add / sub / neg / mul before it
+(the shapes above), (IOP . IO): that op and the csltl / cnel / cultl, else NIL."
   (let ((ins (blk-ins b)))
     (flet ((args-are (i p q)
              (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
@@ -787,6 +787,16 @@ shapes above), (IOP . IO): that op and the csltl / cnel / cultl, else NIL."
            (let ((res (ins-to iop)) (x (ins-arg0 iop)))
              (and (sign-test-p io (ins-to ia)) (op-p iop) (eq (ins-op iop) :add)
                   (same-ref-p (ins-arg1 iop) x) (xor-p ia)
+                  (one-use-p (ins-to ia)) (one-use-p r)
+                  (args-are ia x res)
+                  (cons iop io)))))
+       ;; r = neg x; a = and x, r; o = csltl a, 0: only the most negative x
+       ;; has both negative (neg + jo)
+       (when (>= (length ins) 3)
+         (destructuring-bind (iop ia io) (last ins 3)
+           (let ((res (ins-to iop)) (x (ins-arg0 iop)))
+             (and (sign-test-p io (ins-to ia)) (eq (ins-op iop) :neg) (eq (ins-cls iop) :l)
+                  (tmp-p res) (eq (ins-op ia) :and) (eq (ins-cls ia) :l)
                   (one-use-p (ins-to ia)) (one-use-p r)
                   (args-are ia x res)
                   (cons iop io)))))

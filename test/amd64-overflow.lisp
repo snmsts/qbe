@@ -146,6 +146,18 @@ export function l $mul_ov_k(l %x) {
 @ov
   ret 7777
 }
+# a negation: only the most negative x has x and -x both negative (neg + jo)
+export function l $neg_ov(l %x) {
+@s
+  %r =l neg %x
+  %a =l and %x, %r
+  %o =w csltl %a, 0
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
 # unsigned: the carry of an add (the sum below x), the borrow of a sub (x
 # below y, i.e. the difference above x): add / sub + jb (SBCL's handlers read CF)
 export function l $uadd_ov(l %x, l %y) {
@@ -214,7 +226,7 @@ export function l $add_ov_used(l %x, l %y) {
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t), add_ov_sw(int64_t, int64_t), dbl_ov(int64_t), mul_ov(int64_t, int64_t), mul_ov_k(int64_t);
+extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t), add_ov_sw(int64_t, int64_t), dbl_ov(int64_t), mul_ov(int64_t, int64_t), mul_ov_k(int64_t), neg_ov(int64_t);
 extern uint64_t uadd_ov(uint64_t, uint64_t), uadd_ov_k(uint64_t), usub_ov(uint64_t, uint64_t), uksub_ov(uint64_t);
 int64_t ident(int64_t x) { return x; }
 static long checks, fails;
@@ -251,6 +263,7 @@ int main(void) {
                                CHECK(\"bigsub_ov\", bigsub_ov(a), want_sub(a, 9223372036854775806));
                                CHECK(\"dbl_ov\", dbl_ov(a), want_add(a, a));
                                CHECK(\"mul_ov_k\", mul_ov_k(a), want_mul(a, 1000));
+                               CHECK(\"neg_ov\", neg_ov(a), want_sub(0, a));
                                CHECK(\"uadd_ov_k\", uadd_ov_k(a), want_uadd(a, 8));
                                CHECK(\"uksub_ov\", uksub_ov(a), want_uksub(a)); }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
@@ -307,12 +320,12 @@ int main(void) {
              (let* ((a (search (format nil "~a:" name) asm))
                     (z (search ".text" asm :start2 (1+ a))))
                (subseq asm a z))))
-      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov" "bigsub_ov" "add_ov_sw" "dbl_ov" "mul_ov" "mul_ov_k"
+      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov" "bigsub_ov" "add_ov_sw" "dbl_ov" "mul_ov" "mul_ov_k" "neg_ov"
                       "uadd_ov" "uadd_ov_k" "usub_ov" "uksub_ov"))
         (let ((b (let* ((all (body name))
                          (j (or (search "	jo " all) (search "	jno " all) (search "	jb " all) (search "	jae " all))))
                    (if j (subseq all 0 (+ j 4)) all))))
-          (unless (and (or (search "	jo " b) (search "	jno " b) (search "	jb " b) (search "	jae " b)) (not (search "xor" b)) (not (search "neg" b))
+          (unless (and (or (search "	jo " b) (search "	jno " b) (search "	jb " b) (search "	jae " b)) (not (search "xor" b)) (or (string= name "neg_ov") (not (search "neg" b)))
                        (not (search "sar" b)) (not (search "cmp" b)))
             (format t "~&no jo (or a test left) in ~a:~%~a" name b)
             (setf ok nil))))
