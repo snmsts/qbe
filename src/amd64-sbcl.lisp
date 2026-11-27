@@ -718,7 +718,10 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
     (and (> n 0)
          (let ((c (aref vec (1- n))))
            (and (eq (ins-op c) :call) (member (ins-arg1 c) '(:lisp-tail :lisp-fixed-tail))
-                (eq (blk-jmp-type b) :retl) (ins-to c)
+                ;; a `lisp unboxed function` of class d / s tail-calls another
+                ;; (qbcl #41: %DOUBLE-FLOAT -> BIGNUM-TO-DOUBLE-FLOAT); its ret
+                ;; is :retd / :rets, the callee returns for it
+                (member (blk-jmp-type b) '(:retl :retd :rets)) (ins-to c)
                 (eq (blk-jmp-arg b) (ins-to c)))))))
 
 (defun sel-tail-lisp (b fn args call)

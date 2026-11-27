@@ -2279,13 +2279,30 @@ export lisp unboxed function d $ubret(l %x) {
   lispsetval 0, %w
   ret %e
 }
+# an unboxed function tail-calling another: the callee returns for it
+export lisp unboxed function d $ubtail(l %x) {
+@start
+  %y =l add %x, 1
+  %t =l call lisp tail $ubret(l %y)
+  ret %t
+}
 export lisp function l $ubret_user(l %x) {
 @start
-  %f =d call lisp unboxed $ubret(l %x)
-  %w =l lispval %f, 0
-  %g =d mul %f, d_2
+  %f0 =d call lisp unboxed $ubtail(l %x)
+  %x1 =l sub %x, 1
+  %f =d call lisp unboxed $ubret(l %x1)
+  %f1 =d sub %f0, %f
+  %f2 =d sub %f1, d_8
+  %f3 =d mul %f2, d_1000000
+  %ib =l dtosi %f3
+  %x2 =l add %x, %ib
+  %w0 =l lispval %f, 0
+  %w =l add %w0, 1
+  %g0 =d mul %f, d_2
+  %g =d add %g0, d_8
   %i =l dtosi %g
-  %r =l add %i, %w
+  %r0 =l add %i, %w
+  %r =l add %r0, %ib
   %z =l call lisp $id(l %r)
   ret %z
 }
