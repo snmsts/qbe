@@ -164,7 +164,7 @@
   (let ((l (make-lexer text))
         (mod (make-module)))
     (loop
-      (let ((export nil) (thread nil) (lisp nil) (framearea nil) (holdargs nil) (unboxed nil) tok)
+      (let ((export nil) (thread nil) (lisp nil) (framearea nil) (holdargs nil) (unboxed nil) (fixed nil) tok)
         ;; leading linkage
         (loop
           (setf tok (lx-pop-nn l))
@@ -202,6 +202,11 @@
             ((word= tok "unboxed")
              (unless lisp (error "qbe: unboxed without lisp"))
              (setf unboxed t))
+            ;; not upstream (qbcl #41): `lisp fixed function ...` takes its
+            ;; parameters in the fixed-call registers (ir.lisp fn-lispfixed)
+            ((word= tok "fixed")
+             (unless lisp (error "qbe: fixed without lisp"))
+             (setf fixed t))
             ((word= tok "common"))
             ((word= tok "section")        ; section "name" ["flags"]
              (expect l :str)
@@ -216,6 +221,7 @@
                (setf (fn-lispframek f) (car framearea) (fn-lispframen f) (cdr framearea)))
              (when holdargs (setf (fn-argholds f) holdargs))
              (when unboxed (setf (fn-lispunboxed f) t))
+             (when fixed (setf (fn-lispfixed f) t))
              (push f (module-funcs mod))))
           (framearea (error "qbe: framearea before ~s, not function" tok))
           (holdargs (error "qbe: holdargs before ~s, not function" tok))

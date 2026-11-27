@@ -330,6 +330,28 @@ Negative slot numbers are the incoming-argument slots; be-slot maps them
 below rbp for a Lisp function instead of above it."
   (make-slot-ref (- (+ 4 (* 2 j)))))
 
+(defun sel-par-lisp-fixed (fn pars argcs mores)
+  "A `lisp fixed function`'s parameters (qbcl #41, SBCL's FIXED-ARGS entry):
+by class in the fixed-call registers (words and descriptors *lisp-fixed-gprs*,
+floats XMM0..), none on the stack, no count, no env, no &more."
+  (when (or argcs mores) (lisp-unsupported "lispargc / moreargs in a lisp fixed function"))
+  (let ((vals (mapcar (lambda (i)
+                        (unless (and (eq (ins-op i) :par) (member (ins-cls i) '(:l :d :s)))
+                          (lisp-unsupported (format nil "lisp fixed function parameter ~a ~a" (ins-op i) (ins-cls i))))
+                        (cons (ins-cls i) (ins-to i)))
+                      pars)))
+    (let ((regs (lisp-fixed-arg-regs fn vals)))
+      (loop for (cls . to) in vals for r in regs
+            do (emit :copy cls to (rg r) nil))
+      (setf (fn-lispstk fn) 0 (fn-lispmore fn) nil
+            (fn-lispfixed fn) (coerce regs 'vector))
+      (let ((h (fn-argholds fn)))
+        (when (and h (> (car h) (length regs)))
+          (error "qbe amd64_sbcl: holdargs ~d, but ~a has ~d parameters" (car h) (fn-name fn) (length regs)))
+        (when (and h (cdr h)) (lisp-unsupported "holdargs count in a lisp fixed function")))
+      (setf (fn-reg fn) (reduce (lambda (m r) (logior m (ash 1 r))) regs :initial-value 0))
+      0)))
+
 (defun sel-par-lisp (fn pars argcs &optional mores)
   "Lower a Lisp function's parameters: RDI/RSI/RDX, then stack slots; env = RAX.
 ARGCS are the function's `lispargc` instructions: copies out of RCX.  MORES are
@@ -337,6 +359,8 @@ its `moreargs N` instructions (qbcl #17): copies out of *lisp-more-ctx-reg*,
 which the prologue sets (be-lisp-more-prologue); the incoming argument area
 then covers all N fixed arguments, so the prologue only ever moves arguments
 down."
+  (when (fn-lispfixed fn)
+    (return-from sel-par-lisp (sel-par-lisp-fixed fn pars argcs mores)))
   (let ((nreg 0) (nstk 0) (env nil) (nmore nil))
     (dolist (i mores)
       (let ((k (ins-arg0 i)))
@@ -380,8 +404,9 @@ down."
 where a `lisp` function's value KEY arrives -- parameter KEY's register
 (RDI/RSI/RDX) or incoming stack slot ([rbp-16-8j] for parameter 3+j), or for
 :count the argument count's register (RCX)."
-  (declare (ignore fn))
-  (cond ((eq key :count) (rg +rcx+))
+  (cond ((and (vectorp (fn-lispfixed fn)) (integerp key))   ; qbcl #41: a fixed-args entry
+         (rg (aref (fn-lispfixed fn) key)))
+        ((eq key :count) (rg +rcx+))
         ((< key +lisp-nregargs+) (rg (aref *lisp-arg-regs* key)))
         (t (lisp-stack-arg-slot (- key +lisp-nregargs+)))))
 

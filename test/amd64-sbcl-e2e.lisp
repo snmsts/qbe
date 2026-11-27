@@ -2279,6 +2279,34 @@ export lisp unboxed function d $ubret(l %x) {
   lispsetval 0, %w
   ret %e
 }
+# fixed-args entries (qbcl #41, SBCL's FIXED-ARGS / SPECIALIZED-XEP): the
+# parameters by class in the fixed-call registers, no count.  fxin is fx_lisp
+# in IL; fxuin also returns raw (fixed + unboxed)
+export lisp fixed function l $fxin(l %a, d %x, l %b) {
+@start
+  %xi =l dtosi %x
+  %x10 =l mul %xi, 10
+  %b100 =l mul %b, 100
+  %s =l add %a, %x10
+  %t =l add %s, %b100
+  ret %t
+}
+export lisp fixed unboxed function d $fxuin(d %x, l %k) {
+@start
+  %kd =d sltof %k
+  %y =d mul %x, %kd
+  ret %y
+}
+export lisp function l $fxin_user(l %a, l %b) {
+@start
+  %x =d sltof %a
+  %r =l call lisp fixed $fxin(l %a, d %x, l %b)
+  %f =d call lisp fixed unboxed $fxuin(d %x, l 3)
+  %i =l dtosi %f
+  %s =l add %r, %i
+  %z =l call lisp $id(l %s)
+  ret %z
+}
 # an unboxed function tail-calling another: the callee returns for it
 export lisp unboxed function d $ubtail(l %x) {
 @start
@@ -2619,7 +2647,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(), asmr(), asmrlive(), asmrloop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
-  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail(), ubret_user();
+  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail(), ubret_user(), fxin_user();
 extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
@@ -2713,6 +2741,7 @@ static void run_all(void) {
   check(\"fixed-args unboxed call\", call(fxucall, 21, 0, 0, 1), 42);
   check(\"fixed-args tail call\", call(fxtail, 5, 6, 0, 2), 5 + 60 + 100);
   check(\"unboxed return\", call(ubret_user, 10, 0, 0, 1), 81 + 11);
+  check(\"fixed-args entries\", call(fxin_user, 3, 4, 0, 2), (3 + 30 + 400) + 9);
   check(\"add3\", call(add3, 10, 20, 30, 3), 10 + 40 + 90);
   check(\"stack args\", call(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
   long want = cl(7);

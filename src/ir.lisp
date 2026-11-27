@@ -80,6 +80,12 @@
   ;; values raw in SBCL's fixed-call registers (UNBOXED-RETURN, KNOWN-RETURN:
   ;; leave; ret, no count, CF untouched) -- amd64-sbcl.lisp sel-ret-lisp
   (lispunboxed nil)
+  ;; :lisp only, not upstream (qbcl #41): `lisp fixed function` takes its
+  ;; parameters by class in SBCL's fixed-call registers (FIXED-ARGS, a
+  ;; SPECIALIZED-XEP's entry), no count.  T from the parser; sel-par-lisp
+  ;; then sets it to the vector of each parameter's register
+  ;; (lisp-arg-passing-location reads it for `holdargs`)
+  (lispfixed nil)
   ;; not upstream (qbcl #11, docs/debug-info-study.md 17.6 option 1): (MIN
   ;; . MAX) when the start block ends in `argcheck MIN, MAX, @bad, @ok` (MAX
   ;; NIL: no upper bound): the incoming argument count is checked on entry,
