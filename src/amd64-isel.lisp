@@ -750,8 +750,8 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            (eql (con-value p) (con-value q)))))
 
 (defun overflow-jump-tests (b r)
-  "If B's jnz on R tests the signed overflow of the add / sub / mul before it (the
-shapes above), (IOP . IO): that add / sub / mul and the csltl / cnel, else NIL."
+  "If B's jnz on R tests the overflow of the add / sub / mul before it (the
+shapes above), (IOP . IO): that op and the csltl / cnel / cultl, else NIL."
   (let ((ins (blk-ins b)))
     (flet ((args-are (i p q)
              (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
@@ -851,27 +851,25 @@ shapes above), (IOP . IO): that add / sub / mul and the csltl / cnel, else NIL."
            ;; jump for it (a reload, a move) touches the flags
            (chuse res 1)
            (setf (blk-jmp-arg b) res)
-           ;; a sub whose result lands in y's register is emitted neg y; add
-           ;; x (BE-EMIT-SUB), and jo would read the add's OF: (- 1 b) with b
-           ;; most-negative missed the overflow.  `keepalive y` after it keeps
-           ;; y live past the sub, so the result never takes y's register
-           ;; A constant y that is no immediate would be put in a temp by
-           ;; sel itself, whose register the result could then take (run178:
-           ;; (- a most-positive-fixnum)): it goes in a temp here, kept the same
-           (let* ((iop (car tests)) (y (ins-arg1 iop)))
-             (when (and (eq (ins-op iop) :sub) (noimm y))
-               (let ((ty (newtmp "isel" :l fn))
+           ;; a sub whose result lands in y's register would be emitted neg
+           ;; y; add x (BE-EMIT-SUB), whose flags are not the sub's (run177:
+           ;; (- 1 b) missed the overflow; run183: an unsigned borrow taken
+           ;; where there was none).  FLAG-EXACT-SUBS (after register
+           ;; allocation) writes such a sub as xchg / sub / lea instead, which
+           ;; needs x in a register: a constant x goes in a temp here.  (A
+           ;; keepalive of y after the sub, run177's fix, did not hold:
+           ;; register allocation copied y elsewhere and gave the result y's
+           ;; old register.)
+           (let* ((iop (car tests)) (x (ins-arg0 iop)))
+             (when (and (eq (ins-op iop) :sub) (con-p x))
+               (let ((tx (newtmp "isel" :l fn))
                      (cell (member iop (blk-ins b) :test #'eq)))
-                 (setf (tmp-nuse ty) 0)
+                 (setf (tmp-nuse tx) 0)
                  ;; the copy right before the sub (IOP's place, the sub after it)
                  (setf (cdr cell) (cons iop (cdr cell))
-                       (car cell) (make-ins :op :copy :cls :l :to ty :arg0 y))
-                 (setf (ins-arg1 iop) ty y ty)
-                 (chuse ty 1)))
-             (when (and (eq (ins-op iop) :sub) (tmp-p y))
-               (let ((cell (member iop (blk-ins b) :test #'eq)))
-                 (push (make-ins :op :keepalive :cls :w :arg0 y) (cdr cell))
-                 (chuse y 1))))
+                       (car cell) (make-ins :op :copy :cls :l :to tx :arg0 x))
+                 (setf (ins-arg0 iop) tx)
+                 (chuse tx 1))))
            (setf (blk-jmp-type b) jf)))
         (t
          (let ((fi (flagi (blk-ins b))))

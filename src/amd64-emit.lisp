@@ -307,6 +307,37 @@
              (be-emitf "add%k %0, %=" i e))
       (be-emitf (omap-match :sub (ins-cls i)) i e)))
 
+;;; not upstream (qbcl #41 P6b): the sub an overflow jump (:jfio, :jfiult,
+;;; amd64-isel OVERFLOW-JUMP-TESTS) reads the flags of.  Where register
+;;; allocation gave its result the subtrahend's register, BE-EMIT-SUB and
+;;; ENC-SUB would write neg + add, whose OF and CF are not the sub's (SBCL's
+;;; trap handlers read them).  After register allocation it becomes
+;;;   xchg to, x     ; to = x, x's register = y
+;;;   sub to, x      ; to = x - y, the sub's own flags
+;;;   lea x, [to+x]  ; x's register = x again (lea leaves the flags)
+;;; isel puts a constant x in a temp; an x in memory is not written that way
+;;; (an error: SBCL then keeps stock's code for the component).
+(defparameter *overflow-flag-ops* '(:add :sub :neg :mul)
+  "The ops OVERFLOW-JUMP-TESTS leaves the flags of to the jump.")
+
+(defun flag-exact-subs (fn)
+  (dolist (b (fn-blocks fn))
+    (when (member (blk-jmp-type b) '(:jfio :jfiult))
+      (let ((cell (let ((last nil))
+                    (loop for c on (blk-ins b)
+                          when (member (ins-op (car c)) *overflow-flag-ops*) do (setf last c))
+                    last)))
+        (when cell
+          (let* ((i (car cell)) (to (ins-to i)) (x (ins-arg0 i)) (cls (ins-cls i)))
+            (when (and (eq (ins-op i) :sub) (ref= to (ins-arg1 i)) (not (ref= x to)))
+              (unless (reg-p x)
+                (error "flag-exact sub: the minuend ~s is no register" x))
+              (setf (car cell) (make-ins :op :swap :cls cls :arg0 to :arg1 x)
+                    (cdr cell) (list* (make-ins :op :sub :cls cls :to to :arg0 to :arg1 x)
+                                      (make-ins :op :addr :cls cls :to x
+                                                :arg0 (make-mem :base to :index x :scale 1))
+                                      (cdr cell))))))))))
+
 (defun be-emit-neg (i e)
   (unless (ref= (ins-to i) (ins-arg0 i)) (be-emitf "mov%k %0, %=" i e))
   (if (= (cls-base* (ins-cls i)) 0)
@@ -670,6 +701,7 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
   (be-fill-live fn) (fill-loop fn) (fill-cost fn)
   (dbg-final-live fn) ; not upstream (qbcl #11 S3)
   (spill fn) (rega fn)
+  (flag-exact-subs fn) ; not upstream (qbcl #41 P6b): an overflow jump's sub
   (argholds-check fn) ; not upstream (qbcl #11): nothing wrote a held home
   ;; not upstream (qbcl (ロ), confirmation 3): measurement only
   (gcr-write-stats fn)

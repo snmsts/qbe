@@ -59,9 +59,10 @@ export function l $add_ov_k(l %x) {
 # a constant minus a register.  Where register allocation gives the result
 # y's register, the sub is emitted neg + add, whose OF is not the sub's: qbcl
 # run177, (- 1 b) with b most-negative-fixnum, missed the overflow.  The
-# `keepalive y` OVERFLOW-JUMP-TESTS adds prevents that; SysV's allocation here
-# does not pick y's register either way, so this checks the values only, and
-# qbcl's spike case q_ovf_ksub is the reproduction.
+# sub is written xchg / sub / lea there instead (FLAG-EXACT-SUBS, after
+# register allocation).  SysV's allocation here does not pick y's register,
+# so this checks the values only; qbcl's spike cases q_ovf_ksub and
+# q_ovf_usub_range are the reproductions.
 export function l $ksub_ov(l %y) {
 @s
   %r =l sub 2, %y
