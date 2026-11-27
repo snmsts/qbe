@@ -660,6 +660,12 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       ((and (abscon-p a0) (reg-p a1))      (enc-test-imm e a0 a1 cls))
       ((and (reg-p a0) (mem-operand-p a1)) (enc-rm-mem e (rhw a0) a1 (wbit cls) '(#x85)))
       ((and (mem-operand-p a0) (reg-p a1)) (enc-rm-mem e (rhw a1) a0 (wbit cls) '(#x85)))
+      ;; test imm32, mem (F7 /0 id): an and tested against 0 whose operand
+      ;; was spilled (amd64-isel AND-TESTED-AGAINST-ZERO, qbcl #41)
+      ((and (con-bits-p a0) (mem-operand-p a1))
+       (enc-rm-mem e 0 a1 (wbit cls) '(#xf7) :tail 4) (enc-abs32 e (con-rawbits a0)))
+      ((and (con-bits-p a1) (mem-operand-p a0))
+       (enc-rm-mem e 0 a0 (wbit cls) '(#xf7) :tail 4) (enc-abs32 e (con-rawbits a1)))
       (t (error "enc: TODO test ~s ~s" a0 a1)))))
 
 ;;; swap (be-emit-swap): xchg%k %0, %1 (87 /r) for ints; xmm15 bounce for floats.

@@ -324,6 +324,16 @@ export lisp function $retasm(l %x) {
                                          :arg1 (make-mem :base (rg +r12+))))))
 (direct "testq $s, %rcx" "testq $s, %rcx"
         (lambda (e) (enc-ins e (make-ins :op :xtest :cls :l :arg0 (rg +rcx+) :arg1 (abs-con "s")))))
+;; test imm, mem: an and tested against 0 whose operand was spilled (qbcl
+;; run188: 52 components fell back on "enc: TODO test")
+(direct "testq $3, -16(%rbp)" "testq $3, -16(%rbp)"
+        (lambda (e) (enc-ins e (make-ins :op :xtest :cls :l :arg0 (make-con :kind :bits :value 3)
+                                         :arg1 (make-mem :base (rg +rbp+) :offset (make-con :kind :bits :value -16)))))
+        :want-abs 0)
+(direct "testl $15, 8(%r12)" "testl $15, 8(%r12)"
+        (lambda (e) (enc-ins e (make-ins :op :xtest :cls :w :arg0 (make-mem :base (rg +r12+) :offset (make-con :kind :bits :value 8))
+                                         :arg1 (make-con :kind :bits :value 15))))
+        :want-abs 0)
 (direct "testl $s, %eax" "testl $s, %eax"
         (lambda (e) (enc-ins e (make-ins :op :xtest :cls :w :arg0 (abs-con "s") :arg1 (rg +rax+)))))
 (direct "addq $s, %rax" "addq $s, %rax"
