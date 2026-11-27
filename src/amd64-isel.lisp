@@ -807,7 +807,24 @@ shapes above), (IOP . IO): that add / sub / mul and the csltl / cnel, else NIL."
                   (args-are ih (ins-arg0 iop) (ins-arg1 iop))
                   (eq (ins-arg0 is) (ins-to iop))
                   (let ((k (ins-arg1 is))) (and (con-p k) (eq (con-kind k) :bits) (eql (con-value k) 63)))
-                  (cons iop io)))))))))
+                  (cons iop io)))))
+       ;; unsigned: r = add x, y; c = cultl r, x (or r, y): the carry; r =
+       ;; sub x, y; c = cultl x, r: the borrow (add / sub + jb, the cultl
+       ;; dies; SBCL's handlers read CF from the context).  cugtl with the
+       ;; operands swapped is the same test.  (The borrow written x < y
+       ;; would not use r, and GCM sinks the sub out of the block)
+       (when (>= (length ins) 2)
+         (destructuring-bind (iop io) (last ins 2)
+           (let ((res (ins-to iop)) (x (ins-arg0 iop)) (y (ins-arg1 iop)))
+             (multiple-value-bind (lo hi)
+                 (case (ins-op io)
+                   (:cultl (values (ins-arg0 io) (ins-arg1 io)))
+                   (:cugtl (values (ins-arg1 io) (ins-arg0 io))))
+               (and lo (eq (ins-to io) r) (eq (ins-cls io) :w) (op-p iop) (one-use-p r)
+                    (if (eq (ins-op iop) :add)
+                        (and (eq lo res) (or (same-ref-p hi x) (same-ref-p hi y)))
+                        (and (same-ref-p lo x) (eq hi res)))
+                    (cons iop io))))))))))
 
 (defun seljmp (b fn)
   (when (eq (blk-jmp-type b) :jnz)
@@ -820,9 +837,11 @@ shapes above), (IOP . IO): that add / sub / mul and the csltl / cnel, else NIL."
          ;; the csltl goes; its operand's last use with it, so the and and the
          ;; xors die in SEL (dead-code elimination, last first)
          (let* ((tests (overflow-jump-tests b r)) (io (cdr tests))
+                ;; jo, or jb on an unsigned carry / borrow
+                (jf (if (member (ins-op io) '(:cultl :cugtl)) :jfiult :jfio))
                 (res (ins-to (car tests))))
            (chuse (ins-arg0 io) -1)
-           (chuse (ins-arg1 io) -1)     ; a mul's cnel: the sar (a constant: nothing)
+           (chuse (ins-arg1 io) -1)     ; a mul's cnel: the sar; a cultl's operands
            (setf (ins-op io) :nop (ins-to io) nil (ins-arg0 io) nil (ins-arg1 io) nil)
            ;; the jump reads the add's flags: it uses the add's result (as
            ;; its argument, which liveness and register allocation see and
@@ -852,8 +871,8 @@ shapes above), (IOP . IO): that add / sub / mul and the csltl / cnel, else NIL."
              (when (and (eq (ins-op iop) :sub) (tmp-p y))
                (let ((cell (member iop (blk-ins b) :test #'eq)))
                  (push (make-ins :op :keepalive :cls :w :arg0 y) (cdr cell))
-                 (chuse y 1)))))
-         (setf (blk-jmp-type b) :jfio))
+                 (chuse y 1))))
+           (setf (blk-jmp-type b) jf)))
         (t
          (let ((fi (flagi (blk-ins b))))
            (cond
