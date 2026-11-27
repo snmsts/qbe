@@ -836,6 +836,22 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
                         (and (same-ref-p lo x) (eq hi res)))
                     (cons iop io))))))))))
 
+(defun and-tested-against-zero (b fi tm)
+  "If FI (the jnz's flag setter, its result TM used only by the jump) is an
+integer ceq / cne of an `and`'s result and 0, that result used only by FI and
+the and the flag setter right before FI: the and, else NIL."
+  (multiple-value-bind (c kc) (iscmp (ins-op fi))
+    (when (and c (member c '(0 1)) (member kc '(:w :l)) (= 1 (tmp-nuse tm)))
+      (let* ((a0 (ins-arg0 fi)) (a1 (ins-arg1 fi))
+             (tv (cond ((and (con-p a1) (eq (con-kind a1) :bits) (eql (con-value a1) 0)) a0)
+                       ((and (con-p a0) (eq (con-kind a0) :bits) (eql (con-value a0) 0)) a1))))
+        (when (and tv (tmp-p tv) (= 1 (tmp-nuse tv)))
+          (let* ((before (ldiff (blk-ins b) (member fi (blk-ins b) :test #'eq)))
+                 (ti (flagi before)))
+            (when (and ti (eq (ins-op ti) :and) (eq (ins-to ti) tv) (eq (ins-cls ti) kc)
+                       (or (tmp-p (ins-arg0 ti)) (tmp-p (ins-arg1 ti))))
+              ti)))))))
+
 (defun seljmp (b fn)
   (when (eq (blk-jmp-type b) :jnz)
     (let* ((r (blk-jmp-arg b)) (tm r))
@@ -887,6 +903,18 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
              ((or (null fi) (not (eq (ins-to fi) r)))
               (selcmp r (getcon 0 fn) :w 0 fn)
               (setf (blk-jmp-type b) (aref *jf-jumps-vec* +cine+)))
+             ;; not upstream (qbcl #41): t = and x, y; c = ceq/cne t, 0; jnz c,
+             ;; with t and c used by nothing else and the and the flag setter
+             ;; before the compare: test x, y and je / jne (stock's fixnum and
+             ;; lowtag tests are test + jcc; this was and + cmp 0 + jcc)
+             ((let ((ti (and-tested-against-zero b fi tm)))
+                (when ti
+                  (let ((c (iscmp (ins-op fi))))
+                    (setf (ins-op ti) :xtest (ins-to ti) nil)
+                    (when (con-p (ins-arg1 ti)) (rotatef (ins-arg0 ti) (ins-arg1 ti)))
+                    (setf (ins-op fi) :nop (ins-to fi) nil (ins-arg0 fi) nil (ins-arg1 fi) nil)
+                    (setf (blk-jmp-type b) (aref *jf-jumps-vec* c)))
+                  t)))
              ((multiple-value-bind (c kc) (iscmp (ins-op fi))
                 (and c (/= c 10) (/= c 15)   ; not float eq/ne (see sel)
                      (progn
