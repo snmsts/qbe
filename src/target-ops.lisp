@@ -392,7 +392,7 @@ emitter and encoder do not implement gaps (target-segment-gaps); an
       (error "qbe: `holdargs` keeps each argument in one home through the entry's range, which target ~a does not implement (~a)"
              (target-name *target*) (fn-name fn)))))
 
-(defparameter *lisp-call-marks* '(:lisp :lisp-tail :lisp-mv :lisp-push :lisp-push-mv)
+(defparameter *lisp-call-marks* '(:lisp :lisp-tail :lisp-mv :lisp-push :lisp-push-mv :lisp-unboxed)
   "The arg1 marks of an unlowered `call lisp` (parse.lisp; lowered in amd64-sbcl.lisp).")
 
 (defun lisp-conv-check (fn)

@@ -2225,6 +2225,30 @@ export lisp function l $trap8(l %a, l %b, l %n) {
   %s7 =l add %s5, %s6
   ret %s7
 }
+
+# an unboxed call (qbcl #41, SBCL's UNBOXED-CALL-NAMED): ub_lisp (assembly,
+# the driver) returns raw values where SBCL's fixed-call table puts them --
+# XMM0 = x as a double, RDX = x + 1, XMM1 = x + 10 as a double -- and no
+# count; the caller reads them as the call's value and lispval of its class
+export lisp function l $ubcall(l %x) {
+@start
+  %f =d call lisp unboxed $ub_lisp(l %x)
+  %w =l lispval %f, 0
+  %g =d lispval %f, 1
+  %s =d add %f, %g
+  %i =l dtosi %s
+  %r =l add %i, %w
+  ret %r
+}
+# the same with a value live across the call (all registers are clobbered)
+export lisp function l $ubcall_live(l %x) {
+@start
+  %k =l mul %x, 100
+  %f =d call lisp unboxed $ub_lisp(l %x)
+  %i =l dtosi %f
+  %r =l add %i, %k
+  ret %r
+}
 ")
 
 (defparameter *driver-asm* "
@@ -2385,6 +2409,23 @@ nlx_call:
 	popq %rbp
 	ret
 
+# ub_lisp (qbcl #41): a Lisp function with SBCL's unboxed return (KNOWN-RETURN:
+# leave; ret, no count, CF untouched): its argument in RDI, the values XMM0 =
+# x, RDX = x + 1, XMM1 = x + 10 (as doubles); RCX, RDI, RSI clobbered
+	.globl ub_lisp
+ub_lisp:
+	popq 8(%rbp)
+	cvtsi2sdq %rdi, %xmm0
+	leaq 1(%rdi), %rdx
+	leaq 10(%rdi), %rsi
+	cvtsi2sdq %rsi, %xmm1
+	movq $-1, %rcx
+	movq $-1, %rdi
+	movq $-1, %rsi
+	stc
+	leave
+	ret
+
 # dv2_routine (qbcl #37 D1): two results, RDI = RDI + 1000 and RSI = 3 * RSI;
 # RCX and RAX are scratch, as SBCL's %DATA-VECTOR-AND-INDEX uses RCX.
 	.globl dv2_routine
@@ -2485,7 +2526,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(), asmr(), asmrlive(), asmrloop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
-  ctxarith(), ctxpress(), ctxpresss();
+  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live();
 extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
@@ -2573,6 +2614,8 @@ static const long seq[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 
 static void run_all(void) {
   check(\"id\", call(id, 42, 0, 0, 1), 42);
+  check(\"unboxed call\", call(ubcall, 5, 0, 0, 1), 5 + 15 + 6);
+  check(\"unboxed call, a value across it\", call(ubcall_live, 7, 0, 0, 1), 7 + 700);
   check(\"add3\", call(add3, 10, 20, 30, 3), 10 + 40 + 90);
   check(\"stack args\", call(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
   long want = cl(7);

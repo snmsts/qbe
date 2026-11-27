@@ -530,10 +530,16 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
            ;; SBCL's CALL-VARIABLE; amd64-sbcl.lisp).  The mark (:lisp /
            ;; :lisp-tail / :lisp-push) rides in the call's arg1 (a Lisp call
            ;; never returns a struct) until abi1 lowers the call.
+           ;; `call lisp unboxed F(...)` (qbcl #41, SBCL's UNBOXED-CALL-NAMED):
+           ;; the standard arguments, no argument count, and the results raw
+           ;; where the target's fixed-call table puts them (amd64-sbcl.lisp
+           ;; *lisp-fixed-gprs*): the call's own value is the first of its
+           ;; class, `lispval %c, N` reads the N-th of its own class.
            (when (word= (lx-peek l) "lisp")
              (lx-pop l)
              (cond ((word= (lx-peek l) "tail") (lx-pop l) :lisp-tail)
                    ((word= (lx-peek l) "pushed") (lx-pop l) :lisp-push)
+                   ((word= (lx-peek l) "unboxed") (lx-pop l) :lisp-unboxed)
                    (t :lisp))))
          (call-ctx (lispp)
            ;; not upstream (qbcl #11 S2): `call lisp F(...) ctx N` marks a
@@ -543,7 +549,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
            ;; have no Lisp frame to report for.
            (when (word= (lx-peek l) "ctx")
              (lx-pop l)
-             (unless (member lispp '(:lisp :lisp-push))
+             (unless (member lispp '(:lisp :lisp-push :lisp-unboxed))
                (error "qbe: ctx on a call that is not a non-tail Lisp call"))
              (cdr (expect l :int))))
          (do-call (to k ty)

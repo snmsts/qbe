@@ -273,7 +273,10 @@ by an alias prints that alias."
     ;; Lisp call's extra results; `%n =l lispargc` the incoming count;
     ;; `lispsetval N, %v` / `lispsetcount %n` set a Lisp return's.  Pinned:
     ;; abi1 finds them by position (next to their call / their ret).
-    (:lispval      (:e :l :e :e) (:e :l :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; (qbcl #41) a lispval of an unboxed call may be a float (=d / =s), and
+    ;; abi1 makes it :lispfixval (the N-th fixed-call register of its class)
+    (:lispval      (:e :l :l :l) (:e :l :l :l) 0 0 0 0 0 0 0 0 0 1)
+    (:lispfixval   (:e :l :l :l) (:e :l :l :l) 0 0 0 0 0 0 0 0 0 1)
     ;; amd64_sbcl (qbcl #37 D1): `%w =l asmval %v, 1` right after the declared
     ;; target op defining %v reads the second result (RSI) of the
     ;; assembly-routine call that op becomes (asmcall-mask bit 21).  Pinned,

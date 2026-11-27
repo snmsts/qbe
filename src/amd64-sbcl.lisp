@@ -67,6 +67,23 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 (defparameter *lisp-more-ctx-reg* +rbx+
   "Register holding a `&more` function's context after its prologue.")
 (defconstant +lisp-nregargs+ 3)
+;;; Where a fixed-call (SBCL's FIXED-CALL-ARG-LOCATION, generic/utils.lisp)
+;;; puts its values: words and descriptors in these, in order (SBCL x86-64's
+;;; *descriptor-args*; one count for both, as c-stack-is-control-stack has),
+;;; floats in XMM0.. (qbcl #41).  A target description item.
+(defparameter *lisp-fixed-gprs* (vector +rdx+ +rdi+ +rsi+ +rbx+ +rcx+ +r8+ +r9+ +r10+ +r14+)
+  "Registers of the fixed-call convention's word / descriptor values, in order.")
+(defconstant +lisp-fixed-nfprs+ 4
+  "How many XMM registers an unboxed call is taken to define (its float results).")
+;;; bit 2 of a Lisp call's mask: an unboxed call (`call lisp unboxed`): no
+;;; argument count, the results in the fixed-call registers
+(defconstant +lisp-unboxed-bit+ 2)
+(defun lisp-fixed-reg (cls n)
+  "The N-th fixed-call register of class CLS (:l a word / descriptor, :d / :s a float)."
+  (if (member cls '(:d :s))
+      (if (< n 16) (+ +xmm0+ n) (lisp-unsupported "a fixed-call float value past XMM15"))
+      (if (< n (length *lisp-fixed-gprs*)) (aref *lisp-fixed-gprs* n)
+          (lisp-unsupported "a fixed-call word value on the stack"))))
 
 (defun lisp-mask-p (mask) (logbitp +lisp-call-bit+ mask))
 
@@ -198,6 +215,11 @@ ARGREGS (amd64_sbcl register numbers) and its result in RESULT (or NIL)."
     ;; a tail call's "return": what is live at the jump is the callee's
     ;; arguments -- liveness, spill and rega read a ret's live-out from here
     ((lisp-mask-tail-p mask) (sbcl-argregs mask))
+    ;; an unboxed call defines the fixed-call registers its values come in
+    ((and (lisp-mask-p mask) (logbitp +lisp-unboxed-bit+ mask) (not (lisp-mask-tail-p mask)))
+     (let ((g (coerce *lisp-fixed-gprs* 'list))
+           (f (loop for i below +lisp-fixed-nfprs+ collect (+ +xmm0+ i))))
+       (values (append g f) (length g) (length f))))
     ((lisp-mask-p mask)
      (let ((regs (list +rcx+))
            (n (if (logbitp 7 mask) 3 (logand mask 3))))
@@ -216,7 +238,7 @@ ARGREGS (amd64_sbcl register numbers) and its result in RESULT (or NIL)."
        (values regs (length regs) 0)))
     ((lisp-mask-nlx-p mask) (values nil 0 0))   ; reads no register at all
     ((lisp-mask-p mask)
-      (let ((regs (list +rcx+)))
+      (let ((regs (if (logbitp +lisp-unboxed-bit+ mask) '() (list +rcx+))))
         (dotimes (j (logand (ash mask -4) 3)) (push (aref *lisp-arg-regs* j) regs))
         (when (or (logbitp 7 mask) (logbitp 6 mask))   ; newFP, or the tail target
           (push +lisp-newfp-reg+ regs))
@@ -379,7 +401,13 @@ jump to the routine, which takes the frame down itself."
 (defun sel-lispres (i)
   "`%v =l lispval %call, N` / `%n =l lispcount %call` / `%s =l lispmvstart
 %call`, already moved next to their call by lisp-prepare-block: copies out of
-RSI/RDX / RCX / RBX (*lisp-mv-regs*)."
+RSI/RDX / RCX / RBX (*lisp-mv-regs*).  A lispval of an unboxed call (made
+:lispfixval there): the N-th fixed-call register of its class."
+  (when (eq (ins-op i) :lispfixval)
+    (let ((n (and (con-p (ins-arg1 i)) (con-value (ins-arg1 i)))))
+      (unless (integerp n) (lisp-unsupported "lispval without a constant index"))
+      (return-from sel-lispres
+        (emit :copy (ins-cls i) (ins-to i) (rg (lisp-fixed-reg (ins-cls i) n)) nil))))
   (emit :copy :l (ins-to i)
         (rg (case (ins-op i)
               (:lispcount +rcx+)
@@ -427,10 +455,14 @@ Returns (values vec setvals setcount setregs retasm); setvals is
     (setf out (nreverse out))
     (dolist (p pending)                 ; insert right after the defining call
       (let ((pos (position-if (lambda (c) (and (eq (ins-op c) :call)
-                                               (member (ins-arg1 c) '(:lisp :lisp-mv :lisp-push :lisp-push-mv))
+                                               (member (ins-arg1 c) '(:lisp :lisp-mv :lisp-push :lisp-push-mv :lisp-unboxed))
                                                (ins-to c) (eq (ins-to c) (ins-arg0 p))))
                               out)))
         (unless pos (lisp-unsupported "lispval/lispcount/lispmvstart not naming a Lisp call in its block"))
+        (when (eq (ins-arg1 (nth pos out)) :lisp-unboxed)
+          (unless (eq (ins-op p) :lispval)
+            (lisp-unsupported "lispcount/lispmvstart of an unboxed call"))
+          (setf (ins-op p) :lispfixval))
         (when (eq (ins-op p) :lispmvstart)
           (let ((c (nth pos out)))
             (setf (ins-arg1 c) (if (member (ins-arg1 c) '(:lisp-push :lisp-push-mv)) :lisp-push-mv :lisp-mv))))
@@ -454,22 +486,30 @@ Returns (values vec setvals setcount setregs retasm); setvals is
         (:arge (setf env (ins-arg0 i)))
         (t (lisp-unsupported (format nil "argument op ~a" (ins-op i))))))
     (setf vals (coerce (nreverse vals) 'vector))
-    (when (and (ins-to call) (not (eq (ins-cls call) :l)))
+    (let ((unboxed (eq (ins-arg1 call) :lisp-unboxed)))
+    (when (and (ins-to call) (not (eq (ins-cls call) :l)) (not unboxed))
       (lisp-unsupported "non-l Lisp call result"))
     (let* ((n (length vals)) (nreg (min n +lisp-nregargs+))
            (nstk (- n nreg)) (x (* 8 (+ 3 nstk)))
            (r (newtmp "abi" :l fn)) (nf (newtmp "abi" :l fn)))
       ;; like sysv.c, always emit the copy out of the return register (to R if
-      ;; the result is unused): rega's dopm keys off the copy after a call
-      (emit :copy :l (ins-to call) (rg +rdi+) nil)
+      ;; the result is unused): rega's dopm keys off the copy after a call.
+      ;; An unboxed call's value: the first fixed-call register of its class
+      (if unboxed
+          (emit :copy (if (ins-to call) (ins-cls call) :l) (ins-to call)
+                (rg (lisp-fixed-reg (if (ins-to call) (ins-cls call) :l) 0)) nil)
+          (emit :copy :l (ins-to call) (rg +rdi+) nil))
       (emit :call :l nil (ins-arg0 call)
             (make-call-ref (logior (lisp-mask :nreg nreg :env env :newfp t)
                                    (if (eq (ins-arg1 call) :lisp-mv)
-                                       (ash 1 +lisp-mvrecv-bit+) 0))))
+                                       (ash 1 +lisp-mvrecv-bit+) 0)
+                                   (if unboxed (ash 1 +lisp-unboxed-bit+) 0))))
       ;; the call's context mark (qbcl #11 S2) goes on the machine call
       (setf (ins-ctx (first *emitted*)) (ins-ctx call))
       (when env (emit :copy :l (rg +rax+) env nil))
-      (emit :copy :l (rg +rcx+) (getcon (* 2 n) fn) nil)
+      ;; no argument count for an unboxed call (SBCL's NO-VERIFY-ARG-COUNT,
+      ;; which UNBOXED-RETURN implies: the callee does not read RCX)
+      (unless unboxed (emit :copy :l (rg +rcx+) (getcon (* 2 n) fn) nil))
       (loop for j from (1- nreg) downto 0
             do (emit :copy :l (rg (aref *lisp-arg-regs* j)) (aref vals j) nil))
       (emit :copy :l (rg +lisp-newfp-reg+) nf nil)
@@ -481,7 +521,7 @@ Returns (values vec setvals setcount setregs retasm); setvals is
       ;; part of a parallel move, which rbp (rglob) must never join
       (emit :storel :w nil (rg +rbp+) nf)
       (emit :add :l nf r (getcon (- x 16) fn))
-      (emit :salloc :l r (getcon x fn) nil))))
+      (emit :salloc :l r (getcon x fn) nil)))))
 
 ;;; `%r =l call lisp pushed F(env E, l START)` (qbcl #31, SBCL's CALL-VARIABLE,
 ;;; x86-64/call.lisp define-full-call with VARIABLE): the arguments are the
