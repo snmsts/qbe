@@ -42,7 +42,7 @@
 (defparameter *jf-jumps-vec*
   #(:jfieq :jfine :jfisge :jfisgt :jfisle :jfislt :jfiuge :jfiugt :jfiule :jfiult
     :jffeq :jffge :jffgt :jffle :jfflt :jffne :jffo :jffuo
-    ;; 18: signed overflow of the add / sub before it (OVERFLOW-JUMP-TESTS)
+    ;; 18: signed overflow of the add / sub / mul before it (OVERFLOW-JUMP-TESTS)
     :jfio))
 (defparameter *xsel-ops*
   #(:xselieq :xseline :xselisge :xselisgt :xselisle :xselislt
@@ -750,8 +750,8 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            (eql (con-value p) (con-value q)))))
 
 (defun overflow-jump-tests (b r)
-  "If B's jnz on R tests the signed overflow of the add / sub before it (the
-shapes above), (IOP . IO): that add / sub and the csltl, else NIL."
+  "If B's jnz on R tests the signed overflow of the add / sub / mul before it (the
+shapes above), (IOP . IO): that add / sub / mul and the csltl / cnel, else NIL."
   (let ((ins (blk-ins b)))
     (flet ((args-are (i p q)
              (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
@@ -789,6 +789,24 @@ shapes above), (IOP . IO): that add / sub and the csltl, else NIL."
                   (same-ref-p (ins-arg1 iop) x) (xor-p ia)
                   (one-use-p (ins-to ia)) (one-use-p r)
                   (args-are ia x res)
+                  (cons iop io)))))
+       ;; r = mul x, y; h = smulh x, y; s = sar r, 63; o = cnel h, s: the
+       ;; product overflows when its high word is not the low word's sign
+       ;; (imul + jo; the smulh, the sar and the cnel die).  The mul, the
+       ;; smulh and the sar in any order before the cnel
+       (when (>= (length ins) 4)
+         (destructuring-bind (i1 i2 i3 io) (last ins 4)
+           (let* ((three (list i1 i2 i3))
+                  (iop (find-if (lambda (i) (and (eq (ins-op i) :mul) (eq (ins-cls i) :l) (tmp-p (ins-to i)))) three))
+                  (ih (find :smulh three :key #'ins-op))
+                  (is (find :sar three :key #'ins-op)))
+             (and iop ih is (eq (ins-to io) r) (eq (ins-op io) :cnel) (eq (ins-cls io) :w)
+                  (eq (ins-cls ih) :l) (eq (ins-cls is) :l)
+                  (one-use-p (ins-to ih)) (one-use-p (ins-to is)) (one-use-p r)
+                  (args-are io (ins-to ih) (ins-to is))
+                  (args-are ih (ins-arg0 iop) (ins-arg1 iop))
+                  (eq (ins-arg0 is) (ins-to iop))
+                  (let ((k (ins-arg1 is))) (and (con-p k) (eq (con-kind k) :bits) (eql (con-value k) 63)))
                   (cons iop io)))))))))
 
 (defun seljmp (b fn)
@@ -804,6 +822,7 @@ shapes above), (IOP . IO): that add / sub and the csltl, else NIL."
          (let* ((tests (overflow-jump-tests b r)) (io (cdr tests))
                 (res (ins-to (car tests))))
            (chuse (ins-arg0 io) -1)
+           (chuse (ins-arg1 io) -1)     ; a mul's cnel: the sar (a constant: nothing)
            (setf (ins-op io) :nop (ins-to io) nil (ins-arg0 io) nil (ins-arg1 io) nil)
            ;; the jump reads the add's flags: it uses the add's result (as
            ;; its argument, which liveness and register allocation see and

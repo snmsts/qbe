@@ -1,4 +1,4 @@
-;;;; amd64-overflow.lisp --- the signed-overflow test of an add / sub recognized as `jo` (qbcl #41 P6b)
+;;;; amd64-overflow.lisp --- the signed-overflow test of an add / sub / mul recognized as `jo` (qbcl #41 P6b)
 ;;;;
 ;;;; usage:  ros -Q run -- --script test/amd64-overflow.lisp
 ;;;;
@@ -6,7 +6,7 @@
 ;;;; plain IL (the sign test ((x^r) & (y^r)) < 0, or ((x^y) & (x^r)) < 0 for
 ;;;; a sub) and a jnz; amd64 isel turns it into the add's own `jo`
 ;;;; (OVERFLOW-JUMP-TESTS).  Checked natively against the C compiler's
-;;;; __builtin_add_overflow / __builtin_sub_overflow, the assembly checked for
+;;;; __builtin_add_overflow / _sub_ / _mul_ (a mul's test: smulh != sar r, 63), the assembly checked for
 ;;;; the jump (and for no left-over test where the shape matches; a shape that
 ;;;; does not match keeps its test and stays right), and encoded and compared
 ;;;; byte for byte with `as`.
@@ -120,6 +120,31 @@ export function l $dbl_ov(l %x) {
 @ov
   ret 7777
 }
+# a product: its high word (smulh) is not the low word's sign: imul + jo
+export function l $mul_ov(l %x, l %y) {
+@s
+  %r =l mul %x, %y
+  %h =l smulh %x, %y
+  %s =l sar %r, 63
+  %o =w cnel %h, %s
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
+export function l $mul_ov_k(l %x) {
+@s
+  %h =l smulh %x, 1000
+  %r =l mul %x, 1000
+  %s =l sar %r, 63
+  %o =w cnel %s, %h
+  jnz %o, @ov, @ok
+@ok
+  ret %r
+@ov
+  ret 7777
+}
 # not the shape (the test's value is used again): no jo, still right
 export function l $add_ov_used(l %x, l %y) {
 @s
@@ -142,12 +167,13 @@ export function l $add_ov_used(l %x, l %y) {
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
-extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t), add_ov_sw(int64_t, int64_t), dbl_ov(int64_t);
+extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t), add_ov_sw(int64_t, int64_t), dbl_ov(int64_t), mul_ov(int64_t, int64_t), mul_ov_k(int64_t);
 int64_t ident(int64_t x) { return x; }
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
   printf(\"FAIL %s(%ld, %ld): got %ld want %ld\\n\", name, (long)a, (long)b, (long)(got), (long)(want)); } } while (0)
 static int64_t want_add(int64_t a, int64_t b) { int64_t r; return __builtin_add_overflow(a, b, &r) ? 7777 : r; }
+static int64_t want_mul(int64_t a, int64_t b) { int64_t r; return __builtin_mul_overflow(a, b, &r) ? 7777 : r; }
 static int64_t want_sub(int64_t a, int64_t b) { int64_t r; return __builtin_sub_overflow(a, b, &r) ? 7777 : r; }
 /* the wrapped difference, xor 7777 where it overflows */
 static int64_t want_ksub(int64_t a) { int64_t r; return __builtin_sub_overflow((int64_t)2, a, &r) ? (r ^ 7777) : r; }
@@ -165,11 +191,13 @@ int main(void) {
       CHECK(\"sub_ov\", sub_ov(a, b), want_sub(a, b));
       CHECK(\"add_ov_used\", add_ov_used(a, b), want_add(a, b));
       CHECK(\"add_ov_sw\", add_ov_sw(a, b), want_add(a, b));
+      CHECK(\"mul_ov\", mul_ov(a, b), want_mul(a, b));
     }
   for (int i = 0; i < n; i++) { int64_t a = vals[i], b = 10; CHECK(\"add_ov_k\", add_ov_k(a), want_add(a, 10));
                                CHECK(\"ksub_ov\", ksub_ov(a), want_ksub(a));
                                CHECK(\"bigsub_ov\", bigsub_ov(a), want_sub(a, 9223372036854775806));
-                               CHECK(\"dbl_ov\", dbl_ov(a), want_add(a, a)); }
+                               CHECK(\"dbl_ov\", dbl_ov(a), want_add(a, a));
+                               CHECK(\"mul_ov_k\", mul_ov_k(a), want_mul(a, 1000)); }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
 }
@@ -224,10 +252,11 @@ int main(void) {
              (let* ((a (search (format nil "~a:" name) asm))
                     (z (search ".text" asm :start2 (1+ a))))
                (subseq asm a z))))
-      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov" "bigsub_ov" "add_ov_sw" "dbl_ov"))
+      (dolist (name '("add_ov" "sub_ov" "add_ov_k" "ksub_ov" "bigsub_ov" "add_ov_sw" "dbl_ov" "mul_ov" "mul_ov_k"))
         (let ((b (let* ((all (body name)) (j (or (search "	jo " all) (search "	jno " all))))
                    (if j (subseq all 0 (+ j 4)) all))))
-          (unless (and (or (search "	jo " b) (search "	jno " b)) (not (search "xor" b)) (not (search "neg" b)))
+          (unless (and (or (search "	jo " b) (search "	jno " b)) (not (search "xor" b)) (not (search "neg" b))
+                       (not (search "sar" b)) (not (search "cmp" b)))
             (format t "~&no jo (or a test left) in ~a:~%~a" name b)
             (setf ok nil))))
       (when (or (search "	jo " (body "add_ov_used")) (search "	jno " (body "add_ov_used")))
