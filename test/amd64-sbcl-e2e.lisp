@@ -2238,7 +2238,9 @@ export lisp function l $ubcall(l %x) {
   %s =d add %f, %g
   %i =l dtosi %s
   %r =l add %i, %w
-  ret %r
+  # a call after it uses RSP (a CF-driven `cmovc %rbx, %rsp` would break it)
+  %z =l call lisp $id(l %r)
+  ret %z
 }
 # the same with a value live across the call (all registers are clobbered)
 export lisp function l $ubcall_live(l %x) {
@@ -2411,7 +2413,7 @@ nlx_call:
 
 # ub_lisp (qbcl #41): a Lisp function with SBCL's unboxed return (KNOWN-RETURN:
 # leave; ret, no count, CF untouched): its argument in RDI, the values XMM0 =
-# x, RDX = x + 1, XMM1 = x + 10 (as doubles); RCX, RDI, RSI clobbered
+# x, RDX = x + 1, XMM1 = x + 10 (as doubles); RCX, RDI, RSI, RBX clobbered, CF set
 	.globl ub_lisp
 ub_lisp:
 	popq 8(%rbp)
@@ -2422,6 +2424,7 @@ ub_lisp:
 	movq $-1, %rcx
 	movq $-1, %rdi
 	movq $-1, %rsi
+	movq $8, %rbx           # a caller that moved RSP to RBX on CF would crash (qbcl run190)
 	stc
 	leave
 	ret

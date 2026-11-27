@@ -464,7 +464,8 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
           ;; After it: RBX = start, RCX = count, values at [RBX-8], ...,
           ;; RSP = RBX - 8*count.
           (dolist (l *mv-receive-text*) (es-out e "~C~a~%" #\Tab l))
-          (es-out e "~Ccmovcq %rbx, %rsp~%" #\Tab)))))
+          (unless (lisp-mask-unboxed-p (call-ref-val (ins-arg1 i)))
+            (es-out e "~Ccmovcq %rbx, %rsp~%" #\Tab))))))
 
 
 (defun be-emit-swap (i e)

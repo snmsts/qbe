@@ -93,6 +93,12 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 
 (defun lisp-mask-tail-p (mask) (and (lisp-mask-p mask) (logbitp 6 mask)))
 
+(defun lisp-mask-unboxed-p (mask)
+  "An unboxed call (`call lisp unboxed`, qbcl #41): its callee returns by SBCL's
+KNOWN-RETURN (leave; ret), CF and RCX left as they were, so nothing after the
+call reads them -- no `cmovc %rbx, %rsp` (run190: a set CF moved RSP to RBX)."
+  (and (lisp-mask-p mask) (not (logbitp 6 mask)) (logbitp 2 mask)))
+
 (defun lisp-mask-nlx-p (mask) (and (lisp-mask-p mask) (logbitp +lisp-nlx-bit+ mask)))
 
 (defun lisp-mask-mvrecv-p (mask) (and (lisp-mask-p mask) (logbitp +lisp-mvrecv-bit+ mask)))
