@@ -516,10 +516,10 @@ On amd64_sbcl, `lisp` functions and calls take the Lisp convention instead."
                 ((eq (ins-op i) :call)
                  (let ((i0 k))
                    (loop while (and (> i0 0) (arg-op-p (ins-op (aref vec (1- i0))))) do (decf i0))
-                   (when (eq (ins-arg1 i) :lisp-tail)
+                   (when (member (ins-arg1 i) '(:lisp-tail :lisp-fixed-tail))
                      (lisp-unsupported "call lisp tail not in tail position (it must be followed by ret of its result)"))
                    (cond
-                     ((member (ins-arg1 i) '(:lisp :lisp-mv :lisp-unboxed))
+                     ((member (ins-arg1 i) '(:lisp :lisp-mv :lisp-unboxed :lisp-fixed :lisp-fixed-unboxed))
                       (sel-call-lisp fn (coerce (subseq vec i0 k) 'list) i))
                      ((member (ins-arg1 i) '(:lisp-push :lisp-push-mv))
                       (sel-call-lisp-pushed fn (coerce (subseq vec i0 k) 'list) i))

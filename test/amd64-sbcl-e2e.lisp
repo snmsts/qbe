@@ -2242,6 +2242,31 @@ export lisp function l $ubcall(l %x) {
   %z =l call lisp $id(l %r)
   ret %z
 }
+# fixed-args calls (qbcl #41, SBCL's FIXED-CALL-NAMED / FIXED-TAIL-CALL-NAMED /
+# FIXED-UNBOXED-CALL-NAMED): the arguments by class in the fixed-call registers
+# (words RDX RDI RSI ..., floats XMM0 ..), no count.  fx_lisp (assembly) returns
+# a + 10*x + 100*b by the standard convention; fxu_lisp returns 2*x in XMM0
+export lisp function l $fxcall(l %a, l %b) {
+@start
+  %x =d sltof %a
+  %r =l call lisp fixed $fx_lisp(l %a, d %x, l %b)
+  %z =l call lisp $id(l %r)
+  ret %z
+}
+export lisp function l $fxucall(l %a) {
+@start
+  %x =d sltof %a
+  %f =d call lisp fixed unboxed $fxu_lisp(d %x)
+  %i =l dtosi %f
+  %z =l call lisp $id(l %i)
+  ret %z
+}
+export lisp function l $fxtail(l %a, l %b) {
+@start
+  %x =d sltof %b
+  %r =l call lisp fixed tail $fx_lisp(l %a, d %x, l 1)
+  ret %r
+}
 # the same with a value live across the call (all registers are clobbered)
 export lisp function l $ubcall_live(l %x) {
 @start
@@ -2429,6 +2454,32 @@ ub_lisp:
 	leave
 	ret
 
+# fx_lisp (qbcl #41): fixed args RDX = a, XMM0 = x (a double), RDI = b; returns
+# a + 10*x + 100*b in RDI by the standard convention (RCX = fixnum 1, CF clear)
+	.globl fx_lisp
+fx_lisp:
+	popq 8(%rbp)
+	cvttsd2siq %xmm0, %rax
+	imulq $10, %rax, %rax
+	addq %rdx, %rax
+	imulq $100, %rdi, %rdi
+	addq %rax, %rdi
+	movl $2, %ecx
+	movq $-1, %rsi
+	clc
+	leave
+	ret
+# fxu_lisp: a fixed arg XMM0 = x; returns 2*x raw in XMM0 (KNOWN-RETURN), CF set
+	.globl fxu_lisp
+fxu_lisp:
+	popq 8(%rbp)
+	addsd %xmm0, %xmm0
+	movq $8, %rbx
+	movq $-1, %rcx
+	stc
+	leave
+	ret
+
 # dv2_routine (qbcl #37 D1): two results, RDI = RDI + 1000 and RSI = 3 * RSI;
 # RCX and RAX are scratch, as SBCL's %DATA-VECTOR-AND-INDEX uses RCX.
 	.globl dv2_routine
@@ -2529,7 +2580,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(), asmr(), asmrlive(), asmrloop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
-  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live();
+  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail();
 extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
@@ -2619,6 +2670,9 @@ static void run_all(void) {
   check(\"id\", call(id, 42, 0, 0, 1), 42);
   check(\"unboxed call\", call(ubcall, 5, 0, 0, 1), 5 + 15 + 6);
   check(\"unboxed call, a value across it\", call(ubcall_live, 7, 0, 0, 1), 7 + 700);
+  check(\"fixed-args call\", call(fxcall, 3, 4, 0, 2), 3 + 30 + 400);
+  check(\"fixed-args unboxed call\", call(fxucall, 21, 0, 0, 1), 42);
+  check(\"fixed-args tail call\", call(fxtail, 5, 6, 0, 2), 5 + 60 + 100);
   check(\"add3\", call(add3, 10, 20, 30, 3), 10 + 40 + 90);
   check(\"stack args\", call(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
   long want = cl(7);

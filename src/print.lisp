@@ -51,6 +51,9 @@
     ((eq r :lisp-tail) (write-string "lisp tail" stream))
     ((eq r :lisp-push) (write-string "lisp pushed" stream))
     ((eq r :lisp-unboxed) (write-string "lisp unboxed" stream))
+    ((eq r :lisp-fixed) (write-string "lisp fixed" stream))
+    ((eq r :lisp-fixed-tail) (write-string "lisp fixed tail" stream))
+    ((eq r :lisp-fixed-unboxed) (write-string "lisp fixed unboxed" stream))
     (t (error "qbe: cannot print ref ~s" r))))
 
 (defun print-mem (m stream)

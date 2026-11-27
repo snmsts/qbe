@@ -357,7 +357,7 @@ Not upstream: also a declared target op whose :effect is :reads-state or
   "If the instruction list INS ends in `call ... lisp tail` (amd64_sbcl), the
 index where its argument instructions start, else NIL."
   (let ((last (car (last ins))))
-    (when (and last (eq (ins-op last) :call) (eq (ins-arg1 last) :lisp-tail))
+    (when (and last (eq (ins-op last) :call) (member (ins-arg1 last) '(:lisp-tail :lisp-fixed-tail)))
       (let ((k (1- (length ins))))
         (loop while (and (> k 0) (arg-op-p (ins-op (nth (1- k) ins)))) do (decf k))
         k))))

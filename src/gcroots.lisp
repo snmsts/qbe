@@ -239,7 +239,7 @@ use as one) or of a declared target op."
                 (gcr-fail fn "the derived pointer ~a is made an object" (tmp-name (ins-arg0 i))))
               (when (and (member op '(:lispsetval :lispsetreg)) (tainted (ins-arg1 i)))   ; lispsetval N, %v
                 (gcr-fail fn "the derived pointer ~a is returned" (tmp-name (ins-arg1 i))))
-              (when (and (eq op :call) (eq (ins-arg1 i) :lisp-tail)
+              (when (and (eq op :call) (member (ins-arg1 i) '(:lisp-tail :lisp-fixed-tail))
                          (loop for a in prev while (arg-op-p (ins-op a))
                                thereis (tainted (ins-arg0 a))))
                 (gcr-fail fn "a derived pointer is passed in a tail call"))

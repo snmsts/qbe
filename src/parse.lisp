@@ -540,6 +540,14 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
              (cond ((word= (lx-peek l) "tail") (lx-pop l) :lisp-tail)
                    ((word= (lx-peek l) "pushed") (lx-pop l) :lisp-push)
                    ((word= (lx-peek l) "unboxed") (lx-pop l) :lisp-unboxed)
+                   ;; `call lisp fixed [tail | unboxed] F(...)` (qbcl #41, SBCL's
+                   ;; FIXED-CALL-NAMED and friends): the arguments by class in the
+                   ;; fixed-call registers, no count
+                   ((word= (lx-peek l) "fixed")
+                    (lx-pop l)
+                    (cond ((word= (lx-peek l) "tail") (lx-pop l) :lisp-fixed-tail)
+                          ((word= (lx-peek l) "unboxed") (lx-pop l) :lisp-fixed-unboxed)
+                          (t :lisp-fixed)))
                    (t :lisp))))
          (call-ctx (lispp)
            ;; not upstream (qbcl #11 S2): `call lisp F(...) ctx N` marks a
@@ -549,7 +557,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
            ;; have no Lisp frame to report for.
            (when (word= (lx-peek l) "ctx")
              (lx-pop l)
-             (unless (member lispp '(:lisp :lisp-push :lisp-unboxed))
+             (unless (member lispp '(:lisp :lisp-push :lisp-unboxed :lisp-fixed :lisp-fixed-unboxed))
                (error "qbe: ctx on a call that is not a non-tail Lisp call"))
              (cdr (expect l :int))))
          (do-call (to k ty)
