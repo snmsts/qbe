@@ -248,6 +248,8 @@
        (when (ins-to i) (be-emitcopy (ins-to i) (rg +rsp+) :l e)))
       ((and (eq op :addr) (be-emit-addr-op i e)))   ; NIL => fall to the table
       ((eq op :swap) (be-emit-swap i e))
+      ((and (member op '(:swtof :sltof :exts :truncd)) (member (ins-cls i) '(:s :d)))
+       (be-emit-fconv i e))
       ((find op *xsel-ops*) (be-emit-xsel i e))
       ((gethash op *flag-op-code*)
        (let ((suf (aref (aref *cc-suffix* (gethash op *flag-op-code*)) 0)))
@@ -298,6 +300,11 @@
                  (ins-arg1 i) (rg (+ +xmm0+ 15)))
            (be-emitf "mov%k %0, %1" i e)
            (be-emitf "mov%k %1, %=" i e))
+          ;; not upstream (qbcl #41, decision 247): a float between registers
+          ;; moves the whole register, movaps / movapd as SBCL's float moves
+          ;; (enc-fcopy), so the lanes above a single or a double stay 0
+          ((and (member (ins-cls i) '(:s :d)) (reg-p to) (reg-p t0))
+           (be-emitf (if (eq (ins-cls i) :s) "movaps %0, %=" "movapd %0, %=") i e))
           (t (be-emitf "mov%k %0, %=" i e)))))))
 
 (defun be-emit-mul (i e)
@@ -312,8 +319,8 @@
   (when (and (/= (cls-base* (ins-cls i)) 0)
              (ref= (ins-to i) (ins-arg1 i)) (not (ref= (ins-arg0 i) (ins-to i))))
     (setf (ins-arg1 i) (rg (+ +xmm0+ 15)))
-    (be-emitf "mov%k %=, %1" i e)
-    (be-emitf "mov%k %0, %=" i e)
+    (be-emitcopy (ins-arg1 i) (ins-to i) (ins-cls i) e)
+    (be-emitcopy (ins-to i) (ins-arg0 i) (ins-cls i) e)
     (setf (ins-arg0 i) (ins-to i))
     (return-from be-emit-sub (be-emitf (omap-match :sub (ins-cls i)) i e)))
   (if (and (ref= (ins-to i) (ins-arg1 i)) (not (ref= (ins-arg0 i) (ins-to i))))
@@ -362,8 +369,8 @@
 (defun be-emit-div (i e)
   (when (ref= (ins-to i) (ins-arg1 i))
     (setf (ins-arg1 i) (rg (+ +xmm0+ 15)))
-    (be-emitf "mov%k %=, %1" i e)
-    (be-emitf "mov%k %0, %=" i e)
+    (be-emitcopy (ins-arg1 i) (ins-to i) (ins-cls i) e)
+    (be-emitcopy (ins-to i) (ins-arg0 i) (ins-cls i) e)
     (setf (ins-arg0 i) (ins-to i)))
   (be-emitf (omap-match :div (ins-cls i)) i e))
 
@@ -482,6 +489,24 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
           (unless (lisp-mask-unboxed-p (call-ref-val (ins-arg1 i)))
             (es-out e "~Ccmovcq %rbx, %rsp~%" #\Tab))))))
 
+
+(defun fconv-zero-first-p (i)
+  "Does conversion I zero its destination first (decision 247; the encoder too)?"
+  (and (member (ins-op i) '(:swtof :sltof :exts :truncd))
+       (not (ref= (ins-to i) (ins-arg0 i)))))
+
+(defun fconv-shuf-after-p (i)
+  (and (eq (ins-op i) :truncd) (ref= (ins-to i) (ins-arg0 i))))
+
+(defun be-emit-fconv (i e)
+  "Not upstream (qbcl #41, decision 247): a conversion to a float as SBCL's
+VOPs write it, so the lanes above the result are 0 (enc-fconv): xorps /
+xorpd of the destination first unless it is the source, and after a
+cvtsd2ss in place a shufps $252."
+  (let ((z (if (eq (ins-cls i) :s) "xorps" "xorpd")))
+    (when (fconv-zero-first-p i) (be-emitf (format nil "~a %=, %=" z) i e))
+    (be-emitf (omap-match (ins-op i) (ins-cls i)) i e)
+    (when (fconv-shuf-after-p i) (be-emitf "shufps $252, %=, %=" i e))))
 
 (defun be-emit-swap (i e)
   (if (= (cls-base* (ins-cls i)) 0)

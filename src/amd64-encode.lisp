@@ -278,7 +278,11 @@ memory through xmm15."
   (unless (or (null to) (null a0) (ref= to a0))
     (let ((pfx (fpfx cls)))
       (cond
-        ((and (reg-p to) (reg-p a0))          (sse-rr e pfx #x10 to a0))
+        ;; not upstream (qbcl #41, decision 247): between registers the whole
+        ;; register, movaps / movapd (0F 28, 66 0F 28) as SBCL's float moves,
+        ;; so the lanes above a single or a double stay 0 (movss / movsd would
+        ;; keep the destination's)
+        ((and (reg-p to) (reg-p a0)) (sse-rr e (if (eq cls :s) nil #x66) #x28 to a0))
         ((and (reg-p to) (or (mem-operand-p a0) (con-p a0)))       ; load (incl .Lfp rip)
          (enc-rm-mem e (rhw to) a0 0 (list #x0f #x10) :prefix pfx))
         ((and (mem-operand-p to) (reg-p a0))                       ; store
@@ -420,8 +424,18 @@ function again, or emitting its text after, sees what isel and rega made."
 (defun enc-fconv (e i)
   "int<->float and float<->float conversions (omap cvt* family)."
   (let ((cls (ins-cls i)) (to (ins-to i)) (a0 (ins-arg0 i)))
+    ;; not upstream (qbcl #41, decision 247): as SBCL's conversion VOPs, the
+    ;; destination is zeroed first (xorps / xorpd: cvt* keep its upper lanes)
+    ;; unless it is the source; a cvtsd2ss in place clears the double's
+    ;; upper half after (shufps $252).  The context is the cvt's.
+    (when (fconv-zero-first-p i) (sse-rr e (if (eq cls :s) nil #x66) #x57 to to))
     (enc-note-ctx e i to cls a0 (ecase (ins-op i)
                                   (:swtof :w) (:sltof :l) ((:stosi :exts) :s) ((:dtosi :truncd) :d)))
+    (enc-fconv-op e i)
+    (when (fconv-shuf-after-p i) (sse-rr e nil #xc6 to to) (e8 e 252))))
+
+(defun enc-fconv-op (e i)
+  (let ((cls (ins-cls i)) (to (ins-to i)) (a0 (ins-arg0 i)))
     (ecase (ins-op i)
       (:swtof  (sse-op e (fpfx cls) #x2a to a0 0))          ; cvtsi2s*  (32-bit src)
       (:sltof  (sse-op e (fpfx cls) #x2a to a0 1))          ; cvtsi2s*  (64-bit src)
