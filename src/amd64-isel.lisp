@@ -560,6 +560,44 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
     (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
     (when dcon (emit :copy k dvr divisor nil))))
 
+;; not upstream (qbcl #41): a div and a rem (or udiv and urem) of the same
+;; operands, one right after the other, share one division: x86's idiv / div
+;; leaves the quotient in RAX and the remainder in RDX, as SBCL's TRUNCATE
+;; VOPs use it (x86-64/arith.lisp truncate/signed=>signed: cqo; idiv y; then
+;; both registers).  Upstream selects each alone (two divisions).  I1 and I2
+;; are the pair in program order; emitted backward, so the copies out come
+;; first.  RDX and RAX stay live from the division to their copies, so the
+;; register allocator keeps the first copy's result out of the second's
+;; register.
+(defun divrem-pair-p (i1 i2)
+  (let ((o1 (ins-op i1)) (o2 (ins-op i2)))
+    (and (= 0 (cls-base (ins-cls i1)))
+         (eq (ins-cls i1) (ins-cls i2))
+         (or (and (eq o1 :div) (eq o2 :rem)) (and (eq o1 :rem) (eq o2 :div))
+             (and (eq o1 :udiv) (eq o2 :urem)) (and (eq o1 :urem) (eq o2 :udiv)))
+         (ins-to i1) (ins-to i2)
+         (same-ref-p (ins-arg0 i1) (ins-arg0 i2))
+         (same-ref-p (ins-arg1 i1) (ins-arg1 i2))
+         ;; the first's result is not an operand of the second
+         (not (eq (ins-to i1) (ins-arg0 i2)))
+         (not (eq (ins-to i1) (ins-arg1 i2))))))
+
+(defun sel-divrem-pair (i1 i2 fn)
+  (let* ((k (ins-cls i1))
+         (signed (member (ins-op i1) '(:div :rem)))
+         (divisor (ins-arg1 i1)) (dcon (con-p divisor))
+         (dvr (if dcon (newtmp "isel" k fn) divisor)))
+    (dolist (i (list i2 i1))
+      (emit :copy k (ins-to i) (if (member (ins-op i) '(:div :udiv)) (rg 1) (rg 3)) nil))
+    (if signed
+        (progn (emit :xidiv k nil dvr nil)
+               (emit :sign k (rg 3) (rg 1) nil))
+        (progn (emit :xdiv k nil dvr nil)
+               (emit :copy k (rg 3) (getcon 0 fn) nil)))
+    (emit :copy k (rg 1) (ins-arg0 i1) nil)
+    (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
+    (when dcon (emit :copy k dvr divisor nil))))
+
 ;; not upstream: a declared target op (target-ops.lisp).  Without pinned
 ;; operands it is selected as it is.  With :fixed-regs it is lowered to its
 ;; :lower op the way sel-divrem lowers div: the result is copied out of its
@@ -1126,6 +1164,10 @@ the and the flag setter right before FI: the and, else NIL."
                 ;; assembly-routine call with a second result, read from RSI
                 ;; by a copy right after the call's own result copy
                 ((eq (ins-op i) :asmval) (decf k (sel-asmval fn vec k)))
+                ;; not upstream (qbcl #41): a div and a rem of the same operands
+                ((and (> k 0) (divrem-pair-p (aref vec (1- k)) i))
+                 (sel-divrem-pair (aref vec (1- k)) i fn)
+                 (decf k 2))
                 (t (sel i fn) (decf k))))))
         (setf (blk-ins b) *emitted*)))))
 
