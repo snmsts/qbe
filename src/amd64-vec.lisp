@@ -236,3 +236,38 @@ trade places)."
 (define-vec-op :pcmpeqd "pcmpeqd" :bin #x66 #x76 :commutes t)
 (define-vec-op :movmskpd "movmskpd" :mask #x66 #x50)
 (define-vec-op :movmskps "movmskps" :mask nil #x50)
+
+;;; ---------------------------------------------------------------- scalar
+;;; `%i =l cvtsd2si %x` / `cvtss2si`: a double / single to a signed word,
+;;; rounded by the current rounding mode (MXCSR), as SBCL's %UNARY-ROUND
+;;; (x86-64/float.lisp:1234; QBE's dtosi / stosi truncate: cvttsd2si).  %x a
+;;; float temp (a register or its spill slot) or a constant (loaded into a
+;;; temp first).  May raise invalid (a value out of range): `ctx N`.
+(defun vec-cvt-isel (cls)
+  (lambda (i fn)
+    (let ((ic (copy-ins i)) (a (ins-arg0 i)))
+      (cond ((vec-scalar-con-p a)
+             (let ((tm (newtmp "isel" cls fn)))
+               (setf (ins-arg0 ic) tm)
+               (emiti ic)
+               (emit :copy cls tm a nil)
+               (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy cls fn))))
+            ((and (tmp-p a) (eq (tmp-cls a) cls)) (emiti ic))
+            (t (abi-unsupported (format nil "the operand of a cvt~a2si: ~s" (if (eq cls :d) "sd" "ss") a)))))))
+
+(defmacro define-cvt2si (op name cls prefix)
+  `(register-target-op ,op
+     :il-name ,name :targets *amd64-targets*
+     :result :l :args '(,cls) :effect :pure :ctx :before
+     :isel (vec-cvt-isel ,cls)
+     :emit (lambda (i e)
+             (es-out e "~C~a " #\Tab ,name)
+             (let ((a (ins-arg0 i)))
+               (if (reg-p a) (es-out e "%~a" (regtoa (reg-id a) +slong+)) (emit-mem a e)))
+             (es-out e ", %~a~%" (regtoa (reg-id (ins-to i)) +slong+)))
+     :encode (lambda (e i)
+               (enc-note-ctx e i (ins-to i) :l (ins-arg0 i) ,cls)
+               (sse-op e ,prefix #x2d (ins-to i) (ins-arg0 i) 1))))
+
+(define-cvt2si :cvtsd2si "cvtsd2si" :d #xf2)
+(define-cvt2si :cvtss2si "cvtss2si" :s #xf3)

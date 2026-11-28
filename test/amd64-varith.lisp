@@ -209,6 +209,25 @@ export function $cmulc(l %px, l %py, l %out) {
   storev %r, %out
   ret
 }
+# cvtsd2si / cvtss2si: the current rounding mode (round to even), as
+# SBCL's %UNARY-ROUND; a constant operand is loaded first
+export function l $rnd(l %px, l %py) {
+@s
+  %x =d loadd %px
+  %y =s loads %py
+  %a =l cvtsd2si %x
+  %b =l cvtss2si %y
+  %c =l cvtsd2si d_2.5
+  %ab =l add %a, %b
+  %r =l add %ab, %c
+  ret %r
+}
+export function l $rndd(l %px) {
+@s
+  %x =d loadd %px
+  %a =l cvtsd2si %x ctx 9
+  ret %a
+}
 # context marks: the encoder reports the operands of the marked op
 export function $ctxv(l %pa, l %pb, l %out) {
 @s
@@ -229,6 +248,7 @@ extern void arith(void *, void *, void *), second(void *, void *, void *),
   cmul(void *, void *, void *, void *), cmul3(void *, void *, void *), cmuls3(void *, void *, void *),
   bits(void *, void *, void *), consts(void *, void *), cmulc(void *, void *, void *);
 extern int eqpd(void *, void *), eqps(void *, void *), eqlv(void *, void *), eqpdk(void *);
+extern long rnd(void *, void *), rndd(void *);
 static long checks, fails;
 #define CHECK(name, ok) do { checks++; if (!(ok)) { if (fails++ < 10) printf(\"FAIL %s\\n\", name); } } while (0)
 static int same(const void *p, const void *q, int n) { return !memcmp(p, q, n); }
@@ -292,6 +312,13 @@ int main(void) {
     CHECK(\"eqps\", eqps(a, b) == (fx[0] == fy[0] && fx[1] == fy[1] && fx[2] == fy[2] && fx[3] == fy[3]));
     memcpy(b, fx, 16); CHECK(\"eqps self\", eqps(a, b) == (fx[0] == fx[0] && fx[1] == fx[1] && fx[2] == fx[2] && fx[3] == fx[3]));
   }
+  { double ds[] = {2.5, 3.5, -2.5, -3.5, 0.49999999999999994, 1e15 + 0.5, -0.0, 7.0};
+    float fs[] = {2.5f, 3.5f, -2.5f, 1.5f, 0.5f, -0.5f, 1e9f, 3.0f};
+    for (int k = 0; k < 8; k++) {
+      CHECK(\"rnd\", rnd(&ds[k], &fs[k]) == llrint(ds[k]) + llrintf(fs[k]) + 2);
+      CHECK(\"rndd\", rndd(&ds[k]) == llrint(ds[k]));
+    }
+    double big = 1e300; CHECK(\"rndd invalid\", rndd(&big) == (long)0x8000000000000000ull); }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
 }
@@ -365,6 +392,8 @@ int main(void) {
       (want "consts" "(%rip), %xmm" 5)       ; each mask read by its op, as stock
       (want "consts" "movupd" 6)             ; the load and the five stores: no mask loads
       (want "cmulc" "xorpd \".Lfp" 1)
+      (want "rnd" "cvtsd2si %xmm" 2)            ; the constant loaded into a register first
+      (want "rnd" "cvtss2si %xmm" 1)
       (want 'asm-all ".p2align 4" 1 #'>=)))
   ;; 3. the encoder against `as`, and the context mark's report
   (let ((pass 0) (bad '()))
@@ -378,6 +407,13 @@ int main(void) {
                    ;; a RIP-relative constant before the predicate byte: the
                    ;; addend skips it (the bytes alone do not show it: the
                    ;; displacement is 0 there, in `as`'s object as in ours)
+                   (when (equal (fn-name fn) "rndd")
+                     (let ((f (find :ins-context fixups :key (lambda (f) (getf f :kind)))))
+                       (unless (and f (eql (first (getf f :addend)) 9)
+                                    (equal (mapcar #'first (rest (getf f :addend))) '(:gpr :xmm))
+                                    (= (aref bytes (getf f :offset)) #xf2))
+                         (format t "~&rndd: context ~s~%" f)
+                         (push "rndd context" bad))))
                    (when (equal (fn-name fn) "eqpdk")
                      (let ((f (find :pc32 fixups :key (lambda (f) (getf f :kind)))))
                        (unless (and f (eql (getf f :addend) -5))
