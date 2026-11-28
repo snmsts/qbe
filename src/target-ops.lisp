@@ -164,7 +164,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
     ;; reads l's row, as every :o instruction does (cls-idx)
     (when (member :o allowed) (setf allowed (adjoin :l allowed)))
     ;; not upstream (qbcl #41): the float classes and class v too, for the
-    ;; class-v ops (amd64-vec.lisp): `%r =d vgetd %v, 1` takes a v
+    ;; class-v ops (amd64-vec.lisp): `%re =d unpcklpd %c, %z` takes v operands
     (dolist (a args)
       (unless (member a '(:w :l :s :d :v :same))
         (error "qbe: target op argument class ~s not supported yet" a)))

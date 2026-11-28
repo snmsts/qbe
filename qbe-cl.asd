@@ -38,6 +38,7 @@
                              (:file "amd64-targ")
                              (:file "amd64-encode")
                              (:file "amd64-ops")
+                             (:file "amd64-vec")
                              (:file "amd64-sbcl-ops")
                              (:file "arm64")
                              (:file "arm64-abi")
