@@ -17,7 +17,17 @@
 ;;;;   %r =v zeropd             xorpd r, r             (66 0F 57)
 ;;;;   %r =v zerops             xorps r, r             (0F 57)
 ;;;;
-;;;; Lanes are numbered from the low end; [x y] lists them low first.
+;;;;   movddup / movsldup / movshdup %a     (SSE3; F2 0F 12, F3 0F 12, F3 0F 16)
+;;;;   addpd subpd mulpd divpd addps subps mulps divps addsubpd addsubps %a, %b
+;;;;   xorpd xorps andpd andps pcmpeqd %a, %b
+;;;;   cmpeqpd / cmpeqps %a, %b            cmppd / cmpps with predicate 0 (eq)
+;;;;   %k =w movmskpd / movmskps %a       the lanes' sign bits in a word
+;;;;
+;;;; Lanes are numbered from the low end; [x y] lists them low first.  The
+;;;; arithmetic and the compares may raise a SIMD floating-point exception
+;;;; and take a `ctx N` mark (the encoder reports their operands, (:xmm :v n),
+;;;; as for addsd).  Which of SSE3's ops a client may use is its business
+;;;; (SBCL picks the /sse3 VOPs by *backend-subfeatures*).
 ;;;;
 ;;;; Operands.  An operand of class v may be a temp of class s or d as well:
 ;;;; the op reads its whole register, and the lanes above the value's own
@@ -35,9 +45,8 @@
 ;;;; keep r's old upper lane) and, when r is b's register and not a's, b to
 ;;;; xmm15 before that, as stock's generators use a temporary.
 ;;;;
-;;;; None of these raise a floating-point exception, so none takes a `ctx`
-;;;; mark.  Packed arithmetic (addpd ..) comes with the SBCL complex VOPs
-;;;; that use it.
+;;;; A 128-bit constant (stock's register-inline-constant :oword, the sign
+;;;; masks) has no IL form yet: a client loads it from memory (loadv).
 
 (in-package #:qbe)
 
@@ -55,14 +64,14 @@
              name (if (con-p r) "constant" "other") (con-p r)))))
 
 (defun vec-isel (name kind)
-  "The isel function of a lane op of KIND (:bin :shuf :un :zero): check the
+  "The isel function of a lane op of KIND (see define-vec-op): check the
 operands, then select the op as it is (no fixarg: every operand stays a
 register temp, the shuffle immediate a constant)."
   (lambda (i fn)
     (declare (ignore fn))
     (ecase kind
-      (:bin (vec-check-reg-arg name (ins-arg0 i)) (vec-check-reg-arg name (ins-arg1 i)))
-      (:un (vec-check-reg-arg name (ins-arg0 i)))
+      ((:bin :cmp) (vec-check-reg-arg name (ins-arg0 i)) (vec-check-reg-arg name (ins-arg1 i)))
+      ((:un :mask) (vec-check-reg-arg name (ins-arg0 i)))
       (:shuf
        (vec-check-reg-arg name (ins-arg0 i))
        (let* ((c (ins-arg1 i)) (n (and (con-p c) (isconbits c)))
@@ -74,20 +83,23 @@ register temp, the shuffle immediate a constant)."
 
 (defun vec-imm (i) (isconbits (ins-arg1 i)))
 
-(defun vec-prepare (i)
-  "The two-address operands of lane op I: (values dst src), after the
-copies that put a (and, when it must be saved, b) in place are planned.
-Returns the list of (to . from) class-v copies to make first."
+(defun tmp-or-reg-p (r) (or (tmp-p r) (reg-p r)))
+
+(defun vec-prepare (i commutes)
+  "The two-address operands of lane op I: (values dst src copies), COPIES
+the (to . from) class-v copies to make first: a into dst, and before that b
+into xmm15 when dst is b's register (unless the op COMMUTES: then a and b
+trade places)."
   (let ((to (ins-to i)) (a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (pre '()))
     (when (and (tmp-or-reg-p a1) (ref= a1 to) (not (ref= a0 to)))
-      (push (cons (vec-x15) a1) pre)
-      (setf a1 (vec-x15)))
+      (if commutes
+          (rotatef a0 a1)
+          (progn (push (cons (vec-x15) a1) pre)
+                 (setf a1 (vec-x15)))))
     (unless (ref= a0 to) (push (cons to a0) pre))
     (values to a1 (nreverse pre))))
 
-(defun tmp-or-reg-p (r) (or (tmp-p r) (reg-p r)))
-
-(defun vec-emit (mnem kind)
+(defun vec-emit (mnem kind commutes)
   (lambda (i e)
     (flet ((r (x) (regtoa (reg-id x) +slong+)))
       (case kind
@@ -95,36 +107,52 @@ Returns the list of (to . from) class-v copies to make first."
                        (r (ins-to i)) (r (ins-to i))))
         ;; one operand, the whole destination written: no two-address copy
         (:un (es-out e "~C~a %~a, %~a~%" #\Tab mnem (r (ins-arg0 i)) (r (ins-to i))))
+        (:mask (es-out e "~C~a %~a, %~a~%" #\Tab mnem (r (ins-arg0 i))
+                       (regtoa (reg-id (ins-to i)) +sword+)))
         (t
-         (multiple-value-bind (to a1 pre) (vec-prepare i)
+         (multiple-value-bind (to a1 pre) (vec-prepare i commutes)
            (loop for (d . s) in pre do (be-emitcopy d s :v e))
            (ecase kind
-             (:bin (es-out e "~C~a %~a, %~a~%" #\Tab mnem (r a1) (r to)))
+             ((:bin :cmp) (es-out e "~C~a %~a, %~a~%" #\Tab mnem (r a1) (r to)))
              (:shuf (es-out e "~C~a $~d, %~a, %~a~%" #\Tab mnem (vec-imm i) (r to) (r to))))))))))
 
-(defun vec-encode (prefix opcode kind)
+(defun vec-encode (prefix opcode kind commutes)
   (lambda (e i)
     (let ((to (ins-to i)))
       (ecase kind
         (:zero (sse-rr e prefix opcode to to))
-        (:un (sse-rr e prefix opcode to (ins-arg0 i)))
-        ((:bin :shuf)
-         (multiple-value-bind (to a1 pre) (vec-prepare i)
+        ((:un :mask)
+         (enc-note-ctx e i to (ins-cls i) (ins-arg0 i) :v)
+         (sse-rr e prefix opcode to (ins-arg0 i)))
+        ((:bin :shuf :cmp)
+         (multiple-value-bind (to a1 pre) (vec-prepare i commutes)
            (loop for (d . s) in pre do (enc-vcopy e d s))
-           (if (eq kind :bin)
-               (sse-rr e prefix opcode to a1)
-               (progn (sse-rr e prefix opcode to to) (e8 e (vec-imm i))))))))))
+           ;; after the two-address copies: the context is the op's
+           (enc-note-ctx e i to :v (if (eq kind :shuf) to a1) :v)
+           (ecase kind
+             (:bin (sse-rr e prefix opcode to a1))
+             (:cmp (sse-rr e prefix opcode to a1) (e8 e 0))          ; predicate 0: eq
+             (:shuf (sse-rr e prefix opcode to to) (e8 e (vec-imm i))))))))))
 
-(defmacro define-vec-op (op name kind prefix opcode)
+;;; KIND: :bin  r = a op b (two-address)      :shuf  r = op(a, a, N)
+;;;       :un   r = op(a), all of r written   :zero  r = 0
+;;;       :cmp  r = cmpeq(a, b) (the predicate byte 0)
+;;;       :mask r (a word) = the lanes' sign bits (movmsk)
+;;; COMMUTES: a and b may trade places (gvn, and the two-address copy).
+;;; CTX: the op may raise a SIMD floating-point exception, so the IL may mark
+;;; it `ctx N` (the encoder reports its operands, as for addsd).
+(defmacro define-vec-op (op name kind prefix opcode &key commutes ctx)
   `(register-target-op ,op
      :il-name ,name :targets *amd64-targets*
-     :result '(:v :d :s)
-     :args ',(ecase kind (:bin '(:v :v)) (:shuf '(:v :w)) (:un '(:v)) (:zero '()))
-     :effect :pure
+     :result ',(if (eq kind :mask) :w '(:v :d :s))
+     :args ',(ecase kind ((:bin :cmp) '(:v :v)) (:shuf '(:v :w)) ((:un :mask) '(:v)) (:zero '()))
+     :effect :pure :commutes ,commutes
+     ,@(when ctx '(:ctx :before))
      :isel (vec-isel ,name ,kind)
-     :emit (vec-emit ,name ,kind)
-     :encode (vec-encode ,prefix ,opcode ,kind)))
+     :emit (vec-emit ,name ,kind ,commutes)
+     :encode (vec-encode ,prefix ,opcode ,kind ,commutes)))
 
+;;; lanes (step 2)
 (define-vec-op :unpcklpd "unpcklpd" :bin #x66 #x14)
 (define-vec-op :unpckhpd "unpckhpd" :bin #x66 #x15)
 (define-vec-op :unpcklps "unpcklps" :bin nil #x14)
@@ -133,3 +161,31 @@ Returns the list of (to . from) class-v copies to make first."
 (define-vec-op :movq "movq" :un #xf3 #x7e)
 (define-vec-op :zeropd "zeropd" :zero #x66 #x57)
 (define-vec-op :zerops "zerops" :zero nil #x57)
+;;; SSE3 duplicates (SBCL's */complex-*-float/sse3)
+(define-vec-op :movddup "movddup" :un #xf2 #x12)
+(define-vec-op :movsldup "movsldup" :un #xf3 #x12)
+(define-vec-op :movshdup "movshdup" :un #xf3 #x16)
+
+;;; packed arithmetic (step 3): SBCL's +, -, *, / on complex floats
+(define-vec-op :addpd "addpd" :bin #x66 #x58 :commutes t :ctx t)
+(define-vec-op :subpd "subpd" :bin #x66 #x5c :ctx t)
+(define-vec-op :mulpd "mulpd" :bin #x66 #x59 :commutes t :ctx t)
+(define-vec-op :divpd "divpd" :bin #x66 #x5e :ctx t)
+(define-vec-op :addps "addps" :bin nil #x58 :commutes t :ctx t)
+(define-vec-op :subps "subps" :bin nil #x5c :ctx t)
+(define-vec-op :mulps "mulps" :bin nil #x59 :commutes t :ctx t)
+(define-vec-op :divps "divps" :bin nil #x5e :ctx t)
+(define-vec-op :addsubpd "addsubpd" :bin #x66 #xd0 :ctx t)
+(define-vec-op :addsubps "addsubps" :bin #xf2 #xd0 :ctx t)
+;;; bitwise (the sign masks of %negate / conjugate / abs; no exceptions)
+(define-vec-op :xorpd "xorpd" :bin #x66 #x57 :commutes t)
+(define-vec-op :xorps "xorps" :bin nil #x57 :commutes t)
+(define-vec-op :andpd "andpd" :bin #x66 #x54 :commutes t)
+(define-vec-op :andps "andps" :bin nil #x54 :commutes t)
+;;; comparisons (SBCL's = and EQL on complex floats): a mask per lane, then
+;;; its sign bits in a word
+(define-vec-op :cmpeqpd "cmpeqpd" :cmp #x66 #xc2 :commutes t :ctx t)
+(define-vec-op :cmpeqps "cmpeqps" :cmp nil #xc2 :commutes t :ctx t)
+(define-vec-op :pcmpeqd "pcmpeqd" :bin #x66 #x76 :commutes t)
+(define-vec-op :movmskpd "movmskpd" :mask #x66 #x50)
+(define-vec-op :movmskps "movmskps" :mask nil #x50)

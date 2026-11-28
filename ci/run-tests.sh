@@ -75,6 +75,7 @@ case "$OS" in
     run amd64-divrem
     run amd64-vclass
     run amd64-vlane
+    run amd64-varith
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`
