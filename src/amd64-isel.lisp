@@ -131,6 +131,10 @@ seladdr builds."
   ;; bits: it stayed a disp32 memory operand, which `as` rejects (non-RAX) or
   ;; turns into movabs (RAX), and which the encoder silently truncated.
   (when (eq k :m) (setf k :l))
+  ;; not upstream (qbcl #41): class v has no constants (no .Lfp slot of 16
+  ;; bytes yet); the client loads one from memory
+  (when (and (eq k :v) (con-p r))
+    (abi-unsupported "a constant as a class v operand"))
   (let ((s (rslot r)))
     (cond
       ((null r) r)

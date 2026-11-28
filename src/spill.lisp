@@ -45,16 +45,25 @@
   (assert (>= tid +tmp0+) () "cannot spill register")
   (let* ((tm (sp-tmp tid)) (s (tmp-slot tm)))
     (when (= s -1)
-      (if (sp-slot8-p tm)
+      (cond
+        ;; not upstream (qbcl #41): class v takes 16 bytes, from the 8-byte
+        ;; units (8-byte aligned, as SBCL's complex-double-stack: the code
+        ;; reads and writes it with movupd)
+        ((eq (tmp-cls tm) :v)
+         (setf s *sp-slot8*)
+         (when (= *sp-slot4* *sp-slot8*) (incf *sp-slot4* 4))
+         (incf *sp-slot8* 4))
+        ((sp-slot8-p tm)
           (progn
             (setf s *sp-slot8*)
             (when (= *sp-slot4* *sp-slot8*) (incf *sp-slot4* 2))
-            (incf *sp-slot8* 2))
+            (incf *sp-slot8* 2)))
+        (t
           (progn
             (setf s *sp-slot4*)
             (if (= *sp-slot4* *sp-slot8*)
                 (progn (incf *sp-slot8* 2) (incf *sp-slot4* 1))
-                (setf *sp-slot4* *sp-slot8*))))
+                (setf *sp-slot4* *sp-slot8*)))))
       (incf s *sp-locs*)
       (setf (tmp-slot tm) s))
     (make-slot-ref s)))
@@ -122,7 +131,7 @@ spill the rest (spill.c limit)."
   "Emit a store of temp R to slot S (spill.c store; no-op if S=-1)."
   (when (/= s -1)
     (emit (ecase (tmp-cls (sp-tmp (ref-tid r)))
-            (:w :storew) (:l :storel) (:s :stores) (:d :stored))
+            (:w :storew) (:l :storel) (:s :stores) (:d :stored) (:v :storev))   ; :v: qbcl #41
           :w nil r (make-slot-ref s))))
 
 (defun sp-regcpy (i) (and (eq (ins-op i) :copy) (reg-p (ins-arg0 i))))

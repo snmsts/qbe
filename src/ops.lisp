@@ -22,6 +22,10 @@
     ;; QBE's own clt etc. stay quiet (ucomis)
     "sclts" "scles" "scgts" "scges" "scltd" "scled" "scgtd" "scged"
     "storeb" "storeh" "storew" "storel" "stores" "stored"
+    ;; not upstream (qbcl #41, decisions 241-243): class v, a whole 128-bit
+    ;; vector register (amd64 only: target-vec128).  `storev %v, %p` writes
+    ;; its 16 bytes; `%v =v loadv %p` (an alias of load) reads them.
+    "storev"
     "loadsb" "loadub" "loadsh" "loaduh" "loadsw" "loaduw" "load"
     "extsb" "extub" "extsh" "extuh" "extsw" "extuw"
     "exts" "truncd" "stosi" "stoui" "dtosi" "dtoui"
@@ -47,6 +51,7 @@
     ("loadl" . :load)
     ("loads" . :load)
     ("loadd" . :load)
+    ("loadv" . :load)                   ; not upstream (qbcl #41): class v
     ("alloc1" . :alloc4)
     ("alloc2" . :alloc4)
     ;; amd64_sbcl: Lisp multiple values and argument count (amd64-sbcl.lisp)
@@ -115,7 +120,9 @@ by an alias prints that alias."
   "The ktoc[] character for a base class."
   (ecase cls (:w #\w) (:l #\l) (:s #\s) (:d #\d)
          ;; not upstream (qbcl (ロ)): a Lisp object, `l` on the machine (gcroots.lisp)
-         (:o #\o)))
+         (:o #\o)
+         ;; not upstream (qbcl #41): a whole 128-bit vector register
+         (:v #\v)))
 
 ;;; ------------------------------------------------------- op property table
 ;;; The `Op optab[]` of ops.h/all.h: per-opcode argument classes + the boolean
@@ -196,6 +203,8 @@ by an alias prints that alias."
     (:storel (:l :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:stores (:s :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:stored (:d :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
+    ;; not upstream (qbcl #41): parsed with class w, as every store
+    (:storev (:v :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:loadsb (:m :m :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:loadub (:m :m :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:loadsh (:m :m :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 1)
@@ -374,10 +383,19 @@ by an alias prints that alias."
   "ops.h optab rows.  (Remaining isel-internal ops are omitted; not needed
 pre-isel.)")
 
+(defparameter *optab-v-column*
+  '((:copy :v :x) (:load :m :x))
+  "Not upstream (qbcl #41): the fifth column of the argcls rows, for an
+instruction of class v (cls-idx 4): (op arg0 arg1).  Every op not listed takes
+no class-v instruction (:e :e).  The upstream rows above stay four wide.")
+
 (defparameter *optab*
   (let ((h (make-hash-table :test 'eq)))
     (dolist (row *optab-data* h)
       (destructuring-bind (name a0 a1 cf hi id co as im ic lg cv pn) row
+        (let ((vcol (cdr (assoc name *optab-v-column*))))
+          (setf a0 (append a0 (list (or (first vcol) :e)))
+                a1 (append a1 (list (or (second vcol) :e)))))
         (setf (gethash name h)
               (%make-opdesc
                :argcls0 (coerce a0 'vector) :argcls1 (coerce a1 'vector)
@@ -399,7 +417,8 @@ pre-isel.)")
 (defun op-eqval     (op) (opdesc-eqval     (opdesc op)))   ; 0/1 value
 (defun op-pinned    (op) (opdesc-pinned    (opdesc op)))
 
-(defun cls-idx (cls) (ecase cls (:w 0) (:l 1) (:s 2) (:d 3) (:o 1)))   ; :o reads l's row
+(defun cls-idx (cls) (ecase cls (:w 0) (:l 1) (:s 2) (:d 3) (:o 1)   ; :o reads l's row
+                         (:v 4)))     ; not upstream (qbcl #41): *optab-v-column*
 
 (defun argcls (op cls n)
   "Class of arg N (0/1) of an OP whose result class is CLS (mirrors argcls())."

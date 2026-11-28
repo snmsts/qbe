@@ -62,6 +62,9 @@
     (:storel :a "movq %L0, %M1") (:storew :a "movl %W0, %M1")
     (:storeh :a "movw %H0, %M1") (:storeb :a "movb %B0, %M1")
     (:stores :a "movss %S0, %M1") (:stored :a "movsd %D0, %M1")
+    ;; not upstream (qbcl #41): class v, unaligned as SBCL's complex-double
+    ;; stack slots
+    (:storev :a "movupd %D0, %M1")
     (:load :a "mov%k %M0, %=")
     (:loadsw :l "movslq %M0, %L=") (:loadsw :w "movl %M0, %W=") (:loaduw :i "movl %M0, %W=")
     (:loadsh :i "movsw%k %M0, %=") (:loaduh :i "movzw%k %M0, %=")
@@ -166,8 +169,8 @@
       ((and (fn-vararg fn) (not (tg-windows))) (+ -176 (* -4 (- (fn-slot fn) s))))
       (t (* -4 (- (fn-slot fn) s))))))
 
-(defparameter *clstoa* #("l" "q" "ss" "sd"))   ; %k by cls w/l/s/d
-(defun class-str (cls) (aref *clstoa* (ecase cls (:w 0) (:l 1) (:s 2) (:d 3))))
+(defparameter *clstoa* #("l" "q" "ss" "sd" "upd"))   ; %k by cls w/l/s/d (v: qbcl #41)
+(defun class-str (cls) (aref *clstoa* (ecase cls (:w 0) (:l 1) (:s 2) (:d 3) (:v 4))))
 
 (defun be-emitf (fmt i e)
   "Interpret an omap format string for instruction I (emit.c emitf)."
@@ -258,6 +261,16 @@
     (unless (or (null to) (null a0) (ref= to a0))
       (let ((t0 a0))
         (cond
+          ;; not upstream (qbcl #41): class v as SBCL moves complex doubles:
+          ;; movapd between registers, movupd to and from memory, memory to
+          ;; memory through xmm15 (the encoder's enc-vcopy)
+          ((eq (ins-cls i) :v)
+           (cond ((and (reg-p to) (reg-p t0)) (be-emitf "movapd %D0, %D=" i e))
+                 ((and (slot-ref-p to) (or (slot-ref-p t0) (mem-ref-p t0)))
+                  (setf (ins-arg1 i) (rg (+ +xmm0+ 15)))
+                  (be-emitf "movupd %0, %1" i e)
+                  (be-emitf "movupd %1, %=" i e))
+                 (t (be-emitf "movupd %D0, %D=" i e))))
           ;; big / small integer constants into a register: movl for the low half
           ((and (eq (ins-cls i) :l) (con-p t0) (eq (con-kind t0) :bits)
                 (reg-p to) (<= 0 (con-value t0) #xffffffff))

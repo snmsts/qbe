@@ -30,7 +30,8 @@
    :argregs #'amd64-argregs
    :memargs #'amd64-memargs
    :cansel t
-   :segment-gaps t)             ; not upstream (qbcl #11 S5): blk-segment-gap
+   :segment-gaps t              ; not upstream (qbcl #11 S5): blk-segment-gap
+   :vec128 t)                   ; not upstream (qbcl #41): class v
   "The amd64 System V target (QBE T_amd64_sysv).")
 
 ;;; QBE T_amd64_apple.  The ABI *is* SysV -- Apple's x86-64 ABI adopts it
@@ -63,6 +64,7 @@
    :memargs #'amd64-memargs
    :cansel t
    :segment-gaps t              ; not upstream (qbcl #11 S5): blk-segment-gap
+   :vec128 t                    ; not upstream (qbcl #41): class v
    :objfmt :macho)
   "The amd64 Apple target (QBE T_amd64_apple).")
 
@@ -99,6 +101,7 @@
    :cansel t
    :vararg-abi :gpr             ; the four argument registers, in shadow space
    :segment-gaps t              ; not upstream (qbcl #11 S5): blk-segment-gap
+   :vec128 t                    ; not upstream (qbcl #41): class v
    :objfmt :coff)
   "The amd64 Windows target (QBE T_amd64_win).")
 
@@ -133,6 +136,8 @@
    :abs-cons t
    ;; gaps before layout segments (qbcl #11 S5, target-ops.lisp)
    :segment-gaps t
+   ;; class v, a whole XMM register (qbcl #41)
+   :vec128 t
    ;; `argcheck` in the prologue (qbcl #11, amd64-sbcl.lisp)
    :arg-check t
    ;; `holdargs` (qbcl #11, backend.lisp argholds-plan)

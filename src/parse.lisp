@@ -387,11 +387,20 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
               ;; not upstream (qbcl (ロ)): a Lisp object (gcroots.lisp)
               ((string= (cdr tok) "o") :o)
               ((string= (cdr tok) "s") :s) ((string= (cdr tok) "d") :d)
+              ;; not upstream (qbcl #41): a whole 128-bit vector register,
+              ;; for instruction results and phis only (no-class-v)
+              ((string= (cdr tok) "v") :v)
               ((string= (cdr tok) "sb") :sb) ((string= (cdr tok) "ub") :ub)
               ((string= (cdr tok) "sh") :sh) ((string= (cdr tok) "uh") :uh)
               (t (error "qbe: invalid class specifier ~s" tok)))
         nil))
       (t (error "qbe: invalid class specifier ~s" tok)))))
+
+(defun no-class-v (k what)
+  "Not upstream (qbcl #41): class v is not passed, received or returned (no
+ABI says how yet); refuse it as WHAT."
+  (when (eq k :v) (error "qbe: class v cannot be ~a" what))
+  k)
 
 (defparameter *subword-par* '((:sb . :parsb) (:ub . :parub) (:sh . :parsh) (:uh . :paruh)))
 (defparameter *subword-arg* '((:sb . :argsb) (:ub . :argub) (:sh . :argsh) (:uh . :arguh)))
@@ -485,6 +494,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
                  ((word= p "env") (lx-pop l)
                   (emit (make-ins :op :arge :cls :l :arg0 (parse-ref))))
                  (t (multiple-value-bind (k ty) (parse-class l mod)
+                      (no-class-v k "a call argument")
                       (let ((r (parse-ref)))
                         (cond
                           ((eq k :c)
@@ -576,7 +586,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
          (do-call (to k ty)
            (let* ((lispp (lisp-call-p)) (callee (parse-ref)))
              (parse-arglist)               ; emits arg* ins
-             (let ((cls (cond ((eq k :c) :l) ((assoc k *subword-par*) :w) (t k)))
+             (let ((cls (cond ((eq k :c) :l) ((assoc k *subword-par*) :w) (t (no-class-v k "a call result"))))
                    (arg1 (cond (lispp lispp) ((eq k :c) ty))))
                (emit (make-ins :op :call :cls cls :to to
                                          :arg0 callee :arg1 arg1
@@ -701,7 +711,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
       ;; ---- header ----
       (unless (eq (car (lx-peek l)) :glo)
         (multiple-value-bind (rc ty) (parse-class l mod)
-          (setf (fn-retclass fn) rc (fn-rettyp fn) ty)))
+          (setf (fn-retclass fn) (no-class-v rc "a return class") (fn-rettyp fn) ty)))
       (setf (fn-name fn) (cdr (expect l :glo)))
       ;; params -> par ins (collected into param-ins, prepended to block 1)
       (expect l :lparen)
@@ -713,6 +723,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
             ((word= p "env") (lx-pop l)
              (push (make-ins :op :pare :cls :l :to (parse-ref)) param-ins))
             (t (multiple-value-bind (k ty) (parse-class l mod)
+                 (no-class-v k "a parameter")
                  (let ((r (parse-ref)))
                    (cond
                      ((eq k :c)

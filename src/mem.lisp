@@ -13,7 +13,7 @@
 (in-package #:qbe)
 
 (defun op-isload (op)  (member op '(:loadsb :loadub :loadsh :loaduh :loadsw :loaduw :load)))
-(defun op-isstore (op) (member op '(:storeb :storeh :storew :storel :stores :stored)))
+(defun op-isstore (op) (member op '(:storeb :storeh :storew :storel :stores :stored :storev)))   ; :storev: qbcl #41
 (defun op-isalloc (op) (member op '(:alloc4 :alloc8 :alloc16)))
 
 (defun kbase (k) (if (member k '(:w :l :o)) 0 1))
@@ -23,14 +23,15 @@
     ((:loadsb :loadub) 1)
     ((:loadsh :loaduh) 2)
     ((:loadsw :loaduw) 4)
-    (:load (if (member (ins-cls i) '(:l :d :o)) 8 4))))
+    ;; not upstream (qbcl #41): class v reads 16 bytes
+    (:load (case (ins-cls i) ((:l :d :o) 8) (:v 16) (t 4)))))
 
 (defun store-size (op)
-  (ecase op (:storeb 1) (:storeh 2) ((:storew :stores) 4) ((:storel :stored) 8)))
+  (ecase op (:storeb 1) (:storeh 2) ((:storew :stores) 4) ((:storel :stored) 8) (:storev 16)))   ; :storev: qbcl #41
 
 (defun store-cls (op)
   "Value-operand class of a store (optab[op].argcls[0][0])."
-  (ecase op ((:storeb :storeh :storew) :w) (:storel :l) (:stores :s) (:stored :d)))
+  (ecase op ((:storeb :storeh :storew) :w) (:storel :l) (:stores :s) (:stored :d) (:storev :v)))   ; :storev: qbcl #41
 
 (defun load->ext (op)
   (ecase op

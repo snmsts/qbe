@@ -150,7 +150,7 @@ when B's emitter writes a jump instead.  NIL: no such block."
     (and n (zerop (blk-segment-gap n)) n)))
 
 (defun target-op-argcls (result args)
-  "optab argcls0/argcls1 vectors (indexed :w :l :s :d) for a declaration.
+  "optab argcls0/argcls1 vectors (indexed :w :l :s :d, and :v: qbcl #41) for a declaration.
 The instruction classes allowed are RESULT's (a class or a list of them); an
 op without a result is parsed with class w.  For an allowed class an argument
 of class :same takes that class, a fixed class stays fixed, and a missing
@@ -163,11 +163,13 @@ setthread (:l :e :e :e) (:x :e :e :e)."
     ;; not upstream (qbcl (ロ)): a result class :o (a Lisp object, gcroots.lisp)
     ;; reads l's row, as every :o instruction does (cls-idx)
     (when (member :o allowed) (setf allowed (adjoin :l allowed)))
+    ;; not upstream (qbcl #41): the float classes and class v too, for the
+    ;; class-v ops (amd64-vec.lisp): `%r =d vgetd %v, 1` takes a v
     (dolist (a args)
-      (unless (member a '(:w :l :same))
+      (unless (member a '(:w :l :s :d :v :same))
         (error "qbe: target op argument class ~s not supported yet" a)))
     (flet ((row (a)
-             (coerce (loop for k in '(:w :l :s :d)
+             (coerce (loop for k in '(:w :l :s :d :v)   ; :v: cls-idx 4 (qbcl #41)
                            collect (cond ((not (member k allowed)) :e)
                                          ((null a) :x)
                                          ((eq a :same) k)
@@ -369,6 +371,15 @@ emitter and encoder do not implement gaps (target-segment-gaps); an
            (error "qbe: `~a` is not available on target ~a (only ~{~a~^, ~}) (~a)"
                   name (target-name *target*) targets (fn-name fn))))
     (dolist (b (fn-blocks fn))
+      ;; not upstream (qbcl #41, decision 243): class v only where the target
+      ;; has whole 128-bit vector registers; elsewhere it is the client's
+      ;; mistake, refused rather than split into scalars
+      (unless (target-vec128 *target*)
+        (when (or (some (lambda (i) (eq (ins-cls i) :v)) (blk-ins b))
+                  (some (lambda (p) (eq (phi-cls p) :v)) (blk-phis b))
+                  (some (lambda (i) (eq (ins-op i) :storev)) (blk-ins b)))
+          (error "qbe: class v (a 128-bit vector register) is not available on target ~a (~a)"
+                 (target-name *target*) (fn-name fn))))
       (dolist (i (blk-ins b))
         (unless (target-op-allowed-p (ins-op i))
           (let ((d (target-op (ins-op i))))

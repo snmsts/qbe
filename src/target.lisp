@@ -103,6 +103,12 @@
                        ; slot; :count, the argument count's register), or
                        ; NIL: the target does not implement it, and refuses it
                        ; (target-op-check).  amd64_sbcl only
+  (vec128 nil)         ; not upstream (qbcl #41, decisions 241-243): does this
+                       ; target take class `v` (a whole 128-bit vector
+                       ; register: XMM)?  amd64 only.  Elsewhere a `v` in the
+                       ; IL is refused (target-op-check), never split into
+                       ; scalars: IL with `v` for a target without such
+                       ; registers is a client's mistake
   litsec)              ; arm64 emitfin: read-only literal sections by log2 size-4
 
 ;;; The active target.  Bound (usually let-bound per compile) by the driver.

@@ -302,7 +302,7 @@ Not upstream: also a declared target op whose :effect is :reads-state or
 ;;;     via a load/store address or a jump arg.
 
 (defun isstore-op (op)
-  (member op '(:storeb :storeh :storew :storel :stores :stored)))
+  (member op '(:storeb :storeh :storew :storel :stores :stored :storev)))   ; :storev: qbcl #41
 
 (defun cheap (i)
   "gcm.c cheap: an integer-result arithmetic op or comparison."

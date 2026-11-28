@@ -47,11 +47,12 @@
 (defun loadsz (i)
   (ecase (ins-op i)
     ((:loadsb :loadub) 1) ((:loadsh :loaduh) 2) ((:loadsw :loaduw) 4)
-    (:load (if (kwide (ins-cls i)) 8 4))))
+    ;; not upstream (qbcl #41): class v reads 16 bytes
+    (:load (cond ((eq (ins-cls i) :v) 16) ((kwide (ins-cls i)) 8) (t 4)))))
 
 (defun storesz (i)
   (ecase (ins-op i)
-    (:storeb 1) (:storeh 2) ((:storew :stores) 4) ((:storel :stored) 8)))
+    (:storeb 1) (:storeh 2) ((:storew :stores) 4) ((:storel :stored) 8) (:storev 16)))   ; :storev: qbcl #41
 
 ;;; ------------------------------------------------------------------ getalias
 
@@ -308,6 +309,11 @@
                 (t (return-from iter)))
               (multiple-value-bind (rel off)
                   (aliasing (slice-ref sl) (slice-off sl) (slice-sz sl) r1 sz fn)
+                ;; not upstream (qbcl #41): a 16-byte access (class v) is not
+                ;; cut into or pieced from word slices here: what it overlaps
+                ;; is loaded as it is
+                (when (and (eq rel :must) (> sz 8))
+                  (return-from def (go-load)))
                 (ecase rel
                   (:must
                    (let ((sl1 nil))
@@ -401,7 +407,8 @@
       (let ((bins (coerce (blk-ins b) 'vector)))
         (dotimes (k (length bins))
           (let ((i (aref bins k)))
-            (when (isload-op (ins-op i))
+            (when (and (isload-op (ins-op i))
+                       (not (eq (ins-cls i) :v)))   ; not upstream (qbcl #41): see ld-def
               (let* ((sz (loadsz i))
                      (sl (make-slice (ins-arg0 i) 0 sz (ins-cls i)))
                      (l (make-loc :root k b)))

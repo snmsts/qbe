@@ -258,8 +258,23 @@ any slot or DISP-ADD part)."
       (enc-rm-mem e (rhw reg-ref) rm-ref w (list #x0f op) :prefix prefix)
       (sse-rr e prefix op reg-ref rm-ref w)))
 
+(defun enc-vcopy (e to a0)
+  "Not upstream (qbcl #41): a copy of class v, a whole XMM register.  As SBCL
+(x86-64 macros.lisp move, float.lisp load/store-complex-double): movapd
+between registers, movupd to and from memory (66 0F 28 / 10 / 11), memory to
+memory through xmm15."
+  (unless (or (null to) (null a0) (ref= to a0))
+    (cond
+      ((and (reg-p to) (reg-p a0)) (sse-rr e #x66 #x28 to a0))
+      ((and (reg-p to) (mem-operand-p a0)) (enc-rm-mem e (rhw to) a0 0 (list #x0f #x10) :prefix #x66))
+      ((and (mem-operand-p to) (reg-p a0)) (enc-rm-mem e (rhw a0) to 0 (list #x0f #x11) :prefix #x66))
+      ((and (mem-operand-p to) (mem-operand-p a0))
+       (let ((x15 (rg (+ +xmm0+ 15)))) (enc-vcopy e x15 a0) (enc-vcopy e to x15)))
+      (t (error "enc: copy of class v ~s <- ~s" to a0)))))
+
 (defun enc-fcopy (e to a0 cls)
   "Float copy/load/store: movss/movsd (F3/F2 0F 10 load-form, 0F 11 store-form)."
+  (when (eq cls :v) (return-from enc-fcopy (enc-vcopy e to a0)))   ; qbcl #41
   (unless (or (null to) (null a0) (ref= to a0))
     (let ((pfx (fpfx cls)))
       (cond
@@ -577,9 +592,11 @@ function again, or emitting its text after, sees what isel and rega made."
   "Load a memory operand into a register (mirrors omap load*)."
   (let ((cls (ins-cls i)) (dst (rhw (ins-to i))) (src (ins-arg0 i)))
     (ecase (ins-op i)
-      (:load   (if (fcls-p cls)                                       ; movss/movsd
-                   (enc-rm-mem e dst src 0 (list #x0f #x10) :prefix (fpfx cls))
-                   (enc-rm-mem e dst src (wbit cls) '(#x8b))))         ; mov%k
+      (:load   (cond ((fcls-p cls)                                    ; movss/movsd
+                      (enc-rm-mem e dst src 0 (list #x0f #x10) :prefix (fpfx cls)))
+                     ((eq cls :v)                                     ; movupd (qbcl #41)
+                      (enc-rm-mem e dst src 0 (list #x0f #x10) :prefix #x66))
+                     (t (enc-rm-mem e dst src (wbit cls) '(#x8b)))))   ; mov%k
       (:loaduw (enc-rm-mem e dst src 0 '(#x8b)))                       ; movl (zero-ext)
       (:loadsw (if (kwide cls) (enc-rm-mem e dst src 1 '(#x63))        ; movslq
                    (enc-rm-mem e dst src 0 '(#x8b))))                  ; movl
@@ -627,7 +644,10 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
              (:storeh (enc-rm-mem e val mem 0 '(#x89) :prefix #x66))       ; movw
              (:storeb (enc-rm-mem e val mem 0 '(#x88) :rex8 t))            ; movb
              (:stores (enc-rm-mem e val mem 0 '(#x0f #x11) :prefix #xf3))  ; movss
-             (:stored (enc-rm-mem e val mem 0 '(#x0f #x11) :prefix #xf2))))))))  ; movsd
+             (:stored (enc-rm-mem e val mem 0 '(#x0f #x11) :prefix #xf2))  ; movsd
+             ;; not upstream (qbcl #41): class v, as SBCL's complex-double
+             ;; stack slots (unaligned)
+             (:storev (enc-rm-mem e val mem 0 '(#x0f #x11) :prefix #x66))))))))  ; movupd
 
 ;;; cmov (be-emit-xsel): cmov%cc %src, %dst = 0F 40+cc /r (reg=dst, rm=src),
 ;;; the src being a register or a folded memory operand.
@@ -671,7 +691,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
 ;;; swap (be-emit-swap): xchg%k %0, %1 (87 /r) for ints; xmm15 bounce for floats.
 (defun enc-swap (e i)
   (let ((cls (ins-cls i)))
-    (if (fcls-p cls)
+    (if (or (fcls-p cls) (eq cls :v))     ; :v: enc-vcopy (qbcl #41)
         (let ((x15 (rg (+ +xmm0+ 15))))
           (enc-fcopy e x15 (ins-arg0 i) cls)
           (enc-fcopy e (ins-arg0 i) (ins-arg1 i) cls)
@@ -721,7 +741,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
                  (member op '(:add :mul))))
       ((member op '(:swtof :sltof :stosi :dtosi :exts :truncd)) (enc-fconv e i))
       ((eq op :cast) (enc-cast e i))
-      ((eq op :copy) (if (fcls-p (ins-cls i))
+      ((eq op :copy) (if (or (fcls-p (ins-cls i)) (eq (ins-cls i) :v))   ; :v: enc-vcopy
                          (enc-fcopy e (ins-to i) (ins-arg0 i) (ins-cls i))
                          (enc-copy e (ins-to i) (ins-arg0 i) (ins-cls i))))
       ((eq op :sub) (enc-sub e i))
@@ -740,7 +760,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       ((eq op :extsh) (enc-ext2 e i #x0f #xbf))                  ; movsw%k
       ((eq op :extuh) (enc-ext2 e i #x0f #xb7))                  ; movzw%k
       ((member op '(:load :loaduw :loadsw :loadsh :loaduh :loadsb :loadub)) (enc-load e i))
-      ((member op '(:storel :storew :storeh :storeb :stores :stored)) (enc-store e i))
+      ((member op '(:storel :storew :storeh :storeb :stores :stored :storev)) (enc-store e i))   ; :storev: qbcl #41
       ((eq op :addr) (enc-rm-mem e (rhw (ins-to i)) (ins-arg0 i) (wbit (ins-cls i)) '(#x8d)))
       ((eq op :sign) (enc-sign e i))
       ((eq op :xdiv) (enc-xdiv e i 6))

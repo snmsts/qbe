@@ -352,7 +352,7 @@ slot that is a home."
                         (op-name (ins-op i)) (blk-name b) what (fn-name fn)))
                (store-slot (i)
                  (let ((a (ins-arg1 i)))
-                   (and (member (ins-op i) '(:storeb :storeh :storew :storel :stores :stored))
+                   (and (member (ins-op i) '(:storeb :storeh :storew :storel :stores :stored :storev))
                         (cond ((slot-ref-p a) (slot-ref-n a))
                               ((and (mem-ref-p a) (slot-ref-p (mem-ref-base a))) (slot-ref-n (mem-ref-base a))))))))
           (multiple-value-bind (range exits) (argholds-range fn)
