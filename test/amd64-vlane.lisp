@@ -111,6 +111,24 @@ export function $swaps(l %src, l %out) {
   storev %z, %o32
   ret
 }
+# a double constant operand: loaded into a register first (SBCL's load TN)
+export function $mkcdk(l %re, l %out) {
+@s
+  %r =d loadd %re
+  %c =v unpcklpd %r, d_2.5
+  storev %c, %out
+  %e =v unpcklpd d_-1.5, %r
+  %o16 =l add %out, 16
+  storev %e, %o16
+  # as qbcl's translator builds a constant (pi): its bits cast to d, which
+  # gvn folds to an integer constant that must keep all 64 bits
+  %pb =l copy 4614256656552045848
+  %pi =d cast %pb
+  %f =v unpcklpd %pi, %r
+  %o32 =l add %out, 32
+  storev %f, %o32
+  ret
+}
 # the result in the second operand's register: %b dies here, %a lives on
 export function $second(l %pa, l %pb, l %out) {
 @s
@@ -130,7 +148,7 @@ export function $second(l %pa, l %pb, l %out) {
 #include <string.h>
 extern void mkcd(void *, void *, void *), mkcd0(void *, void *), mkcdup(void *, void *),
   mkcdcall(void *, void *, void *), partd(void *, void *), mkcs(void *, void *, void *),
-  parts(void *, void *), swaps(void *, void *), second(void *, void *, void *);
+  parts(void *, void *), swaps(void *, void *), second(void *, void *, void *), mkcdk(void *, void *);
 static long checks, fails;
 #define CHECK(name, ok) do { checks++; if (!(ok)) { if (fails++ < 10) printf(\"FAIL %s\\n\", name); } } while (0)
 void clobber(void) {
@@ -164,6 +182,10 @@ int main(void) {
   CHECK(\"swaps pd\", is(o, a + 8, 8) && is(o + 8, a, 8));
   CHECK(\"swaps ps\", is(o + 16, a + 4, 4) && is(o + 20, a, 4) && is(o + 24, a + 12, 4) && is(o + 28, a + 12, 4));
   CHECK(\"zerops\", zero(o + 32, 16));
+  { double k = 2.5, m = -1.5; memset(o, 0xee, 64); mkcdk(a, o);
+    double pi = 3.141592653589793;
+    CHECK(\"mkcdk\", is(o, a, 8) && is(o + 8, &k, 8) && is(o + 16, &m, 8) && is(o + 24, a, 8));
+    CHECK(\"mkcdk pi\", is(o + 32, &pi, 8) && is(o + 40, a, 8)); }
   memset(o, 0xee, 64); second(a, b, o); CHECK(\"second\", is(o, a + 8, 8) && is(o + 8, b + 8, 8) && is(o + 16, a, 16));
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
@@ -237,7 +259,8 @@ int main(void) {
       (want "parts" "shufps $253" 1)
       (want "swaps" "shufpd $1" 1)
       (want "swaps" "xorps" 1)
-      (want "second" "xmm15" 2)))            ; %b saved before %a is copied in
+      (want "second" "xmm15" 2)
+      (want "mkcdk" "movsd \".Lfp" 3)))      ; each constant loaded, then unpacked            ; %b saved before %a is copied in
   ;; 3. the encoder against `as`
   (let ((pass 0) (bad '()))
     (dolist (fn (module-funcs (parse-string *module*)))
@@ -255,7 +278,7 @@ int main(void) {
              (let ((e (error-of thunk)))
                (if (and e (search what e)) (incf n)
                    (progn (format t "~&not refused (~a): ~a~%  ~a~%" what text e) (setf ok nil))))))
-      (dolist (text '("export function $f(l %p) {~%@s~%  %a =v loadv %p~%  %r =v unpcklpd %a, 0~%  storev %r, %p~%  ret~%}~%"
+      (dolist (text '("export function $f(l %p) {~%@s~%  %a =v loadv %p~%  %r =v unpcklpd v_1_2, %a~%  storev %r, %p~%  ret~%}~%"
                       "export function $f(l %p) {~%@s~%  %a =v loadv %p~%  %r =v shufpd %a, 4~%  storev %r, %p~%  ret~%}~%"
                       "export function $f(l %p, w %k) {~%@s~%  %a =v loadv %p~%  %r =v shufps %a, %k~%  storev %r, %p~%  ret~%}~%"
                       "export function $f(l %p) {~%@s~%  %a =v loadv %p~%  %r =v movq %p~%  storev %r, %p~%  ret~%}~%"))

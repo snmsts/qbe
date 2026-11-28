@@ -42,10 +42,13 @@
 
 (defun normins (fn i)
   "Canonicalize instruction I in place (gvn.c normins)."
-  ;; truncate constant bits to 32 for narrow (non-KWIDE) argument classes
+  ;; truncate constant bits to 32 for narrow (non-KWIDE) argument classes;
+  ;; not upstream (qbcl #41): class v is no narrow class (a lane op's s or d
+  ;; constant keeps its bits; amd64-vec.lisp loads it from the pool)
   (dotimes (n 2)
     (let ((arg (ins-arg i n)))
-      (when (and arg (not (kwide (argcls (ins-op i) (ins-cls i) n))))
+      (when (and arg (not (kwide (argcls (ins-op i) (ins-cls i) n)))
+                 (not (eq (argcls (ins-op i) (ins-cls i) n) :v)))
         (let ((v (isconbits arg)))
           (when (and v (/= (logand v #xffffffff) v))
             (setf (ins-arg i n) (getcon (logand v #xffffffff) fn)))))))

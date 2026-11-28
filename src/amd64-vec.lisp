@@ -35,8 +35,8 @@
 ;;;; difference the translator handles).  The result may be of class v, d or
 ;;;; s: the op writes the whole register and a d or s result is its lowest
 ;;;; lane (`%re =d unpcklpd %c, %z` is SBCL's realpart).  Every operand is a
-;;;; temp in a register: a constant is refused (copy it to a temp first;
-;;;; zeropd / zerops give a zero).  shufpd / shufps take the same register
+;;;; temp in a register: an s or d constant is loaded into one first (isel,
+;;;; as SBCL's load TN; zeropd / zerops give a zero).  shufpd / shufps take the same register
 ;;;; twice, the only form SBCL writes; N is an integer constant (0..3 for
 ;;;; shufpd, 0..255 for shufps).
 ;;;;
@@ -78,27 +78,47 @@ register-inline-constant :oword), as fixarg [A] does for s and d."
                               :symtype nil :off 0)
             :base nil :index nil :scale 0))
 
+(defun vec-scalar-con-p (r)
+  (and (con-p r) (eq (con-kind r) :bits) (not (eql (con-flt r) 3))))
+
 (defun vec-isel (name kind)
   "The isel function of a lane op of KIND (see define-vec-op): check the
 operands, then select the op as it is (no fixarg: every operand stays a
-register temp, the shuffle immediate a constant)."
+register temp, the shuffle immediate a constant).  A scalar constant (a
+float, or the bits gvn folded a cast to) goes to a fresh temp first, a load
+from the fp pool, as SBCL loads such an operand into a register (its load
+TN, movss / movsd); a class v constant may be the second operand of a
+two-operand op (the pool, read by the op)."
   (lambda (i fn)
-    (declare (ignore fn))
-    (ecase kind
-      ((:bin :cmp)
-       (vec-check-reg-arg name (ins-arg0 i))
-       (if (vec-con-p (ins-arg1 i))
-           (setf i (copy-ins i) (ins-arg1 i) (vec-pool-ref (ins-arg1 i)))
-           (vec-check-reg-arg name (ins-arg1 i))))
-      ((:un :mask) (vec-check-reg-arg name (ins-arg0 i)))
-      (:shuf
-       (vec-check-reg-arg name (ins-arg0 i))
-       (let* ((c (ins-arg1 i)) (n (and (con-p c) (isconbits c)))
-              (hi (if (string= name "shufpd") 3 255)))
-         (unless (and n (<= 0 n hi))
-           (abi-unsupported (format nil "~a selector ~s: an integer constant 0..~d" name c hi)))))
-      (:zero))
-    (emiti (copy-ins i))))
+    (let ((ic (copy-ins i)) (loads '()))
+      (flet ((reg-arg (n)
+               (let ((a (if (zerop n) (ins-arg0 ic) (ins-arg1 ic))))
+                 (cond ((vec-scalar-con-p a)
+                        (let* ((k (if (eql (con-flt a) 1) :s :d))
+                               (tm (newtmp "isel" k fn)))
+                          (push (cons tm a) loads)
+                          (if (zerop n) (setf (ins-arg0 ic) tm) (setf (ins-arg1 ic) tm))))
+                       (t (vec-check-reg-arg name a))))))
+        (ecase kind
+          ((:bin :cmp)
+           (reg-arg 0)
+           (if (vec-con-p (ins-arg1 ic))
+               (setf (ins-arg1 ic) (vec-pool-ref (ins-arg1 ic)))
+               (reg-arg 1)))
+          ((:un :mask) (reg-arg 0))
+          (:shuf
+           (reg-arg 0)
+           (let* ((c (ins-arg1 ic)) (n (and (con-p c) (isconbits c)))
+                  (hi (if (string= name "shufpd") 3 255)))
+             (unless (and n (<= 0 n hi))
+               (abi-unsupported (format nil "~a selector ~s: an integer constant 0..~d" name c hi)))))
+          (:zero)))
+      ;; isel emits backwards: the op, then the loads that come before it
+      (emiti ic)
+      (loop for (tm . c) in loads
+            do (emit :copy (tmp-cls tm) tm c nil)
+               (setf (ins-arg0 (car *emitted*))
+                     (fixarg (ins-arg0 (car *emitted*)) :copy (tmp-cls tm) fn))))))
 
 (defun vec-imm (i) (isconbits (ins-arg1 i)))
 
