@@ -56,6 +56,33 @@ export function w $sges(s %a, s %b) {
   %c =w scges %a, %b
   ret %c
 }
+# a word chosen by a float compare: ifconvert makes it a cmov, whose
+# constant operands are words (qbcl run204: they were read as 4-byte float
+# slots by an 8-byte cmov)
+export function l $selq(d %a, d %b) {
+@s
+  %c =w scltd %a, %b
+  jnz %c, @y, @n
+@y
+  jmp @j
+@n
+  jmp @j
+@j
+  %r =l phi @y 2, @n 4
+  ret %r
+}
+export function l $selqq(d %a, d %b) {
+@s
+  %c =w cltd %a, %b
+  jnz %c, @y, @n
+@y
+  jmp @j
+@n
+  jmp @j
+@j
+  %r =l phi @y 8589934592, @n 4
+  ret %r
+}
 export function w $qltd(d %a, d %b) {
 @s
   %c =w cltd %a, %b
@@ -69,9 +96,10 @@ export function w $qltd(d %a, d %b) {
 #include <fenv.h>
 extern int sltd(double, double), sled(double, double), sgtd(double, double), sged(double, double), qltd(double, double);
 extern int slts(float, float), sges(float, float);
+extern long selq(double, double), selqq(double, double);
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
-  printf(\"FAIL %s(%g, %g): got %d want %d\\n\", name, (double)a, (double)b, (int)(got), (int)(want)); } } while (0)
+  printf(\"FAIL %s(%g, %g): got %ld want %ld\\n\", name, (double)a, (double)b, (long)(got), (long)(want)); } } while (0)
 #define INV(name, expr, want) do { feclearexcept(FE_ALL_EXCEPT); volatile int r = (expr); (void)r; checks++; \\
   if ((fetestexcept(FE_INVALID) != 0) != (want)) { fails++; printf(\"FAIL invalid %s: want %d\\n\", name, want); } } while (0)
 int main(void) {
@@ -82,6 +110,8 @@ int main(void) {
     CHECK(\"sltd\", sltd(a, b), a < b); CHECK(\"sled\", sled(a, b), a <= b);
     CHECK(\"sgtd\", sgtd(a, b), a > b); CHECK(\"sged\", sged(a, b), a >= b);
     CHECK(\"qltd\", qltd(a, b), a < b);
+    CHECK(\"selq\", selq(a, b), a < b ? 2 : 4);
+    CHECK(\"selqq\", selqq(a, b), a < b ? 8589934592L : 4);
     CHECK(\"slts\", slts((float)a, (float)b), (float)a < (float)b);
     CHECK(\"sges\", sges((float)a, (float)b), (float)a >= (float)b);
   }

@@ -360,14 +360,17 @@ by an alias prints that alias."
     (:xseliugt (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xseliule (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xseliult (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfeq  (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfge  (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfgt  (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfle  (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
-    (:xselflt  (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfne  (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfo   (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfuo  (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0))
+    ;; after a float compare: the values are still words (cmov), their
+    ;; classes w / l (qbcl #41, run204: the float classes here put an
+    ;; integer constant in a 4-byte .Lfp slot that an 8-byte cmov read)
+    (:xselfeq  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xselfge  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xselfgt  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xselfle  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xselflt  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xselfne  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xselfo   (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:xselfuo  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0))
   "ops.h optab rows.  (Remaining isel-internal ops are omitted; not needed
 pre-isel.)")
 
