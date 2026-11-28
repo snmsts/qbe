@@ -142,6 +142,16 @@ export function w $eqpd(l %px, l %py) {
   %r =w ceqw %k, 3
   ret %r
 }
+# against a constant from the pool: the predicate byte after the RIP-relative
+# displacement
+export function w $eqpdk(l %px) {
+@s
+  %x =v loadv %px
+  %c =v cmpeqpd %x, v_4607182418800017408_4611686018427387904
+  %k =w movmskpd %c
+  %r =w ceqw %k, 3
+  ret %r
+}
 export function w $eqps(l %px, l %py) {
 @s
   %x =v loadv %px
@@ -218,7 +228,7 @@ export function $ctxv(l %pa, l %pb, l %out) {
 extern void arith(void *, void *, void *), second(void *, void *, void *),
   cmul(void *, void *, void *, void *), cmul3(void *, void *, void *), cmuls3(void *, void *, void *),
   bits(void *, void *, void *), consts(void *, void *), cmulc(void *, void *, void *);
-extern int eqpd(void *, void *), eqps(void *, void *), eqlv(void *, void *);
+extern int eqpd(void *, void *), eqps(void *, void *), eqlv(void *, void *), eqpdk(void *);
 static long checks, fails;
 #define CHECK(name, ok) do { checks++; if (!(ok)) { if (fails++ < 10) printf(\"FAIL %s\\n\", name); } } while (0)
 static int same(const void *p, const void *q, int n) { return !memcmp(p, q, n); }
@@ -276,6 +286,8 @@ int main(void) {
     memcpy(a, x, 16); memcpy(b, y, 16);
     CHECK(\"eqpd\", eqpd(a, b) == (x[0] == y[0] && x[1] == y[1]));
     CHECK(\"eqlv\", eqlv(a, b) == same(x, y, 16));
+    CHECK(\"eqpdk\", eqpdk(a) == (x[0] == 1.0 && x[1] == 2.0));
+    { double one2[2] = {1.0, 2.0}; memcpy(a, one2, 16); CHECK(\"eqpdk 1+2i\", eqpdk(a) == 1); memcpy(a, x, 16); }
     memcpy(a, fx, 16); memcpy(b, fy, 16);
     CHECK(\"eqps\", eqps(a, b) == (fx[0] == fy[0] && fx[1] == fy[1] && fx[2] == fy[2] && fx[3] == fy[3]));
     memcpy(b, fx, 16); CHECK(\"eqps self\", eqps(a, b) == (fx[0] == fx[0] && fx[1] == fx[1] && fx[2] == fx[2] && fx[3] == fx[3]));
@@ -363,6 +375,14 @@ int main(void) {
                    (declare (ignore syms))
                    (if (equalp bytes (as-bytes fn)) (incf pass)
                        (push (fn-name fn) bad))
+                   ;; a RIP-relative constant before the predicate byte: the
+                   ;; addend skips it (the bytes alone do not show it: the
+                   ;; displacement is 0 there, in `as`'s object as in ours)
+                   (when (equal (fn-name fn) "eqpdk")
+                     (let ((f (find :pc32 fixups :key (lambda (f) (getf f :kind)))))
+                       (unless (and f (eql (getf f :addend) -5))
+                         (format t "~&eqpdk: fixup ~s, want addend -5~%" f)
+                         (push "eqpdk addend" bad))))
                    (when (equal (fn-name fn) "ctxv")
                      (let ((f (find :ins-context fixups :key (lambda (f) (getf f :kind)))))
                        (unless (and f (eql (first (getf f :addend)) 7)

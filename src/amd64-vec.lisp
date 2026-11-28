@@ -173,7 +173,12 @@ trade places)."
            (enc-note-ctx e i to :v (if (eq kind :shuf) to a1) :v)
            (ecase kind
              (:bin (sse-op e prefix opcode to a1))      ; a1 a register or a pool constant
-             (:cmp (sse-op e prefix opcode to a1) (e8 e 0))          ; predicate 0: eq
+             ;; predicate 0: eq.  The byte follows a memory operand's
+             ;; displacement, so a RIP-relative one counts it (:tail 1)
+             (:cmp (if (mem-operand-p a1)
+                       (enc-rm-mem e (rhw to) a1 0 (list #x0f opcode) :prefix prefix :tail 1)
+                       (sse-rr e prefix opcode to a1))
+                   (e8 e 0))
              (:shuf (sse-rr e prefix opcode to to) (e8 e (vec-imm i))))))))))
 
 ;;; KIND: :bin  r = a op b (two-address)      :shuf  r = op(a, a, N)
