@@ -67,6 +67,32 @@
                  (if (char= sd #\s)
                      (cons :flts (coerce v 'single-float))
                      (cons :fltd v))))))
+          ;; not upstream (qbcl #41, decision 246): a 128-bit constant of class
+          ;; v, v_LO_HI, each half an integer (decimal or 0x hex) of 64 bits
+          ((and (char= ch #\v)
+                (< (1+ (lx-pos l)) n)
+                (char= (char s (1+ (lx-pos l))) #\_))
+           (adv) (adv)
+           (flet ((half ()
+                    (let ((start (lx-pos l)))
+                      (loop while (and (< (lx-pos l) n) (or (alphanumericp (c)))) do (adv))
+                      (let* ((txt (subseq s start (lx-pos l)))
+                             (v (if (and (> (length txt) 2) (string-equal "0x" txt :end2 2))
+                                    (parse-integer txt :start 2 :radix 16 :junk-allowed t)
+                                    (parse-integer txt :junk-allowed t))))
+                        (unless (and v (<= 0 v #xffffffffffffffff)
+                                     (every (if (and (> (length txt) 2) (string-equal "0x" txt :end2 2))
+                                                (lambda (ch) (digit-char-p ch 16))
+                                                #'digit-char-p)
+                                            (if (and (> (length txt) 2) (string-equal "0x" txt :end2 2))
+                                                (subseq txt 2) txt)))
+                          (error "qbe: bad class v constant half ~s (an integer of 64 bits)" txt))
+                        v))))
+             (let ((lo (half)))
+               (unless (and (< (lx-pos l) n) (char= (c) #\_))
+                 (error "qbe: a class v constant is v_LO_HI"))
+               (adv)
+               (cons :vbits (logior lo (ash (half) 64))))))
           ;; integer
           ((or (digit-char-p ch)
                (and (char= ch #\-) (< (1+ (lx-pos l)) n)
@@ -145,11 +171,15 @@
   (case (con-flt c)
     (1 (ldb (byte 32 0) (sb-kernel:single-float-bits (con-value c))))
     (2 (norm-i64 (double-bits (con-value c))))
+    (3 (con-value c))                     ; not upstream (qbcl #41): 128 bits
     (t (norm-i64 (con-value c)))))
 
 (defun con-key (c)
   (ecase (con-kind c)
-    (:bits (list :bits (con-rawbits c)))
+    ;; a class v constant (qbcl #41) is not the integer of its low half
+    (:bits (if (eql (con-flt c) 3)
+               (list :vbits (con-value c))
+               (list :bits (con-rawbits c))))
     ;; QBE's newcon() dedups CAddr by (sym, bits.i); bits.i is the offset, so
     ;; two references to the same symbol with different offsets are distinct.
     (:addr (list :addr (con-symname c) (con-symtype c) (con-off c)))))
@@ -446,6 +476,8 @@ ABI says how yet); refuse it as WHAT."
                (:int  (intern-con (make-con :kind :bits :value (norm-i64 (cdr tok)))))
                (:flts (intern-con (make-con :kind :bits :value (cdr tok) :flt 1)))
                (:fltd (intern-con (make-con :kind :bits :value (cdr tok) :flt 2)))
+               ;; not upstream (qbcl #41): flt 3, 128 bits (the value unsigned)
+               (:vbits (intern-con (make-con :kind :bits :value (cdr tok) :flt 3)))
                (:glo  (intern-con (make-con :kind :addr :symname (cdr tok))))
                (:word (cond ((string= (cdr tok) "extern") (parse-glo '(:ext)))
                             ((string= (cdr tok) "thread") (parse-glo '(:thr)))

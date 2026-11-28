@@ -764,7 +764,9 @@ section, so the difference is purely assembler dialect."
                         ".rodata")
                     lg (tg-asloc) i)
             (ecase lg
-              (4 (format stream "~%~c.quad ~d~%~c.quad 0~%~%" #\Tab (car b) #\Tab))
+              ;; the upper quad: a class v constant's (qbcl #41), else 0
+              (4 (format stream "~%~c.quad ~d~%~c.quad ~d~%~%" #\Tab (ldb (byte 64 0) (car b))
+                         #\Tab (ldb (byte 64 64) (car b))))
               (3 (format stream "~%~c.quad ~d~%~%" #\Tab (car b)))
               (2 (format stream "~%~c.int ~d~%~%" #\Tab (s32* (car b)))))))))))
 

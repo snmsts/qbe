@@ -46,7 +46,11 @@
 ;;;; xmm15 before that, as stock's generators use a temporary.
 ;;;;
 ;;;; A 128-bit constant (stock's register-inline-constant :oword, the sign
-;;;; masks) has no IL form yet: a client loads it from memory (loadv).
+;;;; masks) is written v_LO_HI (decision 246), each half 64 bits, and only as
+;;;; the second operand of a two-operand op here (xorpd %y, v_0x8000000000000000_0),
+;;;; where stock has it: isel puts its 16 bytes in the fp pool, 16-byte
+;;;; aligned, and the op reads them RIP-relative.  Anywhere else a class v
+;;;; constant is refused (fixarg).
 
 (in-package #:qbe)
 
@@ -63,6 +67,17 @@
      (format nil "~a operand ~a: a class v operand must be a temp of class s, d or v~@[ (a constant goes to a temp first)~]"
              name (if (con-p r) "constant" "other") (con-p r)))))
 
+(defun vec-con-p (r) (and (con-p r) (eq (con-kind r) :bits) (eql (con-flt r) 3)))
+
+(defun vec-pool-ref (c)
+  "Class v constant C (v_LO_HI, decision 246) as the RIP-relative memory
+operand of its 16 bytes in the fp pool, 16-byte aligned (stock's
+register-inline-constant :oword), as fixarg [A] does for s and d."
+  (make-mem :offset (make-con :kind :addr
+                              :symname (format nil "\"~afp~d\"" (tg-asloc) (stashbits (con-value c) 16))
+                              :symtype nil :off 0)
+            :base nil :index nil :scale 0))
+
 (defun vec-isel (name kind)
   "The isel function of a lane op of KIND (see define-vec-op): check the
 operands, then select the op as it is (no fixarg: every operand stays a
@@ -70,7 +85,11 @@ register temp, the shuffle immediate a constant)."
   (lambda (i fn)
     (declare (ignore fn))
     (ecase kind
-      ((:bin :cmp) (vec-check-reg-arg name (ins-arg0 i)) (vec-check-reg-arg name (ins-arg1 i)))
+      ((:bin :cmp)
+       (vec-check-reg-arg name (ins-arg0 i))
+       (if (vec-con-p (ins-arg1 i))
+           (setf i (copy-ins i) (ins-arg1 i) (vec-pool-ref (ins-arg1 i)))
+           (vec-check-reg-arg name (ins-arg1 i))))
       ((:un :mask) (vec-check-reg-arg name (ins-arg0 i)))
       (:shuf
        (vec-check-reg-arg name (ins-arg0 i))
@@ -113,7 +132,10 @@ trade places)."
          (multiple-value-bind (to a1 pre) (vec-prepare i commutes)
            (loop for (d . s) in pre do (be-emitcopy d s :v e))
            (ecase kind
-             ((:bin :cmp) (es-out e "~C~a %~a, %~a~%" #\Tab mnem (r a1) (r to)))
+             ((:bin :cmp)
+              (es-out e "~C~a " #\Tab mnem)
+              (if (mem-p a1) (emit-mem a1 e) (es-out e "%~a" (r a1)))
+              (es-out e ", %~a~%" (r to)))
              (:shuf (es-out e "~C~a $~d, %~a, %~a~%" #\Tab mnem (vec-imm i) (r to) (r to))))))))))
 
 (defun vec-encode (prefix opcode kind commutes)
@@ -130,8 +152,8 @@ trade places)."
            ;; after the two-address copies: the context is the op's
            (enc-note-ctx e i to :v (if (eq kind :shuf) to a1) :v)
            (ecase kind
-             (:bin (sse-rr e prefix opcode to a1))
-             (:cmp (sse-rr e prefix opcode to a1) (e8 e 0))          ; predicate 0: eq
+             (:bin (sse-op e prefix opcode to a1))      ; a1 a register or a pool constant
+             (:cmp (sse-op e prefix opcode to a1) (e8 e 0))          ; predicate 0: eq
              (:shuf (sse-rr e prefix opcode to to) (e8 e (vec-imm i))))))))))
 
 ;;; KIND: :bin  r = a op b (two-address)      :shuf  r = op(a, a, N)

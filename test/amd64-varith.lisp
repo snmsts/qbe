@@ -161,6 +161,44 @@ export function w $eqlv(l %px, l %py) {
   %r =w ceqw %k, 15
   ret %r
 }
+# 128-bit constants (decision 246): %negate, conjugate and abs of a complex
+# double, and the sign masks of complex singles, as stock's xorpd / andpd on a
+# register-inline-constant :oword; the integer 5 and v_5_0 are not one constant
+export function $consts(l %px, l %out) {
+@s
+  %x =v loadv %px
+  %n =v xorpd %x, v_0x8000000000000000_0x8000000000000000
+  storev %n, %out
+  %c =v xorpd %x, v_0_0x8000000000000000
+  %o1 =l add %out, 16
+  storev %c, %o1
+  %a =v andpd %x, v_0x7fffffffffffffff_0x7fffffffffffffff
+  %o2 =l add %out, 32
+  storev %a, %o2
+  %ns =v xorps %x, v_0x8000000080000000_0
+  %o3 =l add %out, 48
+  storev %ns, %o3
+  %f =v xorps %x, v_5_0
+  %o4 =l add %out, 5
+  %o5 =l add %o4, 59
+  storev %f, %o5
+  ret
+}
+# */complex-double-float (no SSE3) with its mask as stock has it
+export function $cmulc(l %px, l %py, l %out) {
+@s
+  %x =v loadv %px
+  %y =v loadv %py
+  %r0 =v unpcklpd %x, %x
+  %im0 =v unpckhpd %x, %x
+  %r1 =v mulpd %r0, %y
+  %y1 =v shufpd %y, 1
+  %y2 =v xorpd %y1, v_0x8000000000000000_0
+  %im1 =v mulpd %im0, %y2
+  %r =v addpd %r1, %im1
+  storev %r, %out
+  ret
+}
 # context marks: the encoder reports the operands of the marked op
 export function $ctxv(l %pa, l %pb, l %out) {
 @s
@@ -179,7 +217,7 @@ export function $ctxv(l %pa, l %pb, l %out) {
 #include <math.h>
 extern void arith(void *, void *, void *), second(void *, void *, void *),
   cmul(void *, void *, void *, void *), cmul3(void *, void *, void *), cmuls3(void *, void *, void *),
-  bits(void *, void *, void *);
+  bits(void *, void *, void *), consts(void *, void *), cmulc(void *, void *, void *);
 extern int eqpd(void *, void *), eqps(void *, void *), eqlv(void *, void *);
 static long checks, fails;
 #define CHECK(name, ok) do { checks++; if (!(ok)) { if (fails++ < 10) printf(\"FAIL %s\\n\", name); } } while (0)
@@ -225,6 +263,15 @@ int main(void) {
       uint64_t xb[2], r[2]; memcpy(xb, x, 16); memcpy(a, x, 16); bits(a, mk, o);
       r[0] = xb[0] ^ m[0]; r[1] = xb[1] ^ m[1]; CHECK(\"xorpd\", same(o, r, 16)); CHECK(\"xorps\", same(o + 16, r, 16));
       r[0] = xb[0] & m[0]; r[1] = xb[1] & m[1]; CHECK(\"andpd\", same(o + 32, r, 16)); CHECK(\"andps\", same(o + 48, r, 16)); }
+    /* constants */
+    { uint64_t xb[2], r[2]; memcpy(xb, x, 16); memcpy(a, x, 16); consts(a, o);
+      r[0] = xb[0] ^ 0x8000000000000000ull; r[1] = xb[1] ^ 0x8000000000000000ull; CHECK(\"negate\", same(o, r, 16));
+      r[0] = xb[0]; CHECK(\"conjugate\", same(o + 16, r, 16));
+      r[0] = xb[0] & 0x7fffffffffffffffull; r[1] = xb[1] & 0x7fffffffffffffffull; CHECK(\"abs\", same(o + 32, r, 16));
+      r[0] = xb[0] ^ 0x8000000080000000ull; r[1] = xb[1]; CHECK(\"negate ps\", same(o + 48, r, 16));
+      r[0] = xb[0] ^ 5; r[1] = xb[1]; CHECK(\"v_5_0\", same(o + 64, r, 16)); }
+    memcpy(a, x, 16); memcpy(b, y, 16); cmulc(a, b, o);
+    w[0] = x[0] * y[0] + x[1] * -y[1]; w[1] = x[0] * y[1] + x[1] * y[0]; CHECK(\"cmulc\", same(o, w, 16));
     /* comparisons */
     memcpy(a, x, 16); memcpy(b, y, 16);
     CHECK(\"eqpd\", eqpd(a, b) == (x[0] == y[0] && x[1] == y[1]));
@@ -288,7 +335,7 @@ int main(void) {
       (unless (zerop code) (setf ok nil)))
     ;; 2. the shapes
     (flet ((want (name what n &optional (test #'=))
-             (let ((got (count-of what (fn-body asm name))))
+             (let ((got (count-of what (if (eq name 'asm-all) asm (fn-body asm name)))))
                (unless (funcall test got n)
                  (format t "~&~a: ~d of ~s, want ~a ~d:~%~a" name got what test n (fn-body asm name))
                  (setf ok nil)))))
@@ -302,7 +349,11 @@ int main(void) {
       (want "cmuls3" "movshdup" 1)
       (want "eqpd" "cmpeqpd" 1)
       (want "eqpd" "movmskpd" 1)
-      (want "eqlv" "pcmpeqd" 1)))
+      (want "eqlv" "pcmpeqd" 1)
+      (want "consts" "(%rip), %xmm" 5)       ; each mask read by its op, as stock
+      (want "consts" "movupd" 6)             ; the load and the five stores: no mask loads
+      (want "cmulc" "xorpd \".Lfp" 1)
+      (want 'asm-all ".p2align 4" 1 #'>=)))
   ;; 3. the encoder against `as`, and the context mark's report
   (let ((pass 0) (bad '()))
     (dolist (fn (module-funcs (parse-string *module*)))
@@ -324,5 +375,21 @@ int main(void) {
         (error (e) (push (format nil "~a: ~a" (fn-name fn) e) bad))))
     (format t "~&encoder vs as: ~d byte-exact~@[, differ: ~{~a~^, ~}~]~%" pass bad)
     (when bad (setf ok nil)))
+  ;; 4. the printer writes a constant back as it reads; refusals
+  (let* ((il "export function $f(l %p) {~%@s~%  %x =v loadv %p~%  %y =v xorpd %x, v_0x8000000000000000_0x1~%  storev %y, %p~%  ret~%}~%")
+         (txt (print-fn-to-string (first (module-funcs (parse-string (format nil il)))))))
+    (unless (search "v_0x8000000000000000_0x1" txt)
+      (format t "~&print: ~a~%" txt) (setf ok nil)))
+  (let ((n 0) (cases 0))
+    (dolist (text '("export function $f(l %p) {~%@s~%  %x =v copy v_1_2~%  storev %x, %p~%  ret~%}~%"
+                    "export function $f(l %p) {~%@s~%  %x =v loadv %p~%  %y =v subpd v_1_2, %x~%  storev %y, %p~%  ret~%}~%"
+                    "export function $f(l %p) {~%@s~%  storev v_1_2, %p~%  ret~%}~%"
+                    "export function $f(l %p) {~%@s~%  %x =v loadv %p~%  %y =v xorpd %x, v_0x10000000000000000_0~%  storev %y, %p~%  ret~%}~%"
+                    "export function $f(l %p) {~%@s~%  %x =v loadv %p~%  %y =v xorpd %x, v_1~%  storev %y, %p~%  ret~%}~%"))
+      (incf cases)
+      (let ((e (error-of (lambda () (be-emit-module (parse-string (format nil text)))))))
+        (if (and e (or (search "class v" e) (search "unsupported" e))) (incf n)
+            (progn (format t "~&not refused: ~a~%  ~a~%" (format nil text) e) (setf ok nil)))))
+    (format t "~&refused: ~d of ~d~%" n cases))
   (format t "~&varith: ~:[FAIL~;all passed~]~%" ok)
   (uiop:quit (if ok 0 1)))

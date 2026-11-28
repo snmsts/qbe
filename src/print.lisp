@@ -27,6 +27,7 @@
      (case (con-flt c)
        (1 (format stream "s_~a" (fmt-c-float (con-value c))))
        (2 (format stream "d_~a" (fmt-c-float (con-value c))))
+       (3 (format stream "v_0x~x_0x~x" (ldb (byte 64 0) (con-value c)) (ldb (byte 64 64) (con-value c))))
        (t (format stream "~d" (con-value c)))))
     (:addr
      (when (member :ext (con-symtype c)) (write-string "extern " stream))
