@@ -78,6 +78,8 @@
     (:xdiv :i "div%k %0") (:xidiv :i "idiv%k %0")
     (:xumul :i "mul%k %0") (:xsmul :i "imul%k %0")
     (:xcmp :s "ucomiss %S0, %S1") (:xcmp :d "ucomisd %D0, %D1") (:xcmp :i "cmp%k %0, %1")
+    ;; not upstream (qbcl #41): the signaling compare
+    (:xscmp :s "comiss %S0, %S1") (:xscmp :d "comisd %D0, %D1")
     (:xtest :i "test%k %0, %1")))
 
 (defun cls-base* (cls) (if (member cls '(:w :l)) 0 1))

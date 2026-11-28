@@ -68,7 +68,7 @@
 (defparameter *amd64-memargs*
   (let ((h (make-hash-table)))
     (dolist (op '(:add :sub :mul :and :or :xor)) (setf (gethash op h) 2))
-    (dolist (op '(:neg :sar :shr :shl :swap :xidiv :xdiv :xumul :xsmul :xcmp :xtest))
+    (dolist (op '(:neg :sar :shr :shl :swap :xidiv :xdiv :xumul :xsmul :xcmp :xscmp :xtest))
       (setf (gethash op h) 1))
     h))
 (defun amd64-memargs (op) (gethash op *amd64-memargs* 0))

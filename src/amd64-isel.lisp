@@ -27,7 +27,16 @@
     (loop for op in il for c from 0 do (setf (gethash op h) (cons c :l)))
     (loop for op in fs for c from 10 do (setf (gethash op h) (cons c :s)))
     (loop for op in fd for c from 10 do (setf (gethash op h) (cons c :d)))
+    ;; not upstream (qbcl #41): the signaling compares, the codes of their
+    ;; quiet twins (cge cgt cle clt); SIGNALING-CMP-P tells them apart
+    (loop for (op . twin) in '((:scges . :cges) (:scgts . :cgts) (:scles . :cles) (:sclts . :clts)
+                               (:scged . :cged) (:scgtd . :cgtd) (:scled . :cled) (:scltd . :cltd))
+          do (setf (gethash op h) (gethash twin h)))
     h))
+
+(defun signaling-cmp-p (op)
+  "Is OP a signaling float compare (qbcl #41: comis, invalid on any NaN)?"
+  (and (member op '(:sclts :scles :scgts :scges :scltd :scled :scgtd :scged)) t))
 
 (defun iscmp (op)
   "If OP is a comparison return (values c k): c the combined CmpI/CmpF code
@@ -60,7 +69,8 @@
     :ceqw :cnew :csgew :csgtw :cslew :csltw :cugew :cugtw :culew :cultw
     :ceql :cnel :csgel :csgtl :cslel :csltl :cugel :cugtl :culel :cultl
     :ceqs :cges :cgts :cles :clts :cnes :cos :cuos
-    :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod))
+    :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod
+    :sclts :scles :scgts :scges :scltd :scled :scgtd :scged :xscmp))
 (defun op-zflag (op) (and (member op *zflag-ops*) t))
 (defun op-lflag (op)
   (or (isload-op op) (isstore-op op)
@@ -230,12 +240,13 @@ seladdr builds."
         ((con-p arg0) 1)
         (t 0)))
 
-(defun selcmp (a0 a1 k swap fn &optional ctx)
+(defun selcmp (a0 a1 k swap fn &optional ctx signaling)
   "Emit the xcmp for a comparison of A0,A1 at class K (amd64/isel.c selcmp).
 CTX, the compare's context mark (ins-ctx), goes on the xcmp: the ucomis is
 the instruction that can trap (not upstream, qbcl #31)."
   (when (= swap 1) (rotatef a0 a1))
-  (emit :xcmp k nil a1 a0)                    ; note: xcmp reverses the operands
+  ;; SIGNALING (qbcl #41): comis, not ucomis
+  (emit (if (and signaling (member k '(:s :d))) :xscmp :xcmp) k nil a1 a0) ; note: xcmp reverses the operands
   (let ((icmp (car *emitted*)))
     (setf (ins-ctx icmp) ctx)
     (when (con-p a0)
@@ -244,8 +255,8 @@ the instruction that can trap (not upstream, qbcl #31)."
         (emit :copy k tm a0 nil)
         (setf (ins-arg0 (car *emitted*))
               (fixarg (ins-arg0 (car *emitted*)) :copy k fn))))
-    (setf (ins-arg0 icmp) (fixarg (ins-arg0 icmp) :xcmp k fn))
-    (setf (ins-arg1 icmp) (fixarg (ins-arg1 icmp) :xcmp k fn))))
+    (setf (ins-arg0 icmp) (fixarg (ins-arg0 icmp) (ins-op icmp) k fn))
+    (setf (ins-arg1 icmp) (fixarg (ins-arg1 icmp) (ins-op icmp) k fn))))
 
 ;;; ------------------------------------------------ addressing-mode recognition
 ;;; amd64/isel.c seladdr/amatch/adisp/anumber/opn/refn/runmatch + util.c addcon.
@@ -706,7 +717,7 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
            (let* ((swap (cmpswap c (ins-arg0 i)))
                   (cc (if (= swap 1) (aref *cmpop-swap* c) c)))
              (emit (aref *flag-ops* cc) k to nil nil)
-             (selcmp (ins-arg0 i) (ins-arg1 i) kc swap fn (ins-ctx i))))))
+             (selcmp (ins-arg0 i) (ins-arg1 i) kc swap fn (ins-ctx i) (signaling-cmp-p op))))))
       ((member op '(:xselieq :xseline :xselisge :xselisgt :xselisle :xselislt
                     :xseliuge :xseliugt :xseliule :xseliult
                     :xselfeq :xselfge :xselfgt :xselfle :xselflt :xselfne
@@ -921,7 +932,7 @@ the and the flag setter right before FI: the and, else NIL."
                        (let* ((swap (cmpswap c (ins-arg0 fi)))
                               (cc (if (= swap 1) (aref *cmpop-swap* c) c)))
                          (when (= 1 (tmp-nuse tm))
-                           (selcmp (ins-arg0 fi) (ins-arg1 fi) kc swap fn (ins-ctx fi))
+                           (selcmp (ins-arg0 fi) (ins-arg1 fi) kc swap fn (ins-ctx fi) (signaling-cmp-p (ins-op fi)))
                            (setf (ins-op fi) :nop (ins-to fi) nil
                                  (ins-arg0 fi) nil (ins-arg1 fi) nil))
                          (setf (blk-jmp-type b) (aref *jf-jumps-vec* cc)))
@@ -947,7 +958,7 @@ the and the flag setter right before FI: the and, else NIL."
     (let* ((sel0 (aref vec i0))
            (r (ins-arg0 sel0)) (rt r)
            (fi (flagi (coerce (subseq vec 0 i0) 'list)))
-           (cr0 nil) (cr1 nil) (cctx nil) (gencmp nil) (gencpy nil) (swap 0) (kc :w) (c +cine+))
+           (cr0 nil) (cr1 nil) (cctx nil) (csig nil) (gencmp nil) (gencpy nil) (swap 0) (kc :w) (c +cine+))
       (cond
         ((or (null fi) (not (eq (ins-to fi) r)))
          (setf gencmp t cr0 r cr1 (getcon 0 fn)))
@@ -959,7 +970,8 @@ the and the flag setter right before FI: the and, else NIL."
                  (setf swap (cmpswap cc (ins-arg0 fi)))
                  (setf c (if (= swap 1) (aref *cmpop-swap* cc) cc) kc k2)
                  (when (= 1 (tmp-nuse rt))
-                   (setf gencmp t cr0 (ins-arg0 fi) cr1 (ins-arg1 fi) cctx (ins-ctx fi))
+                   (setf gencmp t cr0 (ins-arg0 fi) cr1 (ins-arg1 fi) cctx (ins-ctx fi)
+                         csig (signaling-cmp-p (ins-op fi)))
                    (setf (ins-op fi) :nop (ins-to fi) nil
                          (ins-arg0 fi) nil (ins-arg1 fi) nil))))))
         ((and (eq (ins-op fi) :and) (= 1 (tmp-nuse rt))
@@ -971,7 +983,7 @@ the and the flag setter right before FI: the and, else NIL."
       (loop for j from k downto (1+ i0) do
         (setf (ins-op (aref vec j)) (aref *xsel-ops* c))
         (sel (aref vec j) fn))
-      (when gencmp (selcmp cr0 cr1 kc swap fn cctx))
+      (when gencmp (selcmp cr0 cr1 kc swap fn cctx csig))
       (when gencpy (emit :copy :w nil r nil))
       i0)))
 

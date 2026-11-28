@@ -239,7 +239,8 @@
 ;;; would leave the mark nowhere definite, so it is refused.
 (defparameter *ctx-float-compares*
   '(:ceqs :cges :cgts :cles :clts :cnes :cos :cuos
-    :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod))
+    :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod
+    :sclts :scles :scgts :scges :scltd :scled :scgtd :scged))
 (defun ctx-op-p (op cls)
   (or (and (member op '(:add :sub :mul :div)) (member cls '(:s :d)))
       (member op *ctx-float-compares*)

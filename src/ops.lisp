@@ -17,6 +17,10 @@
     "ceql" "cnel" "csgel" "csgtl" "cslel" "csltl" "cugel" "cugtl" "culel" "cultl"
     "ceqs" "cges" "cgts" "cles" "clts" "cnes" "cos" "cuos"
     "ceqd" "cged" "cgtd" "cled" "cltd" "cned" "cod" "cuod"
+    ;; not upstream (qbcl #41, the user's decision 2026-11-28): signaling
+    ;; ordered compares (comis: invalid on any NaN), as SBCL's < > <= >=;
+    ;; QBE's own clt etc. stay quiet (ucomis)
+    "sclts" "scles" "scgts" "scges" "scltd" "scled" "scgtd" "scged"
     "storeb" "storeh" "storew" "storel" "stores" "stored"
     "loadsb" "loadub" "loadsh" "loaduh" "loadsw" "loaduw" "load"
     "extsb" "extub" "extsh" "extuh" "extsw" "extuw"
@@ -101,7 +105,7 @@ by an alias prints that alias."
 ;;; Result-less ops that printfn suffixes with the class char (ktoc[cls]).
 ;;; Of these only :arg occurs pre-isel; the rest are backend-generated.
 (defparameter *classchar-ops*
-  '(:arg :swap :xcmp :acmp :acmn :afcmp :xtest :xdiv :xidiv))
+  '(:arg :swap :xcmp :xscmp :acmp :acmn :afcmp :xtest :xdiv :xidiv))
 
 (defun classchar-op-p (op) (and (member op *classchar-ops*) t))
 
@@ -176,6 +180,16 @@ by an alias prints that alias."
     (:cned (:d :d :e :e) (:d :d :e :e) 1 0 0 1 0 0 0 0 0 0)
     (:cod (:d :d :e :e) (:d :d :e :e) 1 0 0 1 0 0 0 0 0 0)
     (:cuod (:d :d :e :e) (:d :d :e :e) 1 0 0 1 0 0 0 0 0 0)
+    ;; not upstream (qbcl #41): signaling compares, never folded (a NaN
+    ;; operand must still raise invalid at run time)
+    (:sclts (:s :s :e :e) (:s :s :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:scles (:s :s :e :e) (:s :s :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:scgts (:s :s :e :e) (:s :s :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:scges (:s :s :e :e) (:s :s :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:scltd (:d :d :e :e) (:d :d :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:scled (:d :d :e :e) (:d :d :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:scgtd (:d :d :e :e) (:d :d :e :e) 0 0 0 0 0 0 0 0 0 0)
+    (:scged (:d :d :e :e) (:d :d :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:storeb (:w :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:storeh (:w :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
     (:storew (:w :e :e :e) (:m :e :e :e) 0 0 0 0 0 0 0 0 0 1)
@@ -245,6 +259,8 @@ by an alias prints that alias."
     (:xsmul (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xdiv (:w :l :e :e) (:x :x :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xcmp (:w :l :s :d) (:w :l :s :d) 0 0 0 0 0 0 0 0 0 0)
+    ;; not upstream (qbcl #41): the signaling float compare (comiss / comisd)
+    (:xscmp (:e :e :s :d) (:e :e :s :d) 0 0 0 0 0 0 0 0 0 0)
     (:xtest (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:acmp (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:acmn (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
@@ -398,7 +414,8 @@ pre-isel.)")
   '(:ceqw :cnew :csgew :csgtw :cslew :csltw :cugew :cugtw :culew :cultw
     :ceql :cnel :csgel :csgtl :cslel :csltl :cugel :cugtl :culel :cultl
     :ceqs :cges :cgts :cles :clts :cnes :cos :cuos
-    :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod))
+    :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod
+    :sclts :scles :scgts :scges :scltd :scled :scgtd :scged))
 (defun iscmp-op (op) (and (member op *cmp-ops*) t))
 
 (defun def-width (op cls)

@@ -508,12 +508,12 @@ function again, or emitting its text after, sees what isel and rega made."
 
 ;;; cmp (omap "cmp%k %0, %1"): reg/reg -> 39 /r (reg=arg0, rm=arg1); an immediate
 ;;; operand -> 81|83 /7 ib/id over the register; a folded memory operand -> 39/3B.
-(defun enc-cmp (e i)
+(defun enc-cmp (e i &optional signaling)
   (let ((a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (ins-cls i)))
     (cond
       ((fcls-p cls)                                         ; ucomiss/ucomisd %0, %1
-       (enc-note-ctx e i a1 cls a0 cls)
-       (sse-op e (if (eq cls :d) #x66 nil) #x2e a1 a0 0))
+       (enc-note-ctx e i a1 cls a0 cls)                     ; (comiss/comisd: 0F 2F, qbcl #41)
+       (sse-op e (if (eq cls :d) #x66 nil) (if signaling #x2f #x2e) a1 a0 0))
       ((and (reg-p a0) (reg-p a1))      (rr e #x39 a0 a1 cls))
       ((and (con-bits-p a0) (reg-p a1)) (enc-alu-imm e 7 (con-rawbits a0) a1 cls))
       ((and (reg-p a0) (con-bits-p a1)) (enc-alu-imm e 7 (con-rawbits a1) a0 cls))
@@ -732,6 +732,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       ((eq op :mul) (enc-mul e i))
       ((eq op :neg) (enc-unary-digit e i #xF7 3))
       ((eq op :xcmp) (enc-cmp e i))
+      ((eq op :xscmp) (enc-cmp e i t))
       ((eq op :extsw) (enc-movslq e i))
       ((eq op :extuw) (rr e #x89 (ins-arg0 i) (ins-to i) :w))    ; movl zero-extends
       ((eq op :extsb) (enc-ext2 e i #x0f #xbe :byte t))          ; movsb%k

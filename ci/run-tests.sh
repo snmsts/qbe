@@ -71,6 +71,7 @@ case "$OS" in
     run amd64-msb
     run amd64-overflow
     run amd64-test-zero
+    run amd64-fcmp-signal
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`
