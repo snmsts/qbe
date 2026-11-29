@@ -606,6 +606,40 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
     (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
     (when dcon (emit :copy k dvr divisor nil))))
 
+;; not upstream (qbcl #41): a mul and an smulh / umulh of the same operands
+;; (in either order: both commute), both results used: one one-operand imul /
+;; mul, the low word from RAX, the high from RDX -- SBCL's
+;; SIGNED-MULTIPLY-LOW-HIGH (mov rax, x; imul y).  (OVERFLOW-JUMP-TESTS' mul +
+;; smulh, whose smulh dies, is not a pair: its smulh has no use.)
+(defun mulh-pair-p (i1 i2)
+  (flet ((hi-op (i) (member (ins-op i) '(:smulh :umulh))))
+    (let ((m (cond ((and (eq (ins-op i1) :mul) (hi-op i2)) i1)
+                   ((and (eq (ins-op i2) :mul) (hi-op i1)) i2)))
+          (h (if (hi-op i1) i1 i2)))
+      (and m (not (eq m h))
+           (member (ins-cls i1) '(:w :l)) (eq (ins-cls i1) (ins-cls i2))
+           (tmp-p (ins-to i1)) (tmp-p (ins-to i2))
+           (plusp (tmp-nuse (ins-to i1))) (plusp (tmp-nuse (ins-to i2)))
+           (or (and (same-ref-p (ins-arg0 m) (ins-arg0 h)) (same-ref-p (ins-arg1 m) (ins-arg1 h)))
+               (and (same-ref-p (ins-arg0 m) (ins-arg1 h)) (same-ref-p (ins-arg1 m) (ins-arg0 h))))
+           (not (eq (ins-to i1) (ins-arg0 i2)))
+           (not (eq (ins-to i1) (ins-arg1 i2)))))))
+
+(defun sel-mulh-pair (i1 i2 fn)
+  (let* ((m (if (eq (ins-op i1) :mul) i1 i2)) (h (if (eq m i1) i2 i1))
+         (k (ins-cls m))
+         (x (ins-arg0 h)) (y (ins-arg1 h))
+         (ycon (con-p y)) (yt (if ycon (newtmp "isel" k fn) y)))
+    ;; backwards: the copies out, the multiply, RAX loaded
+    (emit :copy k (ins-to h) (rg 3) nil)          ; RDX: the high word
+    (emit :copy k (ins-to m) (rg 1) nil)          ; RAX: the low word
+    ;; the multiply defines RDX (its `to`: the emitter and the encoder read
+    ;; only the operand), so no dummy definition of RDX is needed before it
+    (emit (if (eq (ins-op h) :smulh) :xsmul :xumul) k (rg 3) yt nil)
+    (emit :copy k (rg 1) x nil)
+    (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy k fn))
+    (when ycon (emit :copy k yt y nil))))
+
 ;; not upstream: a declared target op (target-ops.lisp).  Without pinned
 ;; operands it is selected as it is.  With :fixed-regs it is lowered to its
 ;; :lower op the way sel-divrem lowers div: the result is copied out of its
@@ -1205,6 +1239,11 @@ the and the flag setter right before FI: the and, else NIL."
                 ;; not upstream (qbcl #41): a div and a rem of the same operands
                 ((and (> k 0) (divrem-pair-p (aref vec (1- k)) i))
                  (sel-divrem-pair (aref vec (1- k)) i fn)
+                 (decf k 2))
+                ;; not upstream (qbcl #41): a mul and an smulh / umulh of the
+                ;; same operands
+                ((and (> k 0) (mulh-pair-p (aref vec (1- k)) i))
+                 (sel-mulh-pair (aref vec (1- k)) i fn)
                  (decf k 2))
                 (t (sel i fn) (decf k))))))
         (setf (blk-ins b) *emitted*)))))
