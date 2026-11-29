@@ -75,7 +75,10 @@
     (:exts :d "cvtss2sd %0, %=") (:truncd :s "cvtsd2ss %0, %=")
     (:stosi :i "cvttss2si%k %0, %=") (:dtosi :i "cvttsd2si%k %0, %=")
     (:swtof :a "cvtsi2%k %W0, %=") (:sltof :a "cvtsi2%k %L0, %=")
-    (:cast :i "movq %D0, %L=") (:cast :a "movq %L0, %D=")
+    ;; not upstream (qbcl #41, decision 247): a word cast to a single is movd,
+    ;; 32 bits, the lanes above it 0 (QBE's movq put the word's high half in
+    ;; lane 1: a sign-extended MAKE-SINGLE-FLOAT argument, run221)
+    (:cast :i "movq %D0, %L=") (:cast :s "movd %W0, %S=") (:cast :a "movq %L0, %D=")
     (:addr :i "lea%k %M0, %=") (:swap :i "xchg%k %0, %1")
     (:sign :l "cqto") (:sign :w "cltd")
     (:xdiv :i "div%k %0") (:xidiv :i "idiv%k %0")

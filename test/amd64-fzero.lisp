@@ -96,6 +96,17 @@ export function $sq(l %junk, l %pd, l %ps, l %out) {
   stored %x, %o3
   ret
 }
+# a word cast to a single: movd, the lanes above it 0 even when the word's
+# register holds it sign-extended (SBCL's MAKE-SINGLE-FLOAT of -2.0's bits)
+export function $castw(l %pw, l %out) {
+@s
+  %x =l loadsw %pw
+  %w =w copy %x
+  %f =s cast %w
+  %vf =v xorps %f, v_0_0
+  storev %vf, %out
+  ret
+}
 # a parallel move of doubles through a loop's phis (register copies and swaps)
 export function $moves(l %pa, l %pb, w %n, l %out) {
 @s
@@ -124,7 +135,7 @@ export function $moves(l %pa, l %pb, w %n, l %out) {
 #include <string.h>
 #include <math.h>
 extern void conv(void *, void *, void *), inplace(void *, void *, void *), moves(void *, void *, int, void *),
-  sq(void *, void *, void *, void *);
+  sq(void *, void *, void *, void *), castw(void *, void *);
 static long checks, fails;
 #define CHECK(name, ok) do { checks++; if (!(ok)) { if (fails++ < 10) printf(\"FAIL %s\\n\", name); } } while (0)
 static int zero(const unsigned char *p, int n) { for (int i = 0; i < n; i++) if (p[i]) return 0; return 1; }
@@ -159,6 +170,8 @@ int main(void) {
       CHECK(\"sqrtsd const\", !memcmp(out + 32, &h, 8) && zero(out + 40, 8));
       CHECK(\"sqrt source kept\", !memcmp(out + 48, &ds[k], 8));
     } }
+  { float m2 = -2.0f; int32_t b; memcpy(&b, &m2, 4); memset(out, 0xee, 128);
+    castw(&b, out); CHECK(\"castw\", !memcmp(out, &m2, 4) && zero(out + 4, 12)); }
   for (int n = 1; n <= 4; n++) {
     double a = 1.5, b = -3.25, w[2]; memset(out, 0xee, 128);
     moves(&a, &b, n, out);
@@ -227,6 +240,7 @@ int main(void) {
       (want "inplace" "shufps $252" 1)
       (want "sq" "sqrtsd" 2)
       (want "sq" "sqrtss" 1)
+      (want "castw" "movd %e" 1)
       (want "moves" "movsd %xmm" 0)         ; no register-to-register movsd
       (want "moves" "movapd %xmm" 1 #'>=)))
   (let ((pass 0) (bad '()))

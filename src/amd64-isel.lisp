@@ -1090,8 +1090,13 @@ the and the flag setter right before FI: the and, else NIL."
          (when (con-p (ins-arg1 fi)) (rotatef (ins-arg0 fi) (ins-arg1 fi))))
         (t (when (= 1 (tmp-nuse rt)) (setf gencpy t))))
       ;; each sel1 (from k down to i0+1) becomes an xsel<c>
+      ;; not upstream (qbcl #41, run221): only the sel1s become xsel<c>; an
+      ;; instruction between them (a keepalive gcroots put after a sel1's
+      ;; def: INTEGER-/-INTEGER) is selected as it is (it emits no code, so
+      ;; the flags stay); made an xsel it became a cmov of nothing
       (loop for j from k downto (1+ i0) do
-        (setf (ins-op (aref vec j)) (aref *xsel-ops* c))
+        (when (eq (ins-op (aref vec j)) :sel1)
+          (setf (ins-op (aref vec j)) (aref *xsel-ops* c)))
         (sel (aref vec j) fn))
       (when gencmp (selcmp cr0 cr1 kc swap fn cctx csig))
       (when gencpy (emit :copy :w nil r nil))

@@ -287,6 +287,10 @@ memory through xmm15."
          (enc-rm-mem e (rhw to) a0 0 (list #x0f #x10) :prefix pfx))
         ((and (mem-operand-p to) (reg-p a0))                       ; store
          (enc-rm-mem e (rhw a0) to 0 (list #x0f #x11) :prefix pfx))
+        ;; not upstream (qbcl #41, run221): memory (a pool constant, a slot)
+        ;; into a slot: through xmm15, as the text emitter (be-emit-copyins)
+        ((and (mem-operand-p to) (or (mem-operand-p a0) (con-p a0)))
+         (let ((x15 (rg (+ +xmm0+ 15)))) (enc-fcopy e x15 a0 cls) (enc-fcopy e to x15 cls)))
         (t (error "enc: TODO fcopy ~s <- ~s" to a0))))))
 
 ;;; ---- context marks (not upstream, qbcl #31; ir.lisp ins-ctx) --------------
@@ -449,7 +453,9 @@ function again, or emitting its text after, sees what isel and rega made."
    moves the full 64-bit union (%D0/%L=), so REX.W is always set even for w/s."
   (let ((cls (ins-cls i)) (to (ins-to i)) (a0 (ins-arg0 i)))
     (if (fcls-p cls)
-        (sse-rr e #x66 #x6e to a0 1)      ; movq gpr->xmm  (reg=xmm to, rm=gpr a0)
+        ;; movd for a single (qbcl #41: 32 bits, the lanes above it 0), movq
+        ;; gpr->xmm for a double  (reg=xmm to, rm=gpr a0)
+        (sse-rr e #x66 #x6e to a0 (if (eq cls :s) 0 1))
         (sse-rr e #x66 #x7e a0 to 1))))   ; movq xmm->gpr  (reg=xmm a0, rm=gpr to)
 
 ;;; group-1 ALU: op -> (values reg-opcode  imm-/digit  commutative)
