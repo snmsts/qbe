@@ -253,7 +253,7 @@ trade places)."
                (emit :copy cls tm a nil)
                (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy cls fn))))
             ((and (tmp-p a) (eq (tmp-cls a) cls)) (emiti ic))
-            (t (abi-unsupported (format nil "the operand of a cvt~a2si: ~s" (if (eq cls :d) "sd" "ss") a)))))))
+            (t (abi-unsupported (format nil "the ~a operand of a scalar float op: ~s" cls a)))))))
 
 (defmacro define-cvt2si (op name cls prefix)
   `(register-target-op ,op
@@ -271,3 +271,30 @@ trade places)."
 
 (define-cvt2si :cvtsd2si "cvtsd2si" :d #xf2)
 (define-cvt2si :cvtss2si "cvtss2si" :s #xf3)
+
+;;; `%y =d sqrtsd %x` / `%y =s sqrtss %x`: the square root, as SBCL's FSQRT
+;;; (x86-64/float.lisp: unless x is y, xorpd y, y first; sqrtsd y, x): the
+;;; lanes above the result stay 0 (decision 247; sqrtsd keeps its
+;;; destination's).  %x a float temp or a constant (loaded first).  May raise
+;;; invalid (a negative %x): `ctx N`, the operand reported as stock's (sqrt x).
+(defmacro define-sqrt (op name cls prefix)
+  `(register-target-op ,op
+     :il-name ,name :targets *amd64-targets*
+     :result ,cls :args '(,cls) :effect :pure :ctx :before
+     :isel (vec-cvt-isel ,cls)
+     :emit (lambda (i e)
+             (let ((to (ins-to i)) (a (ins-arg0 i)))
+               (unless (ref= to a)
+                 (es-out e "~C~a %~a, %~a~%" #\Tab ,(if (eq cls :d) "xorpd" "xorps")
+                         (regtoa (reg-id to) +slong+) (regtoa (reg-id to) +slong+)))
+               (es-out e "~C~a " #\Tab ,name)
+               (if (reg-p a) (es-out e "%~a" (regtoa (reg-id a) +slong+)) (emit-mem a e))
+               (es-out e ", %~a~%" (regtoa (reg-id to) +slong+))))
+     :encode (lambda (e i)
+               (let ((to (ins-to i)) (a (ins-arg0 i)))
+                 (unless (ref= to a) (sse-rr e ,(if (eq cls :d) #x66 nil) #x57 to to))
+                 (enc-note-ctx e i to ,cls a ,cls)
+                 (sse-op e ,prefix #x51 to a 0)))))
+
+(define-sqrt :sqrtsd "sqrtsd" :d #xf2)
+(define-sqrt :sqrtss "sqrtss" :s #xf3)

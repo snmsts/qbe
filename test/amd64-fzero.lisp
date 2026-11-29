@@ -72,6 +72,30 @@ export function $inplace(l %junk, l %pd, l %out) {
   storev %vt, %out
   ret
 }
+# sqrtsd / sqrtss (SBCL's FSQRT: xorp of the destination first unless it is
+# the source), the registers full of ones before
+export function $sq(l %junk, l %pd, l %ps, l %out) {
+@s
+  %j =v loadv %junk
+  %j2 =v addpd %j, %j
+  storev %j2, %junk
+  %x =d loadd %pd
+  %y =d sqrtsd %x
+  %f =s loads %ps
+  %g =s sqrtss %f
+  %h =d sqrtsd d_2
+  %vy =v xorpd %y, v_0_0
+  storev %vy, %out
+  %vg =v xorps %g, v_0_0
+  %o1 =l add %out, 16
+  storev %vg, %o1
+  %vh =v xorpd %h, v_0_0
+  %o2 =l add %out, 32
+  storev %vh, %o2
+  %o3 =l add %out, 48
+  stored %x, %o3
+  ret
+}
 # a parallel move of doubles through a loop's phis (register copies and swaps)
 export function $moves(l %pa, l %pb, w %n, l %out) {
 @s
@@ -98,7 +122,9 @@ export function $moves(l %pa, l %pb, w %n, l %out) {
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-extern void conv(void *, void *, void *), inplace(void *, void *, void *), moves(void *, void *, int, void *);
+#include <math.h>
+extern void conv(void *, void *, void *), inplace(void *, void *, void *), moves(void *, void *, int, void *),
+  sq(void *, void *, void *, void *);
 static long checks, fails;
 #define CHECK(name, ok) do { checks++; if (!(ok)) { if (fails++ < 10) printf(\"FAIL %s\\n\", name); } } while (0)
 static int zero(const unsigned char *p, int n) { for (int i = 0; i < n; i++) if (p[i]) return 0; return 1; }
@@ -123,6 +149,16 @@ int main(void) {
     float s = (float)(x + x), t = s * s;
     CHECK(\"inplace\", !memcmp(out, &t, 4) && zero(out + 4, 12));
   }
+  { double ds[] = {2.0, 0.25, 1e300, 0.0, 123.456}; float fs[] = {2.0f, 0.25f, 1e30f, 0.0f, 9.0f};
+    for (int k = 0; k < 5; k++) {
+      double y = sqrt(ds[k]), h = sqrt(2.0); float g = sqrtf(fs[k]);
+      memset(junk, 0x41, 16); memset(out, 0xee, 128);
+      sq(junk, &ds[k], &fs[k], out);
+      CHECK(\"sqrtsd\", !memcmp(out, &y, 8) && zero(out + 8, 8));
+      CHECK(\"sqrtss\", !memcmp(out + 16, &g, 4) && zero(out + 20, 12));
+      CHECK(\"sqrtsd const\", !memcmp(out + 32, &h, 8) && zero(out + 40, 8));
+      CHECK(\"sqrt source kept\", !memcmp(out + 48, &ds[k], 8));
+    } }
   for (int n = 1; n <= 4; n++) {
     double a = 1.5, b = -3.25, w[2]; memset(out, 0xee, 128);
     moves(&a, &b, n, out);
@@ -173,7 +209,7 @@ int main(void) {
     (ensure-directories-exist dir)
     (with-open-file (o s :direction :output :if-exists :supersede) (write-string asm o))
     (with-open-file (o c :direction :output :if-exists :supersede) (write-string *driver* o))
-    (uiop:run-program (list "cc" "-O1" (namestring s) (namestring c) "-o" (namestring exe))
+    (uiop:run-program (list "cc" "-O1" (namestring s) (namestring c) "-o" (namestring exe) "-lm")
                       :output t :error-output t)
     (multiple-value-bind (out err code)
         (uiop:run-program (list (namestring exe)) :output :string :error-output :string
@@ -189,6 +225,8 @@ int main(void) {
       (want "conv" "cvtsi2" 4)
       (want "conv" "xorp" 8 #'>=)           ; 4 before cvtsi2s*, 2 before cvts*2s*, 6 masks
       (want "inplace" "shufps $252" 1)
+      (want "sq" "sqrtsd" 2)
+      (want "sq" "sqrtss" 1)
       (want "moves" "movsd %xmm" 0)         ; no register-to-register movsd
       (want "moves" "movapd %xmm" 1 #'>=)))
   (let ((pass 0) (bad '()))
