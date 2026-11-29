@@ -81,6 +81,7 @@ case "$OS" in
     run amd64-ctz
     run amd64-mulpair
     run amd64-selsel
+    run amd64-udiv2
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`

@@ -1253,6 +1253,11 @@ the and the flag setter right before FI: the and, else NIL."
                 (t (sel i fn) (decf k))))))
         (setf (blk-ins b) *emitted*)))))
 
+(defvar *second-result-copied* nil
+  "Not upstream (qbcl #41): T while SEL-ASMVAL selects an op whose second
+result it copies out (target-op :second-result): the op's isel then marks no
+use of that register itself.")
+
 (defun sel-asmval (fn vec k)
   "VEC[K] is `%w =l asmval %v, 1`; VEC[K-1] must be the target op defining %v.
 Emit (backward) the copy out of RSI, then select the op; the op's isel must
@@ -1277,7 +1282,11 @@ have made an assembly-routine call whose mask says RSI is a result
             (error "qbe: ~a: its ~d values past the second are not right before it" (op-name (ins-op op)) nx))
           (setf (ins-xargs ic) (loop for j from j0 below (1- k) collect (ins-arg0 (aref vec j))))
           (emit :copy :l (ins-to i) (rg r2) nil)
-          (sel ic fn)
+          ;; the op's isel needs no use of R2 of its own after it (udiv2):
+          ;; this copy is one, and two copies out of one register in a run
+          ;; of register copies are one too many for rega's dopm (it moved
+          ;; the second-result temp off R2)
+          (let ((*second-result-copied* t)) (sel ic fn))
           (return-from sel-asmval (+ 2 nx)))))
     (emit :copy :l (ins-to i) (rg +rsi+) nil)
     (let ((mark *emitted*))

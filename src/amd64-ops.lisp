@@ -74,3 +74,34 @@
                   (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))))))
   :emit (lambda (i e) (declare (ignore i e)) (error "qbe: ctz reached the emitter (isel lowers it)"))
   :encode (lambda (e i) (declare (ignore e i)) (error "qbe: ctz reached the encoder (isel lowers it)")))
+
+;;; `%q =l udiv2 (%hi, %lo, %d)`, `%r =l asmval %q, 1`: the unsigned 128-bit
+;;; %hi:%lo divided by %d, the quotient and (the second result, RDX) the
+;;; remainder -- one `div` (qbcl #41: SBCL's BIGNUM-FLOOR, mov rdx, hi; mov
+;;; rax, lo; div divisor).  The quotient must fit a word (%hi < %d), as the
+;;; instruction needs (else #DE), and as SBCL's callers guarantee.  isel puts
+;;; %hi in RDX and %lo in RAX, divides with the isel-internal xdiv and copies
+;;; the quotient out of RAX.  RDX is used after the div: by asmval's copy of
+;;; the remainder, or, without one, by a use this isel marks (sel-divrem's
+;;; way of keeping RDX's load before the div).  asmval is an amd64_sbcl op, so
+;;; the remainder is there only.
+(define-target-op :udiv2
+  :il-name "udiv2" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
+  :result :l :args (:l :l :l) :list-args t :effect :writes-state :second-result 3
+  :isel (lambda (i fn)
+          (let* ((hi (ins-arg0 i)) (lo (ins-arg1 i)) (d (first (ins-xargs i)))
+                 (dt (if (and (tmp-p d) (not (rslot d))) d (newtmp "isel" :l fn))))
+            ;; backwards: the quotient out of RAX, RDX's use, the div, RAX and
+            ;; RDX loaded, the divisor's temp
+            (emit :copy :l (ins-to i) (rg +rax+) nil)
+            (unless *second-result-copied* (emit :copy :l nil (rg +rdx+) nil))
+            (emit :xdiv :l nil dt nil)
+            (emit :copy :l (rg +rax+) lo nil)
+            (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))
+            (emit :copy :l (rg +rdx+) hi nil)
+            (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))
+            (unless (eq dt d)
+              (emit :copy :l dt d nil)
+              (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn)))))
+  :emit (lambda (i e) (declare (ignore i e)) (error "qbe: udiv2 reached the emitter (isel lowers it)"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "qbe: udiv2 reached the encoder (isel lowers it)")))
