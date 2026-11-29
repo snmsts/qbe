@@ -56,7 +56,10 @@
 (defparameter *xsel-ops*
   #(:xselieq :xseline :xselisge :xselisgt :xselisle :xselislt
     :xseliuge :xseliugt :xseliule :xseliult
-    :xselfeq :xselfge :xselfgt :xselfle :xselflt :xselfne :xselfo :xselfuo))
+    :xselfeq :xselfge :xselfgt :xselfle :xselflt :xselfne :xselfo :xselfuo
+    ;; not upstream (qbcl #41): 18, a signed overflow (cmovo / cmovno), a
+    ;; sel0 on OVERFLOW-TESTS' shape (selsel); *cc-suffix* 18 is "o" / "no"
+    :xselio))
 
 ;; cmptab[c][1] — comparison code when the two operands are swapped.
 (defparameter *cmpop-swap*
@@ -764,7 +767,7 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
       ((member op '(:xselieq :xseline :xselisge :xselisgt :xselisle :xselislt
                     :xseliuge :xseliugt :xseliule :xseliult
                     :xselfeq :xselfge :xselfgt :xselfle :xselflt :xselfne
-                    :xselfo :xselfuo))
+                    :xselfo :xselfuo :xselio))
        (sel-emit i fn))
       ((member op '(:sel0 :sel1)) (abi-unsupported "stray sel"))
       ((isload-op op) (sel-load i fn))
@@ -806,7 +809,13 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
 (defun overflow-jump-tests (b r)
   "If B's jnz on R tests the overflow of the add / sub / neg / mul before it
 (the shapes above), (IOP . IO): that op and the csltl / cnel / cultl, else NIL."
-  (let ((ins (blk-ins b)))
+  (overflow-tests (blk-ins b) r))
+
+(defun overflow-tests (ins r)
+  "OVERFLOW-JUMP-TESTS on the instruction list INS (its last ones) and R, the
+test's result: (IOP . IO), else NIL.  Not upstream (qbcl #41): selsel reads
+a sel0's condition with it too."
+  (progn
     (flet ((args-are (i p q)
              (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
                  (and (same-ref-p (ins-arg0 i) q) (same-ref-p (ins-arg1 i) p))))
@@ -1001,8 +1010,32 @@ the and the flag setter right before FI: the and, else NIL."
     (let* ((sel0 (aref vec i0))
            (r (ins-arg0 sel0)) (rt r)
            (fi (flagi (coerce (subseq vec 0 i0) 'list)))
-           (cr0 nil) (cr1 nil) (cctx nil) (csig nil) (gencmp nil) (gencpy nil) (swap 0) (kc :w) (c +cine+))
+           (cr0 nil) (cr1 nil) (cctx nil) (csig nil) (gencmp nil) (gencpy nil) (swap 0) (kc :w) (c +cine+)
+           ;; not upstream (qbcl #41): a signed overflow test of an add (the
+           ;; doubling of MOVE-FROM-FIXNUM+1, OVERFLOW-TESTS' shapes) as the
+           ;; condition, the add's result used besides: cmovo / cmovno on
+           ;; the add's own flags, as SBCL's MOVE-FROM-FIXNUM+1 (shl;
+           ;; cmovo).  The csltl goes (its xors and and then die), the add
+           ;; stays (it has another use); nothing between the add and the cmovs
+           ;; touches the flags (moves and reloads only, as for SELJMP's jo).
+           ;; the shape read past moves that leave the flags alone (qbcl's
+           ;; mkobj of the doubled word sits between the add and its xor)
+           (ovf (let ((tests (and (= 1 (tmp-nuse rt)) fi (eq (ins-to fi) r)
+                                  (overflow-tests (remove-if (lambda (i) (member (ins-op i) '(:mkobj :copy :nop)))
+                                                             (coerce (subseq vec 0 i0) 'list))
+                                                  r))))
+                  ;; the add's result has a use besides the test's xor (a sel1,
+                  ;; or a mkobj of it before the branch): the add stays
+                  (and tests (eq (ins-op (car tests)) :add) (eq (ins-op (cdr tests)) :csltl)
+                       (> (tmp-nuse (ins-to (car tests))) 1)
+                       tests))))
       (cond
+        (ovf
+         (let ((io (cdr ovf)))
+           (chuse (ins-arg0 io) -1)
+           (chuse (ins-arg1 io) -1)
+           (setf (ins-op io) :nop (ins-to io) nil (ins-arg0 io) nil (ins-arg1 io) nil)
+           (setf c 18)))
         ((or (null fi) (not (eq (ins-to fi) r)))
          (setf gencmp t cr0 r cr1 (getcon 0 fn)))
         ((iscmp (ins-op fi))

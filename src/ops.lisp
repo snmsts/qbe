@@ -379,7 +379,9 @@ by an alias prints that alias."
     (:xselflt  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xselfne  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
     (:xselfo   (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
-    (:xselfuo  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0))
+    (:xselfuo  (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0)
+    ;; not upstream (qbcl #41): on a signed overflow (amd64-isel selsel)
+    (:xselio   (:w :l :e :e) (:w :l :e :e) 0 0 0 0 0 0 0 0 0 0))
   "ops.h optab rows.  (Remaining isel-internal ops are omitted; not needed
 pre-isel.)")
 
