@@ -237,10 +237,25 @@ Not upstream: also a declared target op whose :effect is :reads-state or
               (when (/= (tmp-gcmbid tm) -1) (push (copy-ins i) vins))
               (setf (ins-op i) :nop (ins-cls i) :w (ins-to i) nil
                     (ins-arg0 i) nil (ins-arg1 i) nil))))))
-    ;; addgcmins: append each moved copy to the end of its target block
+    ;; addgcmins: append each moved copy to the end of its target block --
+    ;; before a final `call lisp tail` (gcm-add-ins), not upstream
     (dolist (i (nreverse vins))
-      (let ((b (aref (fn-rpo fn) (tmp-gcmbid (ins-to i)))))
-        (setf (blk-ins b) (nconc (blk-ins b) (list i)))))))
+      (gcm-add-ins (aref (fn-rpo fn) (tmp-gcmbid (ins-to i))) i))))
+
+(defun gcm-add-ins (b i)
+  "Not upstream (qbcl #41): add I at the end of block B, as qbe's addgcmins
+does, but before B's final `call lisp tail` and its arguments (amd64_sbcl):
+the call must stay last, before the ret of its result.  gcmmove appended an
+instruction moved late into such a block after the call (run230: a sign
+digit's sar), so the block no longer ended in the call, sink's own check of
+it then missed, and the dead inner sink copies it adds stayed after the call
+-- the abi refused the function."
+  (let ((pos (lisp-tail-group-start (blk-ins b))))
+    (setf (blk-ins b)
+          (if pos
+              (let ((lst (blk-ins b)))
+                (append (subseq lst 0 pos) (list i) (nthcdr pos lst)))
+              (nconc (blk-ins b) (list i))))))
 
 (defun igroup (vec idx)
   "Index range [i0,i1) of the instruction group at VEC[idx] (util.c igroup)."
@@ -340,18 +355,11 @@ Not upstream: also a declared target op whose :effect is :reads-state or
       (setf (blk-jmp-arg b) (sinkref fn b (blk-jmp-arg b))))
     ;; addgcmins: distribute the emitted copies to their target blocks, in the
     ;; same order qbe's addgcmins walks its emit buffer (= push order here)
+    ;; not after a `call lisp tail`: it must stay last, before the ret of its
+    ;; result (amd64_sbcl abi).  A dead inner sink copy landed there and the
+    ;; abi refused the function (qbcl P3, one fell-back component)
     (dolist (i *sink-emit*)
-      (let* ((tb (aref (fn-rpo fn) (tmp-gcmbid (ins-to i))))
-             (pos (lisp-tail-group-start (blk-ins tb))))
-        (setf (blk-ins tb)
-              (if pos
-                  ;; not after a `call lisp tail`: it must stay last, before
-                  ;; the ret of its result (amd64_sbcl abi).  A dead inner
-                  ;; sink copy landed there and the abi refused the function
-                  ;; (qbcl P3, one fell-back component)
-                  (let ((lst (blk-ins tb)))
-                    (append (subseq lst 0 pos) (list i) (nthcdr pos lst)))
-                  (nconc (blk-ins tb) (list i))))))))
+      (gcm-add-ins (aref (fn-rpo fn) (tmp-gcmbid (ins-to i))) i))))
 
 (defun lisp-tail-group-start (ins)
   "If the instruction list INS ends in `call ... lisp tail` (amd64_sbcl), the
