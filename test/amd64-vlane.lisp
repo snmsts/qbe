@@ -25,6 +25,16 @@ export function $mkcd(l %re, l %im, l %out) {
   storev %c, %out
   ret
 }
+# an integer simd-pack from two words (qbcl decision 276): movq, movq,
+# punpcklqdq
+export function $mkpk(l %lo, l %hi, l %out) {
+@s
+  %a =d cast %lo
+  %b =d cast %hi
+  %c =v punpcklqdq %a, %b
+  storev %c, %out
+  ret
+}
 # its real = 0 case: xorpd r r; unpcklpd r imag
 export function $mkcd0(l %im, l %out) {
 @s
@@ -146,6 +156,7 @@ export function $second(l %pa, l %pb, l %out) {
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+extern void mkpk(uint64_t, uint64_t, void *);
 extern void mkcd(void *, void *, void *), mkcd0(void *, void *), mkcdup(void *, void *),
   mkcdcall(void *, void *, void *), partd(void *, void *), mkcs(void *, void *, void *),
   parts(void *, void *), swaps(void *, void *), second(void *, void *, void *), mkcdk(void *, void *);
@@ -169,6 +180,8 @@ int main(void) {
   unsigned char *a = buf[0] + 1, *b = buf[1] + 3, *o = buf[2] + 5;
   fill(a, 64, 1); fill(b, 64, 2);
   memset(o, 0xee, 64); mkcd(a, b, o); CHECK(\"mkcd\", is(o, a, 8) && is(o + 8, b, 8));
+  { uint64_t lo = 0xdeadbeefcafebabeull, hi = 0x0123456789abcdefull;
+    memset(o, 0xee, 64); mkpk(lo, hi, o); CHECK(\"mkpk\", is(o, &lo, 8) && is(o + 8, &hi, 8)); }
   memset(o, 0xee, 64); mkcd0(b, o); CHECK(\"mkcd0\", zero(o, 8) && is(o + 8, b, 8));
   memset(o, 0xee, 64); mkcdup(a, o); CHECK(\"mkcdup\", is(o, a, 8) && is(o + 8, a, 8));
   memset(o, 0xee, 64); mkcdcall(a, b, o); CHECK(\"mkcdcall\", is(o, a, 8) && is(o + 8, b, 8));
@@ -247,6 +260,8 @@ int main(void) {
                  (format t "~&~a: ~d of ~s, want ~a ~d:~%~a" name got what test n (fn-body asm name))
                  (setf ok nil)))))
       (want "mkcd" "unpcklpd" 1)
+      (want "mkpk" "punpcklqdq" 1)
+      (want "mkpk" "movq" 2)
       (want "mkcd0" "xorpd" 1)
       (want "mkcdup" "unpcklpd" 1)
       (want "partd" "unpckhpd" 2)

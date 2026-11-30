@@ -203,6 +203,9 @@ trade places)."
 (define-vec-op :unpcklpd "unpcklpd" :bin #x66 #x14)
 (define-vec-op :unpckhpd "unpckhpd" :bin #x66 #x15)
 (define-vec-op :unpcklps "unpcklps" :bin nil #x14)
+;;; qbcl #41 (decision 276): an integer simd-pack from two words (SBCL's
+;;; %MAKE-SIMD-PACK-UB64: movq dst lo; movq tmp hi; punpcklqdq dst tmp)
+(define-vec-op :punpcklqdq "punpcklqdq" :bin #x66 #x6c)
 (define-vec-op :shufpd "shufpd" :shuf #x66 #xc6)
 (define-vec-op :shufps "shufps" :shuf nil #xc6)
 (define-vec-op :movq "movq" :un #xf3 #x7e)
