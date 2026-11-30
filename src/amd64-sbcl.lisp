@@ -545,19 +545,22 @@ Returns (values vec setvals setcount setregs retasm); setvals is
     (dolist (p pending)                 ; insert right after the defining call
       (let ((pos (position-if (lambda (c) (and (eq (ins-op c) :call)
                                                (member (ins-arg1 c) '(:lisp :lisp-mv :lisp-push :lisp-push-mv :lisp-unboxed
-                                                                      :lisp-fixed :lisp-fixed-unboxed))
+                                                                      :lisp-fixed :lisp-fixed-mv :lisp-fixed-unboxed))
                                                (ins-to c) (eq (ins-to c) (ins-arg0 p))))
                               out)))
         (unless pos (lisp-unsupported "lispval/lispcount/lispmvstart not naming a Lisp call in its block"))
-        (when (and (eq (ins-arg1 (nth pos out)) :lisp-fixed) (not (eq (ins-op p) :lispval)))
-          (lisp-unsupported "lispcount/lispmvstart of a fixed-args call"))
         (when (member (ins-arg1 (nth pos out)) '(:lisp-unboxed :lisp-fixed-unboxed))
           (unless (eq (ins-op p) :lispval)
             (lisp-unsupported "lispcount/lispmvstart of an unboxed call"))
           (setf (ins-op p) :lispfixval))
         (when (eq (ins-op p) :lispmvstart)
           (let ((c (nth pos out)))
-            (setf (ins-arg1 c) (if (member (ins-arg1 c) '(:lisp-push :lisp-push-mv)) :lisp-push-mv :lisp-mv))))
+            ;; qbcl #41: a fixed-args call receives unknown values the same
+            ;; way (its arguments differ, not its return): :lisp-fixed-mv
+            (setf (ins-arg1 c) (case (ins-arg1 c)
+                                 ((:lisp-push :lisp-push-mv) :lisp-push-mv)
+                                 ((:lisp-fixed :lisp-fixed-mv) :lisp-fixed-mv)
+                                 (t :lisp-mv)))))
         (setf out (append (subseq out 0 (1+ pos)) (list p) (subseq out (1+ pos))))))
     (values (coerce out 'vector) setvals setcount (nreverse setregs) retasm)))
 
@@ -587,6 +590,7 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
     (emit :call :l nil (ins-arg0 call)
           (make-call-ref (logior (lisp-mask :nreg 0 :newfp t)
                                  (lisp-fixed-args-mask regs)
+                                 (if (eq (ins-arg1 call) :lisp-fixed-mv) (ash 1 +lisp-mvrecv-bit+) 0)
                                  (if unboxed (ash 1 +lisp-unboxed-bit+) 0))))
     (setf (ins-ctx (first *emitted*)) (ins-ctx call))
     (loop for (cls . v) in (reverse vals) for reg in (reverse regs)
@@ -605,7 +609,7 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
      r11 = %nf ; rdi/rsi/rdx = args ; rcx = 2n ; rax = env
      call                           ; emit: movq %r11, %rbp before callq
      %to = copy rdi"
-  (when (member (ins-arg1 call) '(:lisp-fixed :lisp-fixed-unboxed))
+  (when (member (ins-arg1 call) '(:lisp-fixed :lisp-fixed-mv :lisp-fixed-unboxed))
     (return-from sel-call-lisp (sel-call-lisp-fixed fn args call)))
   (let ((vals '()) (env nil))
     (dolist (i args)

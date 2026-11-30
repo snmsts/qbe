@@ -404,7 +404,7 @@ emitter and encoder do not implement gaps (target-segment-gaps); an
              (target-name *target*) (fn-name fn)))))
 
 (defparameter *lisp-call-marks* '(:lisp :lisp-tail :lisp-mv :lisp-push :lisp-push-mv :lisp-unboxed
-                             :lisp-fixed :lisp-fixed-tail :lisp-fixed-unboxed)
+                             :lisp-fixed :lisp-fixed-mv :lisp-fixed-tail :lisp-fixed-unboxed)
   "The arg1 marks of an unlowered `call lisp` (parse.lisp; lowered in amd64-sbcl.lisp).")
 
 (defun lisp-conv-check (fn)
