@@ -4,7 +4,8 @@
 ;;;;
 ;;;; Not upstream QBE.  `shrd (%lo, %hi, N)` (a constant N: shrd, or shld when
 ;;;; the result lands in %hi's register: shrdk's constant %hi does),
-;;;; `rotr %x, %n` (ror, by an immediate
+;;;; `popcnt %x` (popcnt; the result register cleared first when it is not
+;;;; %x's, as SBCL), `rotr %x, %n` (ror, by an immediate
 ;;;; or CL), `bswap %x`.  On amd64_sysv, ordinary C functions, checked natively
 ;;;; against C's shifts and __builtin_bswap64, one instruction each where
 ;;;; stock has one, the encoder against `as`.
@@ -59,6 +60,18 @@ export function l $bswap(l %x) {
   %r =l bswap %x
   ret %r
 }
+export function l $popc(l %x) {
+@s
+  %r =l popcnt %x
+  ret %r
+}
+# %x live after: the result in another register (xor first, as SBCL)
+export function l $popc2(l %x) {
+@s
+  %r =l popcnt %x
+  %s =l add %r, %x
+  ret %s
+}
 export function l $bswapk() {
 @s
   %r =l bswap 81985529216486895
@@ -70,7 +83,7 @@ export function l $bswapk() {
 #include <stdio.h>
 #include <stdint.h>
 typedef uint64_t u;
-extern u shrddead(u,u), shrd7(u,u), shrd63(u,u), shrdhi(u,u), shrdk(u), rotr9(u), rotrv(u,u), bswap(u), bswapk(void);
+extern u popc(u), popc2(u), shrddead(u,u), shrd7(u,u), shrd63(u,u), shrdhi(u,u), shrdk(u), rotr9(u), rotrv(u,u), bswap(u), bswapk(void);
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) printf(\"FAIL %s %lx %lx\\n\", name, (u)(got), (u)(want)); } } while (0)
 static u sr(u lo, u hi, int n) { return (lo >> n) | (hi << (64 - n)); }
@@ -89,6 +102,8 @@ int main(void) {
     CHECK(\"shrdk\", shrdk(vs[i]), sr(vs[i], 81985529216486895ull, 20));
     CHECK(\"rotr9\", rotr9(vs[i]), ror(vs[i], 9));
     CHECK(\"bswap\", bswap(vs[i]), __builtin_bswap64(vs[i]));
+    CHECK(\"popc\", popc(vs[i]), (u)__builtin_popcountll(vs[i]));
+    CHECK(\"popc2\", popc2(vs[i]), (u)__builtin_popcountll(vs[i]) + vs[i]);
   }
   CHECK(\"bswapk\", bswapk(), __builtin_bswap64(81985529216486895ull));
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
@@ -148,7 +163,7 @@ int main(void) {
     (flet ((n (ins name) (count-of ins (fn-body asm name))))
       (loop for (name . ins) in '(("shrd7" "shrdq" "shldq") ("shrd63" "shrdq" "shldq") ("shrdhi" "shrdq" "shldq")
                                   ("shrdk" "shrdq" "shldq") ("rotr9" "rorq") ("rotrv" "rorq")
-                                  ("bswap" "bswapq") ("bswapk" "bswapq"))
+                                  ("bswap" "bswapq") ("bswapk" "bswapq") ("popc" "popcntq") ("popc2" "popcntq"))
             do (unless (= 1 (loop for x in ins sum (n x name)))
                  (format t "~&~a: not one of ~{~a~^ / ~}:~%~a" name ins (fn-body asm name))
                  (setf ok nil)))

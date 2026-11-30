@@ -268,3 +268,32 @@ INPUTS, whose copies into them come before it and define them)."
           (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn)))
   :emit (lambda (i e) (declare (ignore i e)) (error "qbe: cpuid reached the emitter (isel lowers it)"))
   :encode (lambda (e i) (declare (ignore e i)) (error "qbe: cpuid reached the encoder (isel lowers it)")))
+
+;;; `%n =l popcnt %x`: the number of set bits of %x -- popcnt (qbcl #41: SBCL's
+;;; logcount VOPs, assembly/x86-64/arith.lisp, which test the CPU's popcnt bit
+;;; first and call the LOGCOUNT routine without it).  Stock clears the result
+;;; register first (xor) when it is not %x's: some CPUs take popcnt's
+;;; destination for an input.  isel puts a constant %x in a temp.  Pure.
+(define-target-op :popcnt
+  :il-name "popcnt" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
+  :result :l :args (:l) :effect :pure
+  :isel (lambda (i fn)
+          (let ((a (ins-arg0 i)))
+            (if (and (tmp-p a) (not (rslot a)))
+                (sel-emit i fn)
+                (let ((tm (newtmp "isel" :l fn)))
+                  (emit :popcnt :l (ins-to i) tm nil)
+                  (emit :copy :l tm a nil)
+                  (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))))))
+  :emit (lambda (i e)
+          (let ((to (ins-to i)) (a (ins-arg0 i)) (s (es-stream e)))
+            (unless (ref= to a)
+              (format s "~Cxorl %~a, %~a~%" #\Tab (regtoa (reg-id to) +sword+) (regtoa (reg-id to) +sword+)))
+            (format s "~Cpopcntq %~a, %~a~%" #\Tab (regtoa (reg-id a) +slong+) (regtoa (reg-id to) +slong+))))
+  :encode (lambda (e i)
+            (let ((to (ins-to i)) (a (ins-arg0 i)))
+              (unless (ref= to a)
+                (let ((dr (rhw to)))
+                  (maybe-rex e 0 (ash dr -3) 0 (ash dr -3))
+                  (e8 e #x31) (e8 e (modrm 3 dr dr))))
+              (sse-op e #xf3 #xb8 to a 1))))
