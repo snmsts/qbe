@@ -194,3 +194,77 @@
                 (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))))))
   :emit (lambda (i e) (declare (ignore i e)) (error "qbe: shrd reached the emitter (isel lowers it)"))
   :encode (lambda (e i) (declare (ignore e i)) (error "qbe: shrd reached the encoder (isel lowers it)")))
+
+;;; `xregdef` (isel-internal, qbcl #41): writes its result register and emits
+;;; nothing.  An instruction that writes hard registers it does not read
+;;; (cpuid's EBX, EDX) is preceded by one per register and followed by a copy
+;;; out of each (or a use): rega then holds the register busy from the
+;;; xregdef to the copy out, so no value is kept in it across the
+;;; instruction.  (rega counts the registers of an operand as no use, and a
+;;; write as a definition only through an instruction's result.  After the
+;;; instruction instead, they let a parameter that arrived in RDX stay there
+;;; across cpuid.)
+(define-target-op :xregdef
+  :il-name "xregdef" :targets ("amd64_sbcl") :result :l :args () :effect :writes-state
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i) (declare (ignore e i))))
+
+(define-target-op :xcpuid
+  :il-name "xcpuid" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
+  :emit "cpuid"
+  :encode (lambda (e i) (declare (ignore i)) (e8 e #x0F) (e8 e #xA2)))
+
+(define-target-op :xcpuidtsc
+  :il-name "xcpuidtsc" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
+  :emit (lambda (i e) (declare (ignore i)) (es-out e "~Ccpuid~%~Crdtsc~%" #\Tab #\Tab))
+  :encode (lambda (e i) (declare (ignore i)) (e8 e #x0F) (e8 e #xA2) (e8 e #x0F) (e8 e #x31)))
+
+(defun sel-regs-written (outs inputs)
+  "Emit (backwards: call it right after emitting the instruction) an xregdef
+of each register of OUTS the instruction writes but does not read (not in
+INPUTS, whose copies into them come before it and define them)."
+  (dolist (r outs) (unless (member r inputs) (emit :xregdef :l (rg r) nil nil))))
+
+;;; `%lo =l rdtsc`, `%hi =l asmval %lo, 1`: the time-stamp counter, after a
+;;; cpuid with leaf 0 (qbcl #41: SBCL's %READ-CYCLE-COUNTER, x86-64/system.lisp:
+;;; xor eax, eax; cpuid; rdtsc; the low half from RAX, the high from RDX).
+;;; RBX and RCX are written too (cpuid).  amd64_sbcl only.
+(define-target-op :rdtsc
+  :il-name "rdtsc" :targets ("amd64_sbcl") :result :l :args () :effect :writes-state
+  :second-result 3
+  :isel (lambda (i fn)
+          ;; backwards: the copies out (asmval's of RDX, sel-asmval's), uses
+          ;; of the other written registers, the instruction, the xregdefs
+          ;; of the written ones it does not read, RAX's 0
+          (emit :copy :l (ins-to i) (rg +rax+) nil)
+          (unless *second-result-copied* (emit :copy :l nil (rg +rdx+) nil))
+          (emit :copy :l nil (rg +rbx+) nil)
+          (emit :copy :l nil (rg +rcx+) nil)
+          (emit :xcpuidtsc :l nil nil nil)
+          (sel-regs-written (list +rax+ +rbx+ +rcx+ +rdx+) (list +rax+))
+          (emit :copy :l (rg +rax+) (getcon 0 fn) nil))
+  :emit (lambda (i e) (declare (ignore i e)) (error "qbe: rdtsc reached the emitter (isel lowers it)"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "qbe: rdtsc reached the encoder (isel lowers it)")))
+
+;;; `%a =l cpuid (%f, %s)`, `%b / %c / %d =l asmval %a, 1 / 2 / 3`: cpuid with
+;;; leaf %f, subleaf %s; EAX's result, then EBX's, ECX's, EDX's (qbcl #41:
+;;; SBCL's %CPU-IDENTIFICATION, x86-64/system.lisp: mov eax, f; mov ecx, s;
+;;; cpuid).  amd64_sbcl only.
+(define-target-op :cpuid
+  :il-name "cpuid" :targets ("amd64_sbcl") :result :l :args (:l :l) :list-args t :effect :writes-state
+  :second-result (10 2 3)
+  :isel (lambda (i fn)
+          ;; backwards: the copy out of RAX, uses of the written registers
+          ;; asmval copies not (sel-asmval's copies come after), cpuid, the
+          ;; xregdefs of EBX and EDX, the inputs
+          (emit :copy :l (ins-to i) (rg +rax+) nil)
+          (dolist (r (list +rbx+ +rcx+ +rdx+))
+            (unless (member r *second-result-copied*) (emit :copy :l nil (rg r) nil)))
+          (emit :xcpuid :l nil nil nil)
+          (sel-regs-written (list +rax+ +rbx+ +rcx+ +rdx+) (list +rax+ +rcx+))
+          (emit :copy :l (rg +rcx+) (ins-arg1 i) nil)
+          (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))
+          (emit :copy :l (rg +rax+) (ins-arg0 i) nil)
+          (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn)))
+  :emit (lambda (i e) (declare (ignore i e)) (error "qbe: cpuid reached the emitter (isel lowers it)"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "qbe: cpuid reached the encoder (isel lowers it)")))

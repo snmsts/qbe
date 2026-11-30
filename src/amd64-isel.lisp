@@ -1254,40 +1254,58 @@ the and the flag setter right before FI: the and, else NIL."
         (setf (blk-ins b) *emitted*)))))
 
 (defvar *second-result-copied* nil
-  "Not upstream (qbcl #41): T while SEL-ASMVAL selects an op whose second
-result it copies out (target-op :second-result): the op's isel then marks no
-use of that register itself.")
+  "Not upstream (qbcl #41): while SEL-ASMVAL selects an op whose second
+results it copies out (target-op :second-result), the registers it copies
+out of: the op's isel then marks no use of those itself.")
 
 (defun sel-asmval (fn vec k)
-  "VEC[K] is `%w =l asmval %v, 1`; VEC[K-1] must be the target op defining %v.
-Emit (backward) the copy out of RSI, then select the op; the op's isel must
-have made an assembly-routine call whose mask says RSI is a result
-(asmcall-rsi-p), which is checked."
-  (let* ((i (aref vec k)) (op (and (> k 0) (aref vec (1- k)))))
-    (unless (and (con-p (ins-arg1 i)) (eql (con-value (ins-arg1 i)) 1))
-      (error "qbe: asmval index other than 1 (only RSI is a second result)"))
+  "VEC[K] is `%w =l asmval %v, N`; VEC[K-1] must be the target op defining %v
+(or, for an op declaring several second results, the asmvals of %v right
+after it, VEC[K] the last).  Emit (backward) the copies out, then select the
+op.  Without a declared second result: N is 1, the copy out of RSI, and the
+op's isel must have made an assembly-routine call whose mask says RSI is a
+result (asmcall-rsi-p), which is checked.  Returns how many instructions of
+VEC it took."
+  (let* ((i (aref vec k))
+         (j (let ((j (1- k)))
+              (loop while (and (>= j 0) (eq (ins-op (aref vec j)) :asmval)
+                               (eq (ins-arg0 (aref vec j)) (ins-arg0 i)))
+                    do (decf j))
+              j))
+         (vals (loop for x from (1+ j) to k collect (aref vec x)))
+         (op (and (>= j 0) (aref vec j))))
     (unless (and op (target-op (ins-op op)) (tmp-p (ins-arg0 i))
                  (eq (ins-to op) (ins-arg0 i)))
       (error "qbe: asmval not right after the target op that defines ~a"
              (if (tmp-p (ins-arg0 i)) (tmp-name (ins-arg0 i)) (ins-arg0 i))))
     ;; not upstream (qbcl #37): an op that declares a second-result
     ;; register (cmpxchg16b's RDX) leaves it there; its isel keeps that
-    ;; register busy from before the op to here (it puts a value in it first)
-    (let ((r2 (target-op-second-result (target-op (ins-op op)))))
+    ;; register busy from before the op to here (it puts a value in it first).
+    ;; qbcl #41: a list of registers, the values 1, 2, ... (cpuid's)
+    (let* ((r2 (target-op-second-result (target-op (ins-op op))))
+           (regs (if (listp r2) r2 (list r2))))
+      (dolist (a vals)
+        (let ((n (ins-arg1 a)))
+          (unless (and (con-p n) (<= 1 (con-value n) (if r2 (length regs) 1)))
+            (error "qbe: asmval index ~a out of range for ~a" n (op-name (ins-op op))))))
       (when r2
         ;; the op's values past the second ride in the `xarg`s before it,
         ;; as the loop of sel collects them for a list op
-        (let* ((nx (target-op-nxargs (ins-op op))) (j0 (- k 1 nx)) (ic (copy-ins op)))
-          (unless (and (>= j0 0) (loop for j from j0 below (1- k) always (eq (ins-op (aref vec j)) :xarg)))
+        (let* ((nx (target-op-nxargs (ins-op op))) (j0 (- j nx)) (ic (copy-ins op)) (copied '()))
+          (unless (and (>= j0 0) (loop for x from j0 below j always (eq (ins-op (aref vec x)) :xarg)))
             (error "qbe: ~a: its ~d values past the second are not right before it" (op-name (ins-op op)) nx))
-          (setf (ins-xargs ic) (loop for j from j0 below (1- k) collect (ins-arg0 (aref vec j))))
-          (emit :copy :l (ins-to i) (rg r2) nil)
-          ;; the op's isel needs no use of R2 of its own after it (udiv2):
-          ;; this copy is one, and two copies out of one register in a run
-          ;; of register copies are one too many for rega's dopm (it moved
-          ;; the second-result temp off R2)
-          (let ((*second-result-copied* t)) (sel ic fn))
-          (return-from sel-asmval (+ 2 nx)))))
+          (setf (ins-xargs ic) (loop for x from j0 below j collect (ins-arg0 (aref vec x))))
+          (dolist (a (reverse vals))
+            (let ((r (nth (1- (con-value (ins-arg1 a))) regs)))
+              (emit :copy :l (ins-to a) (rg r) nil)
+              (push r copied)))
+          ;; the op's isel needs no use of a copied register of its own
+          ;; after it (udiv2): this copy is one, and two copies out of one
+          ;; register in a run of register copies are one too many for
+          ;; rega's dopm (it moved the second-result temp off R2)
+          (let ((*second-result-copied* copied)) (sel ic fn))
+          (return-from sel-asmval (+ 1 (length vals) nx)))))
+    (when (cdr vals) (error "qbe: several asmvals of ~a, which declares no second results" (op-name (ins-op op))))
     (emit :copy :l (ins-to i) (rg +rsi+) nil)
     (let ((mark *emitted*))
       (sel op fn)
