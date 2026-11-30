@@ -105,3 +105,88 @@
               (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn)))))
   :emit (lambda (i e) (declare (ignore i e)) (error "qbe: udiv2 reached the emitter (isel lowers it)"))
   :encode (lambda (e i) (declare (ignore e i)) (error "qbe: udiv2 reached the encoder (isel lowers it)")))
+
+;;; `%r =l rotr %x, %n`: %x rotated right by %n (mod 64) -- ror (qbcl #41,
+;;; decision 268: SBCL's ROTATE-RIGHT-WORD).  A constant count is the
+;;; immediate; another is RCX, as isel does for the shifts (sel-shift: the
+;;; count copied into RCX before, RCX marked used after).  Pure.
+(define-target-op :rotr
+  :il-name "rotr" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
+  :result :l :args (:l :l) :effect :pure
+  :isel (lambda (i fn)
+          (if (con-p (ins-arg1 i))
+              (sel-emit i fn)
+              (let ((amt (ins-arg1 i)) (ic (copy-ins i)))
+                (setf (ins-arg1 ic) (rg +rcx+))
+                (emit :copy :w nil (rg +rcx+) nil)
+                (emiti ic)
+                (emit :copy :w (rg +rcx+) amt nil)
+                (setf (ins-arg0 ic) (fixarg (ins-arg0 ic) :copy :l fn)))))
+  :emit "-rorq %B1, %="
+  :encode (lambda (e i) (enc-shift e i 1)))
+
+;;; `%r =l bswap %x`: %x's bytes reversed -- bswap (qbcl #41, decision 268:
+;;; SBCL's REVERSE-BITS-64 starts with one).  Two-address: the copy into
+;;; the result first.  Pure.
+(define-target-op :bswap
+  :il-name "bswap" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
+  :result :l :args (:l) :effect :pure
+  :emit "-bswapq %="
+  :encode (lambda (e i)
+            (enc-copy e (ins-to i) (ins-arg0 i) :l)
+            (let ((dr (rhw (ins-to i))))
+              (maybe-rex e 1 0 0 (ash dr -3))
+              (e8 e #x0F) (e8 e (+ #xC8 (logand dr 7))))))
+
+;;; `%r =l shrd (%lo, %hi, N)`: the low word of %hi:%lo shifted right by the
+;;; constant N, 1..63 -- (lo >> N) | (hi << (64 - N)), shrd (qbcl #41,
+;;; decision 268: SBCL's ASH-RIGHT-TWO-WORDS, ASH-RIGHT-C/S128=>SIGNED).  A
+;;; count that is not constant is refused (shrd by CL with the result in
+;;; %hi's register has no one-instruction form; the IL shifts instead).  isel
+;;; lowers it to the isel-internal xshrd: to, %lo, %hi, N in its xargs.  Its
+;;; emitter is stock's: shrd into the result after copying %lo there, or,
+;;; when the result is %hi's register, shld by 64 - N into it.  Pure.
+(define-target-op :xshrd
+  :il-name "xshrd" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
+  :result :l :args (:l :l) :effect :pure
+  :emit (lambda (i e)
+          (let* ((to (ins-to i)) (lo (ins-arg0 i)) (hi (ins-arg1 i))
+                 (n (con-rawbits (first (ins-xargs i))))
+                 (s (es-stream e)))
+            (flet ((r (x) (regtoa (reg-id x) +slong+)))
+              (cond ((and (ref= to hi) (not (ref= to lo)))
+                     (format s "~Cshldq $~d, %~a, %~a~%" #\Tab (- 64 n) (r lo) (r to)))
+                    (t (be-emitcopy to lo :l e)
+                       (format s "~Cshrdq $~d, %~a, %~a~%" #\Tab n (r hi) (r to)))))))
+  :encode (lambda (e i)
+            (let* ((to (ins-to i)) (lo (ins-arg0 i)) (hi (ins-arg1 i))
+                   (n (con-rawbits (first (ins-xargs i)))))
+              (multiple-value-bind (src op cnt)
+                  (if (and (ref= to hi) (not (ref= to lo)))
+                      (values lo #xA4 (- 64 n))
+                      (progn (enc-copy e to lo :l) (values hi #xAC n)))
+                (let ((dr (rhw to)) (sr (rhw src)))
+                  (maybe-rex e 1 (ash sr -3) 0 (ash dr -3))
+                  (e8 e #x0F) (e8 e op) (e8 e (modrm 3 sr dr)) (e8 e cnt))))))
+
+(define-target-op :shrd
+  :il-name "shrd" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
+  :result :l :args (:l :l :l) :list-args t :effect :pure
+  :isel (lambda (i fn)
+          (let ((n (first (ins-xargs i))))
+            (unless (and (con-bits-p n) (<= 1 (con-rawbits n) 63))
+              (error "qbe: shrd needs a constant count 1..63, not ~s" n))
+            ;; backwards: the xshrd, then (a constant or a fast local's
+            ;; address) %hi's temp -- shrd's source must be a register;
+            ;; %lo is copied into the result, anything a copy takes
+            (let* ((hi (ins-arg1 i))
+                   (ht (if (and (tmp-p hi) (not (rslot hi))) hi (newtmp "isel" :l fn)))
+                   (ic (make-ins :op :xshrd :cls :l :to (ins-to i) :arg0 (ins-arg0 i) :arg1 ht
+                                 :xargs (list n))))
+              (emiti ic)
+              (setf (ins-arg0 ic) (fixarg (ins-arg0 ic) :copy :l fn))
+              (unless (eq ht hi)
+                (emit :copy :l ht hi nil)
+                (setf (ins-arg0 (car *emitted*)) (fixarg (ins-arg0 (car *emitted*)) :copy :l fn))))))
+  :emit (lambda (i e) (declare (ignore i e)) (error "qbe: shrd reached the emitter (isel lowers it)"))
+  :encode (lambda (e i) (declare (ignore e i)) (error "qbe: shrd reached the encoder (isel lowers it)")))

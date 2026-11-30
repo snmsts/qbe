@@ -83,6 +83,7 @@ case "$OS" in
     run amd64-selsel
     run amd64-udiv2
     run amd64-gcmtail
+    run amd64-bitops
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`
