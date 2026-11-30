@@ -37,6 +37,13 @@ export function l $shrdk(l %lo) {
   %r =l shrd (%lo, 81985529216486895, 20)
   ret %r
 }
+# a shrd whose result is unused: isel's dead-code removal must leave it (a
+# list op: its xargs are instructions before it)
+export function l $shrddead(l %lo, l %hi) {
+@s
+  %r =l shrd (%lo, %hi, 5)
+  ret %lo
+}
 export function l $rotr9(l %x) {
 @s
   %r =l rotr %x, 9
@@ -63,7 +70,7 @@ export function l $bswapk() {
 #include <stdio.h>
 #include <stdint.h>
 typedef uint64_t u;
-extern u shrd7(u,u), shrd63(u,u), shrdhi(u,u), shrdk(u), rotr9(u), rotrv(u,u), bswap(u), bswapk(void);
+extern u shrddead(u,u), shrd7(u,u), shrd63(u,u), shrdhi(u,u), shrdk(u), rotr9(u), rotrv(u,u), bswap(u), bswapk(void);
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) printf(\"FAIL %s %lx %lx\\n\", name, (u)(got), (u)(want)); } } while (0)
 static u sr(u lo, u hi, int n) { return (lo >> n) | (hi << (64 - n)); }
@@ -78,6 +85,7 @@ int main(void) {
       CHECK(\"shrdhi\", shrdhi(lo, hi), sr(lo, hi, 13) ^ lo);
       for (int n = 0; n < 130; n += 13) CHECK(\"rotrv\", rotrv(lo, n), ror(lo, n));
     }
+    CHECK(\"shrddead\", shrddead(vs[i], 3), vs[i]);
     CHECK(\"shrdk\", shrdk(vs[i]), sr(vs[i], 81985529216486895ull, 20));
     CHECK(\"rotr9\", rotr9(vs[i]), ror(vs[i], 9));
     CHECK(\"bswap\", bswap(vs[i]), __builtin_bswap64(vs[i]));

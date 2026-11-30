@@ -145,7 +145,11 @@
 ;;; %hi's register has no one-instruction form; the IL shifts instead).  isel
 ;;; lowers it to the isel-internal xshrd: to, %lo, %hi, N in its xargs.  Its
 ;;; emitter is stock's: shrd into the result after copying %lo there, or,
-;;; when the result is %hi's register, shld by 64 - N into it.  Pure.
+;;; when the result is %hi's register, shld by 64 - N into it.  Pure in
+;;; value, but declared :writes-state as udiv2 is: a list op's xargs are
+;;; the xarg instructions before it, and a pure one could be dropped or
+;;; moved by gcm without them (an unused shrd left them: "an xarg not
+;;; followed by the list op it belongs to").  xshrd, after isel, is pure.
 (define-target-op :xshrd
   :il-name "xshrd" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
   :result :l :args (:l :l) :effect :pure
@@ -171,7 +175,7 @@
 
 (define-target-op :shrd
   :il-name "shrd" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
-  :result :l :args (:l :l :l) :list-args t :effect :pure
+  :result :l :args (:l :l :l) :list-args t :effect :writes-state
   :isel (lambda (i fn)
           (let ((n (first (ins-xargs i))))
             (unless (and (con-bits-p n) (<= 1 (con-rawbits n) 63))
