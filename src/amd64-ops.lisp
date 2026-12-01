@@ -297,3 +297,86 @@ INPUTS, whose copies into them come before it and define them)."
                   (maybe-rex e 0 (ash dr -3) 0 (ash dr -3))
                   (e8 e #x31) (e8 e (modrm 3 dr dr))))
               (sse-op e #xf3 #xb8 to a 1))))
+
+;;; ---------------------------------------------------------------- saves
+;;; Not upstream (qbcl #41, decision 280): a target op declared :saves-live
+;;; carries in (ins-saves i) the registers rega found holding values right
+;;; after it.  Its emitter and encoder put these around their own code: the
+;;; GPRs pushed (in increasing id order) and popped back, the XMMs in a block
+;;; below them (sub rsp, 16 n; movdqu each; ... movdqu back; add rsp).  The op
+;;; may then clobber every register; nothing else in the op addresses memory
+;;; through RSP (an amd64_sbcl frame's slots are RBP-relative).
+(defun saves-split (i)
+  (let ((regs (ins-saves i)))
+    (values (remove-if (lambda (r) (>= r +xmm0+)) regs)
+            (remove-if-not (lambda (r) (>= r +xmm0+)) regs))))
+
+(defun enc-rsp-adjust (e sub n)
+  "sub / add rsp, N (N > 0)."
+  (e8 e #x48)
+  (if (<= n 127)
+      (progn (e8 e #x83) (e8 e (modrm 3 (if sub 5 0) 4)) (e8 e n))
+      (progn (e8 e #x81) (e8 e (modrm 3 (if sub 5 0) 4)) (e32 e n))))
+
+(defun enc-xmm-rsp (e op r disp)
+  "movdqu (OP #x7f: store, #x6f: load) between XMM register R and [rsp+DISP]."
+  (let ((hw (rhw (rg r))))
+    (e8 e #xf3)
+    (when (>= hw 8) (e8 e #x44))
+    (e8 e #x0f) (e8 e op) (e8 e (modrm 2 (logand hw 7) 4)) (e8 e #x24) (e32 e disp)))
+
+(defun enc-saves (e i)
+  (multiple-value-bind (g x) (saves-split i)
+    (dolist (r g)
+      (let ((hw (rhw (rg r))))
+        (when (>= hw 8) (e8 e #x41))
+        (e8 e (+ #x50 (logand hw 7)))))
+    (when x
+      (enc-rsp-adjust e t (* 16 (length x)))
+      (loop for r in x for j from 0 do (enc-xmm-rsp e #x7f r (* 16 j))))))
+
+(defun enc-saves-trash (e i)
+  "Measurement / test only: with QBE_SAVES_TRASH set, overwrite every GPR and
+XMM but the global ones and the op's result right after the op, before the
+restores -- what a routine that does clobber every register would leave.
+A value live across the op that the saves missed then shows as wrong."
+  (when #+sbcl (sb-ext:posix-getenv "QBE_SAVES_TRASH") #-sbcl nil
+    (let ((to (and (reg-p (ins-to i)) (reg-id (ins-to i)))))
+      (loop for r from +rax+ to +r15+
+            unless (or (eql r to) (logbitp r (tg-rglob)))
+              do (let ((hw (rhw (rg r))))      ; mov r64, imm32 (sign-extended)
+                   (e8 e (if (>= hw 8) #x49 #x48)) (e8 e #xc7) (e8 e (modrm 3 0 (logand hw 7)))
+                   (e32 e #x0badbad0)))
+      (loop for r from +xmm0+ below +xmm15+
+            unless (eql r to)
+              do (let ((hw (rhw (rg r))))      ; pcmpeqd xmm, xmm: all ones
+                   (e8 e #x66)
+                   (when (>= hw 8) (e8 e #x45))
+                   (e8 e #x0f) (e8 e #x76) (e8 e (modrm 3 (logand hw 7) (logand hw 7))))))))
+
+(defun enc-restores (e i)
+  (enc-saves-trash e i)
+  (multiple-value-bind (g x) (saves-split i)
+    (when x
+      (loop for r in x for j from 0 do (enc-xmm-rsp e #x6f r (* 16 j)))
+      (enc-rsp-adjust e nil (* 16 (length x))))
+    (dolist (r (reverse g))
+      (let ((hw (rhw (rg r))))
+        (when (>= hw 8) (e8 e #x41))
+        (e8 e (+ #x58 (logand hw 7)))))))
+
+(defun emit-saves (i e)
+  (let ((s (es-stream e)))
+    (multiple-value-bind (g x) (saves-split i)
+      (dolist (r g) (format s "~Cpushq %~a~%" #\Tab (regtoa r +slong+)))
+      (when x
+        (format s "~Csubq $~d, %rsp~%" #\Tab (* 16 (length x)))
+        (loop for r in x for j from 0 do (format s "~Cmovdqu %~a, ~d(%rsp)~%" #\Tab (regtoa r +slong+) (* 16 j)))))))
+
+(defun emit-restores (i e)
+  (let ((s (es-stream e)))
+    (multiple-value-bind (g x) (saves-split i)
+      (when x
+        (loop for r in x for j from 0 do (format s "~Cmovdqu ~d(%rsp), %~a~%" #\Tab (* 16 j) (regtoa r +slong+)))
+        (format s "~Caddq $~d, %rsp~%" #\Tab (* 16 (length x))))
+      (dolist (r (reverse g)) (format s "~Cpopq %~a~%" #\Tab (regtoa r +slong+))))))

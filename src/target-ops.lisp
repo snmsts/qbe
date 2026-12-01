@@ -99,6 +99,9 @@
   ;; property.  BLK-SEGMENT-GAP reads it; a target without segment-gaps
   ;; refuses the op (target-op-check).
   gap
+  saves-live    ; not upstream (qbcl #41, decision 280): rega records in
+                ; (ins-saves i) the registers live across the op; its emitter
+                ; and encoder save and restore them (emit-saves / enc-saves)
   second-result ; not upstream (qbcl #37): a register the machine instruction
                 ; leaves a second result in (cmpxchg16b: RDX), read with
                 ; `%w =l asmval %v, 1` right after the op (sel-asmval)
@@ -180,7 +183,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
 (defun register-target-op (op &key il-name targets result args list-args
                                    (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
-                                   isel emit encode ctx boundary gap range-end second-result)
+                                   isel emit encode ctx boundary gap range-end second-result saves-live)
   "Declare the target op OP (a keyword).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
@@ -228,7 +231,8 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :emit emit :encode encode :ctx ctx
                         :boundary (and boundary t) :gap gap
                         :range-end (and range-end t)
-                        :second-result second-result))
+                        :second-result second-result
+                        :saves-live (and saves-live t)))
   op)
 
 (defmacro define-target-op (op &body options)

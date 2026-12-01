@@ -182,7 +182,12 @@ Read by target-independent passes too (cfg, gvn, spill), so defined here."
   ;; liveness, fill-cost, spill and rega treat each one as a use at the op
   ;; (in a register at the op, like arg0/arg1), and the op's emitter and
   ;; encoder read their final registers here.  NIL for every other ins.
-  (xargs nil))
+  (xargs nil)
+  ;; not upstream (qbcl #41, decision 280): for a target op declared
+  ;; :saves-live, the registers (ids) holding values live across it, which its
+  ;; emitter and encoder save before it and restore after it (rega fills it).
+  ;; The op itself may then clobber every register.  NIL otherwise.
+  (saves nil))
 
 (defstruct (phi (:constructor make-phi) (:copier nil) (:predicate nil)
                 (:print-object print-node))

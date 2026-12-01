@@ -755,7 +755,10 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       ;; keepalive: gcroots.lisp; hold: backend.lisp (qbcl #11)
       ((member op '(:nop :keepalive :hold)))
       ((eq op :holdready) (enc-note-arg-homes e))   ; qbcl #11 (backend.lisp)
-      ((target-op op) (funcall (target-op-encode (target-op op)) e i)) ; target-ops.lisp
+      ((target-op op)                   ; target-ops.lisp
+       (when (ins-saves i) (enc-saves e i)) ; qbcl #41 decision 280 (amd64-ops.lisp)
+       (funcall (target-op-encode (target-op op)) e i)
+       (when (target-op-saves-live (target-op op)) (enc-restores e i)))
       ((eq op :call) (enc-call e i))
       ((and (fcls-p (ins-cls i)) (member op '(:add :sub :mul :div)))
        (enc-fbin e i (ecase op (:add #x58) (:sub #x5c) (:mul #x59) (:div #x5e))

@@ -281,6 +281,26 @@ a slot; the other recorded temps go to its skipped list with the reason."
                                         (and (/= reg -1) (tid-ref reg *ra-fn*))))
                         when loc collect (list tm r loc))))))))
 
+(defun ra-note-saves (i cur)
+  "Not upstream (qbcl #41, decision 280): for a target op declared
+:saves-live, record the registers holding values right after it (the map
+CUR there), its result's temp aside, in (ins-saves I): its emitter and encoder
+save and restore them around the op, which may clobber every register.  The
+allocation is unchanged: the op still kills only its result for rega."
+  (let ((d (target-op (ins-op i))))
+    (when (and d (target-op-saves-live d))
+      (let ((to (and (tmp-p (ins-to i)) (tmp-id (ins-to i)))) (regs '()))
+        (dotimes (k (rmap-n cur))
+          (let ((tt (aref (rmap-tt cur) k)) (r (aref (rmap-rr cur) k)))
+            ;; a hard register in the map (tt = r < tmp0) counts too: its
+            ;; value is live across the op as well
+            (when (and (not (eql tt to)) (not (logbitp r (tg-rglob))))
+              (pushnew r regs))))
+        ;; test only: QBE_SAVES_DROP empties the set, so QBE_SAVES_TRASH
+        ;; (amd64-ops.lisp) can be seen to bite
+        (when #+sbcl (sb-ext:posix-getenv "QBE_SAVES_DROP") #-sbcl nil (setf regs '()))
+        (setf (ins-saves i) (sort regs #'<))))))
+
 (defun ra-note-slow-live (i cur)
   "Measurement only (qbcl #41 P6c, decision 3 (iii)'s estimate): with
 QBE_SLOWLIVE_LOG set, for each SBCL allocation slow path (a target op whose
@@ -316,6 +336,7 @@ around itself.  Never changes the allocation."
         ;; qbcl #11 S3: the map here is the one right after ORIG
         (dbg-rega-note orig cur :after)
         (ra-note-slow-live orig cur)
+        (ra-note-saves i cur)
         (push i *emitted*)                    ; emiti(*--i1); i = curi
         (block dispatch
           (case (ins-op i)
