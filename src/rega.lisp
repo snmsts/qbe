@@ -281,6 +281,25 @@ a slot; the other recorded temps go to its skipped list with the reason."
                                         (and (/= reg -1) (tid-ref reg *ra-fn*))))
                         when loc collect (list tm r loc))))))))
 
+(defun ra-note-slow-live (i cur)
+  "Measurement only (qbcl #41 P6c, decision 3 (iii)'s estimate): with
+QBE_SLOWLIVE_LOG set, for each SBCL allocation slow path (a target op whose
+name has SLOW, or ALLOCFUNINST), one line: the function, the op, and how many
+values other than its result are in registers right after it -- GPRs, XMM --
+what a slow path that clobbers every register would have to save and restore
+around itself.  Never changes the allocation."
+  (let ((log #+sbcl (sb-ext:posix-getenv "QBE_SLOWLIVE_LOG") #-sbcl nil)
+        (name (symbol-name (ins-op i))))
+    (when (and log (or (search "SLOW" name) (search "ALLOCFUNINST" name)))
+      (let ((to (and (tmp-p (ins-to i)) (tmp-id (ins-to i)))) (g 0) (x 0))
+        (dotimes (k (rmap-n cur))
+          (let ((tt (aref (rmap-tt cur) k)) (r (aref (rmap-rr cur) k)))
+            (when (and (>= tt +tmp0+) (not (eql tt to)))
+              (if (>= r +xmm0+) (incf x) (incf g)))))
+        (ignore-errors
+         (with-open-file (o log :direction :output :if-exists :append :if-does-not-exist :create)
+           (format o "~a~c~(~a~)~c~d~c~d~%" (fn-name *ra-fn*) #\Tab name #\Tab g #\Tab x)))))))
+
 (defun ra-doblk (b cur)
   "Allocate registers within block B (rega.c doblk).  Returns the new blk-ins."
   (when (tmp-p (blk-jmp-arg b))
@@ -296,6 +315,7 @@ a slot; the other recorded temps go to its skipped list with the reason."
              (rf -1) (skip nil))
         ;; qbcl #11 S3: the map here is the one right after ORIG
         (dbg-rega-note orig cur :after)
+        (ra-note-slow-live orig cur)
         (push i *emitted*)                    ; emiti(*--i1); i = curi
         (block dispatch
           (case (ins-op i)
