@@ -743,7 +743,10 @@ cvtsd2ss in place a shufps $252."
     (fill-alias fn) (unless nlx (loadopt fn)) (fill-use fn) (fill-alias fn)
     (unless nlx (coalesce fn)))
   (fill-use fn) (fill-dom fn)
-  (gvn fn) (fill-cfg fn) (simplcfg fn)
+  (gvn fn) (fill-cfg fn)
+  ;; not upstream (qbcl #41, worklog 285): before simplcfg and ifconvert
+  (fill-use fn) (when (thread-phi-const-jnz fn) (fill-cfg fn) (fill-use fn))
+  (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
   (ifconvert fn) (fill-cfg fn) (fill-use fn) (fill-dom fn)
   ;; not upstream (qbcl (ロ)): objects and derived pointers, `o` lowered to `l`

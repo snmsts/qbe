@@ -384,3 +384,45 @@ index where its argument instructions start, else NIL."
   (sink fn)
   (fill-use fn)
   (schedblk fn))
+
+;;; ------------------------------------------------------- phi-const threading
+;;; Not upstream (qbcl #41, worklog 285).  A block whose whole body is one phi
+;;; of constants and a `jnz` on it -- what a type test yielding 0/1 into a
+;;; conditional branch becomes (`@y: %c = 1; @n: %c = 0; @j: jnz %c, @T, @F`)
+;;; -- is threaded: a predecessor that jumps in with a constant jumps straight
+;;; to @T or @F.  Left alone, ifconvert made the diamond a sel, and the code
+;;; was cmp; mov 0; mov 1; cmovne; cmp; je.  Needs fill-cfg and fill-use; the
+;;; caller runs fill-cfg after (the block may become unreachable).
+(defun thread-phi-const-jnz (fn)
+  (let ((changed nil))
+    (dolist (b (fn-blocks fn) changed)
+      (let ((p (first (blk-phis b))))
+        (when (and p (null (rest (blk-phis b)))
+                   (eq (blk-jmp-type b) :jnz)
+                   (eq (blk-jmp-arg b) (phi-to p))
+                   (tmp-p (phi-to p)) (= 1 (tmp-nuse (phi-to p)))
+                   (blk-s1 b) (blk-s2 b) (not (eq (blk-s1 b) (blk-s2 b)))
+                   (not (eq (blk-s1 b) b)) (not (eq (blk-s2 b) b))
+                   (every (lambda (i) (member (ins-op i) '(:nop :dbgloc))) (blk-ins b)))
+          (dolist (pr (copy-list (blk-preds b)))
+            (let ((v (cdr (assoc pr (phi-args p) :test #'eq))))
+              (when (and v (con-p v) (eq (con-kind v) :bits) (null (con-flt v))
+                         ;; an unconditional jump in (a jnz pred would need
+                         ;; both its edges looked at; not worth it here)
+                         (eq (blk-jmp-type pr) :jmp) (eq (blk-s1 pr) b))
+                (let ((tgt (if (zerop (con-value v)) (blk-s2 b) (blk-s1 b))))
+                  ;; the target's phis take for PR what they took for B
+                  (dolist (q (blk-phis tgt))
+                    (let ((from-b (assoc b (phi-args q) :test #'eq)))
+                      (setf (phi-args q) (append (phi-args q) (list (cons pr (cdr from-b)))))))
+                  (setf (blk-s1 pr) tgt)
+                  (setf (phi-args p) (remove pr (phi-args p) :key #'car))
+                  (setf (blk-preds b) (remove pr (blk-preds b)))
+                  (push pr (blk-preds tgt))
+                  (setf changed t)))))
+          ;; every way in threaded: B is dead; its successors' phis forget it
+          (when (null (blk-preds b))
+            (dolist (sx (list (blk-s1 b) (blk-s2 b)))
+              (dolist (q (blk-phis sx))
+                (setf (phi-args q) (remove b (phi-args q) :key #'car))))
+            (setf (blk-s1 b) nil (blk-s2 b) nil (blk-jmp-type b) :hlt (blk-jmp-arg b) nil)))))))
