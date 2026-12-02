@@ -746,6 +746,7 @@ cvtsd2ss in place a shufps $252."
   (gvn fn) (fill-cfg fn)
   ;; not upstream (qbcl #41, worklog 285): before simplcfg and ifconvert
   (fill-use fn) (when (thread-phi-const-jnz fn) (fill-cfg fn) (fill-use fn))
+  (when (thread-repeated-jnz fn) (fill-cfg fn) (fill-use fn))
   (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
   (ifconvert fn) (fill-cfg fn) (fill-use fn) (fill-dom fn)

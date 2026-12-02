@@ -440,6 +440,10 @@ index where its argument instructions start, else NIL."
 ;;; block into its single-predecessor jmp source) and fill-use.
 (defvar *frame-pointer-ops* '(:rgetfp)
   "Ops whose result is this function's frame pointer (per target).")
+(defvar *frame-transparent-ops* '()
+  "Declared target ops that change no frame slot though they write state or
+carry a context mark (a client's markers, e.g. qbcl's dbgready): what a slot
+holds is kept across them.")
 
 (defun drop-redundant-frame-stores (fn)
   (labels ((root (r)
@@ -473,9 +477,60 @@ index where its argument instructions start, else NIL."
                                  (incf dropped) t)
                                 (t (setf known (acons off v (remove off known :key #'car)))
                                    nil))))
+                       ((member op *frame-transparent-ops*) nil)
                        ((or (isstore-op op) (eq op :call) (ins-ctx i)
                             (let ((d (target-op op)))
                               (and d (not (member (target-op-effect d) '(:pure :reads-state))))))
                         (setf known '()) nil)
                        (t nil))))
                  (blk-ins b))))))))
+
+;;; ------------------------------------------------- repeated-condition threading
+;;; Not upstream (qbcl #41, worklog 285).  After thread-phi-const-jnz (or
+;;; gvn, which may turn a phi of 1/0 over a diamond into the condition
+;;; itself) a block J made only of `jnz %c` is often reached from an earlier
+;;; `jnz %c` through empty blocks: on that path %c is known, so the block
+;;; that jumps into J jumps straight to J's target.  Left alone, %c was set
+;;; into a register (setcc; movzx) in the first block and tested again in J.
+(defun thread-repeated-jnz (fn)
+  (let ((changed nil))
+    (labels ((known (p c)
+               ;; walk back from P through empty single-predecessor jmp blocks;
+               ;; :true / :false when the edge out of a `jnz C` decides C
+               (loop repeat 16
+                     for prev = (first (blk-preds p))
+                     do (cond ((or (null prev) (/= 1 (length (blk-preds p)))) (return nil))
+                              ((and (eq (blk-jmp-type prev) :jnz) (eq (blk-jmp-arg prev) c)
+                                    (not (eq (blk-s1 prev) (blk-s2 prev))))
+                               (return (if (eq (blk-s1 prev) p) :true :false)))
+                              ((and (= 1 (length (blk-preds p))) (blk-empty-p p)
+                                    (eq (blk-jmp-type prev) :jmp))
+                               (setf p prev))
+                              (t (return nil)))
+                     finally (return nil))))
+      (dolist (j (fn-blocks fn) changed)
+        (when (and (eq (blk-jmp-type j) :jnz) (tmp-p (blk-jmp-arg j))
+                   (null (blk-phis j))
+                   (every (lambda (i) (member (ins-op i) '(:nop :dbgloc))) (blk-ins j))
+                   (blk-s1 j) (blk-s2 j) (not (eq (blk-s1 j) (blk-s2 j)))
+                   (not (eq (blk-s1 j) j)) (not (eq (blk-s2 j) j)))
+          (dolist (pr (copy-list (blk-preds j)))
+            (when (and (eq (blk-jmp-type pr) :jmp) (eq (blk-s1 pr) j)
+                       (or (= 1 (length (blk-preds pr))) (blk-empty-p pr)))
+              (let ((k (if (and (blk-empty-p pr) (= 1 (length (blk-preds pr))))
+                           (known pr (blk-jmp-arg j))
+                           nil)))
+                (when k
+                  (let ((tgt (if (eq k :true) (blk-s1 j) (blk-s2 j))))
+                    (dolist (q (blk-phis tgt))
+                      (let ((from-j (assoc j (phi-args q) :test #'eq)))
+                        (setf (phi-args q) (append (phi-args q) (list (cons pr (cdr from-j)))))))
+                    (setf (blk-s1 pr) tgt)
+                    (setf (blk-preds j) (remove pr (blk-preds j)))
+                    (push pr (blk-preds tgt))
+                    (setf changed t))))))
+          (when (null (blk-preds j))
+            (dolist (sx (list (blk-s1 j) (blk-s2 j)))
+              (dolist (q (blk-phis sx))
+                (setf (phi-args q) (remove j (phi-args q) :key #'car))))
+            (setf (blk-s1 j) nil (blk-s2 j) nil (blk-jmp-type j) :hlt (blk-jmp-arg j) nil)))))))
