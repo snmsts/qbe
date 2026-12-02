@@ -751,6 +751,11 @@ cvtsd2ss in place a shufps $252."
   (ifconvert fn) (fill-cfg fn) (fill-use fn) (fill-dom fn)
   ;; not upstream (qbcl (ロ)): objects and derived pointers, `o` lowered to `l`
   (gcroots fn)
+  ;; not upstream (qbcl #41, worklog 285): after gcroots, where mkobj /
+  ;; objbits are copies; not with jump-in entries (memory is how a value
+  ;; reaches them, as loadopt above)
+  (unless (some (lambda (b) (eq (blk-jmp-type b) :nlx)) (fn-blocks fn))
+    (when (plusp (drop-redundant-frame-stores fn)) (fill-use fn)))
   ;; abi1/isel through the target, as main.c's func() does -- amd64_sysv and
   ;; amd64_win share every other pass but differ here.
   (funcall (target-abi1 *target*) fn) (simpl fn) (fill-cfg fn) (fill-use fn)

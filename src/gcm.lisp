@@ -426,3 +426,56 @@ index where its argument instructions start, else NIL."
               (dolist (q (blk-phis sx))
                 (setf (phi-args q) (remove b (phi-args q) :key #'car))))
             (setf (blk-s1 b) nil (blk-s2 b) nil (blk-jmp-type b) :hlt (blk-jmp-arg b) nil)))))))
+
+;;; ------------------------------------------------- redundant frame stores
+;;; Not upstream (qbcl #41, worklog 285).  qbcl's translator writes an
+;;; argument to its frame slot up to three times on entry (the stack TN's
+;;; home, the debug home, the debug home again at the next block), the same
+;;; value each time.  Within a block, a `storel V, A` where A is a frame
+;;; address (an add of a constant to a frame-pointer read, *FRAME-POINTER-OPS*)
+;;; that already holds V is dropped.  What a slot holds is forgotten at a
+;;; call, at any instruction with a context mark (a trap or a debug point:
+;;; the debugger may change a frame there), at any other store, and at any
+;;; declared target op that writes state.  Run after simplcfg (it merges a
+;;; block into its single-predecessor jmp source) and fill-use.
+(defvar *frame-pointer-ops* '(:rgetfp)
+  "Ops whose result is this function's frame pointer (per target).")
+
+(defun drop-redundant-frame-stores (fn)
+  (labels ((root (r)
+             ;; follow copies to the value's first name
+             (loop while (and (tmp-p r) (tmp-def r) (eq (ins-op (tmp-def r)) :copy))
+                   do (setf r (ins-arg0 (tmp-def r))))
+             r)
+           (slot (a)
+             ;; A = add FP, c  =>  c ; else NIL
+             (let ((d (and (tmp-p a) (tmp-def a))))
+               (when (and d (eq (ins-op d) :add) (eq (ins-cls d) :l))
+                 (let ((x (ins-arg0 d)) (c (ins-arg1 d)))
+                   (when (and (con-p x) (tmp-p c)) (rotatef x c))
+                   (when (and (tmp-p x) (tmp-def x)
+                              (member (ins-op (tmp-def x)) *frame-pointer-ops*)
+                              (con-p c) (eq (con-kind c) :bits) (null (con-flt c)))
+                     (con-value c)))))))
+    (let ((dropped 0))
+      (dolist (b (fn-blocks fn) dropped)
+        (let ((known '()))              ; alist offset -> value root
+          (setf (blk-ins b)
+                (delete-if
+                 (lambda (i)
+                   (let ((op (ins-op i)))
+                     (cond
+                       ((eq op :storel)
+                        (let ((off (slot (ins-arg1 i))) (v (root (ins-arg0 i))))
+                          (cond ((null off) (setf known '()) nil)
+                                ((and (assoc off known) (eq (cdr (assoc off known)) v)
+                                      (null (ins-ctx i)))
+                                 (incf dropped) t)
+                                (t (setf known (acons off v (remove off known :key #'car)))
+                                   nil))))
+                       ((or (isstore-op op) (eq op :call) (ins-ctx i)
+                            (let ((d (target-op op)))
+                              (and d (not (member (target-op-effect d) '(:pure :reads-state))))))
+                        (setf known '()) nil)
+                       (t nil))))
+                 (blk-ins b))))))))
