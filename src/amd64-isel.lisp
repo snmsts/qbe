@@ -958,6 +958,30 @@ the and the flag setter right before FI: the and, else NIL."
                        (or (tmp-p (ins-arg0 ti)) (tmp-p (ins-arg1 ti))))
               ti)))))))
 
+(defun sink-jnz-compare (b r)
+  "Not upstream (qbcl #41, worklog 288): when R, the block's jnz argument, is
+a integer compare in B used by nothing else and some flag-setting instruction comes
+after it, move the compare to B's end, so the jump reads its flags (cmp; jcc)
+instead of a setcc'd value tested again (cmp; setb; movzx; ...; cmp; je).
+SSA: its operands are the same values there.  Not past a call (its operands
+would live across it)."
+  ;; amd64_sbcl only: amd64_sysv / amd64_win stay byte-exact with upstream
+  ;; QBE's isel (test/isel.lisp, live, spill)
+  (when (and (string= (target-name *target*) "amd64_sbcl")
+             (tmp-p r) (= 1 (tmp-nuse r)))
+    (let* ((ins (blk-ins b))
+           (cell (member-if (lambda (i) (eq (ins-to i) r)) ins)))
+      (when (and cell (iscmp (ins-op (car cell))) (rest cell)
+                 ;; an integer compare without a context mark (a float one
+                 ;; may trap: it stays where the program put it)
+                 (null (ins-ctx (car cell)))
+                 (multiple-value-bind (c kc) (iscmp (ins-op (car cell)))
+                   (declare (ignore c)) (= 0 (cls-base kc)))
+                 (notany (lambda (i) (eq (ins-op i) :call)) (rest cell))
+                 (not (eq (flagi ins) (car cell))))
+        (let ((c (car cell)))
+          (setf (blk-ins b) (nconc (remove c ins :test #'eq :count 1) (list c))))))))
+
 (defun seljmp (b fn)
   (when (eq (blk-jmp-type b) :jnz)
     (let* ((r (blk-jmp-arg b)) (tm r))
@@ -1004,6 +1028,7 @@ the and the flag setter right before FI: the and, else NIL."
                  (chuse tx 1))))
            (setf (blk-jmp-type b) jf)))
         (t
+         (sink-jnz-compare b r)
          (let ((fi (flagi (blk-ins b))))
            (cond
              ((or (null fi) (not (eq (ins-to fi) r)))

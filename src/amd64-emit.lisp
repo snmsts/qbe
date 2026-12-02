@@ -745,8 +745,10 @@ cvtsd2ss in place a shufps $252."
   (fill-use fn) (fill-dom fn)
   (gvn fn) (fill-cfg fn)
   ;; not upstream (qbcl #41, worklog 285): before simplcfg and ifconvert
-  (fill-use fn) (when (thread-phi-const-jnz fn) (fill-cfg fn) (fill-use fn))
-  (when (thread-repeated-jnz fn) (fill-cfg fn) (fill-use fn))
+  ;; amd64_sbcl only: the other amd64 targets stay upstream's pipeline
+  (when (string= (target-name *target*) "amd64_sbcl")
+    (fill-use fn) (when (thread-phi-const-jnz fn) (fill-cfg fn) (fill-use fn))
+    (when (thread-repeated-jnz fn) (fill-cfg fn) (fill-use fn)))
   (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
   (ifconvert fn) (fill-cfg fn) (fill-use fn) (fill-dom fn)
@@ -755,7 +757,8 @@ cvtsd2ss in place a shufps $252."
   ;; not upstream (qbcl #41, worklog 285): after gcroots, where mkobj /
   ;; objbits are copies; not with jump-in entries (memory is how a value
   ;; reaches them, as loadopt above)
-  (unless (some (lambda (b) (eq (blk-jmp-type b) :nlx)) (fn-blocks fn))
+  (unless (or (not (string= (target-name *target*) "amd64_sbcl"))
+              (some (lambda (b) (eq (blk-jmp-type b) :nlx)) (fn-blocks fn)))
     (when (plusp (drop-redundant-frame-stores fn)) (fill-use fn)))
   ;; abi1/isel through the target, as main.c's func() does -- amd64_sysv and
   ;; amd64_win share every other pass but differ here.
