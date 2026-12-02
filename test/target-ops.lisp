@@ -524,14 +524,15 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
                             collect (if (funcall edge-p b) :edge (blk-name b)))))
     (check (format nil "the swap loop gets an edge block (control): ~s" (block-names ctl))
            (some edge-p (fn-blocks ctl)))
-    (check (format nil "without a boundary, edge blocks come last (control): ~s" (block-names ctl))
-           (let ((l (layout ctl)))
-             (every (lambda (x) (eq x :edge)) (member :edge l))))
-    (check (format nil "with a boundary, the loop's edge blocks end the loop's segment: ~s" (block-names seg))
+    ;; qbcl #41 (worklog 291): place-blocks puts an edge block after its
+    ;; predecessor, within the segment, so neither "last" holds any more;
+    ;; what matters is that a segment's code stays together
+    (check (format nil "without a boundary, the edge blocks are in the layout (control): ~s" (block-names ctl))
+           (member :edge (layout ctl)))
+    (check (format nil "with a boundary, the loop's edge blocks stay in the loop's segment: ~s" (block-names seg))
            (let* ((l (layout seg)) (e (position "e" l :test #'equal)))
              (and e (member :edge l)
-                  (every (lambda (x) (not (eq x :edge))) (nthcdr e l))
-                  (every (lambda (x) (eq x :edge)) (subseq l (position :edge l) e)))))
+                  (every (lambda (x) (not (eq x :edge))) (nthcdr e l)))))
     (check (format nil "with a boundary, the same blocks as without: ~s / ~s" (block-names seg) (block-names ctl))
            (equal (sort (block-names seg) #'string<) (sort (block-names ctl) #'string<)))
     (format t "~&layout without a boundary: ~s~%layout with one:          ~s~%" (block-names ctl) (block-names seg))))

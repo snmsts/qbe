@@ -184,3 +184,49 @@ drop unreachable blocks from the layout list."
         (setf (blk-jmp-type b) :jmp (blk-s2 b) nil)))
     (when merge-rets (setf (fn-blocks fn) (append (fn-blocks fn) (list ret))))
     (loop for (b . rest) on (fn-blocks fn) do (setf (blk-link b) (car rest)))))
+
+;;; ---------------------------------------------------------- block placement
+;;; Not upstream (qbcl #41, worklog 291).  QBE emits blocks in the IL's order,
+;;; which the passes keep after they thread jumps and drop empty blocks, so a
+;;; jnz often has neither successor after it (jcc; jmp) and a jmp jumps over
+;;; the block that follows (MAKE-LEXENV: 98 jmps, stock 13).  Run last (after
+;;; register allocation; the order changes no allocation): within each layout
+;;; segment (blk-boundary-p starts one; its first block stays first), after a
+;;; block comes, if not placed yet and in the segment, its jmp target, or for
+;;; a conditional jump (a flag jump by now) the successor that came next in
+;;; the old order, else the second, else the first;
+;;; otherwise the next unplaced block of the old order.
+(defun place-blocks (fn)
+  (let* ((old (fn-blocks fn))
+         (segs '()) (cur '()))
+    (dolist (b old)
+      (when (and cur (blk-boundary-p b)) (push (nreverse cur) segs) (setf cur '()))
+      (push b cur))
+    (when cur (push (nreverse cur) segs))
+    (setf segs (nreverse segs))
+    (let ((out '()))
+      (dolist (seg segs)
+        (let ((in (make-hash-table :test 'eq)) (placed (make-hash-table :test 'eq))
+              (pos (make-hash-table :test 'eq)))
+          (loop for b in seg for k from 0 do (setf (gethash b in) t (gethash b pos) k))
+          (let ((rest seg) (b (first seg)))
+            (flet ((ok (s) (and s (gethash s in) (not (gethash s placed)) (not (eq s (first seg))))))
+              (loop while b do
+                (setf (gethash b placed) t)
+                (push b out)
+                (let* ((nxt (loop for x in rest unless (gethash x placed) return x))
+                       (cand
+                         ;; after isel a conditional jump is a flag jump
+                         ;; (:jfieq ...): any block with two successors
+                         (cond ((blk-s2 b)
+                                (let ((s1 (blk-s1 b)) (s2 (blk-s2 b)))
+                                  (cond ((and (ok s1) (eq s1 nxt)) s1)
+                                        ((and (ok s2) (eq s2 nxt)) s2)
+                                        ((ok s2) s2)
+                                        ((ok s1) s1))))
+                               ((eq (blk-jmp-type b) :jmp) (and (ok (blk-s1 b)) (blk-s1 b)))
+                               (t nil))))
+                  (setf rest (member-if-not (lambda (x) (gethash x placed)) rest))
+                  (setf b (or cand (first rest)))))))))
+      (setf (fn-blocks fn) (nreverse out))
+      (loop for (b . rest) on (fn-blocks fn) do (setf (blk-link b) (car rest))))))

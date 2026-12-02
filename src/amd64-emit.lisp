@@ -774,7 +774,9 @@ cvtsd2ss in place a shufps $252."
   (argholds-check fn) ; not upstream (qbcl #11): nothing wrote a held home
   ;; not upstream (qbcl (ロ), confirmation 3): measurement only
   (gcr-write-stats fn)
-  (fill-cfg fn) (simpljmp fn) (fill-cfg fn))
+  (fill-cfg fn) (simpljmp fn) (fill-cfg fn)
+  ;; not upstream (qbcl #41, worklog 291): amd64_sbcl only
+  (when (string= (target-name *target*) "amd64_sbcl") (place-blocks fn)))
 
 (defun emit-refptrs (stream)
   "Define the `.refptr.<sym>` COMDATs that be-emit-addr-op's COFF form reads.
