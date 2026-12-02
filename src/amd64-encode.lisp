@@ -1003,9 +1003,16 @@ not through enc-copy, which would pick the shorter movl."
              (return-from plan-term
                (values (list (make-item :kind :bytes :bytes (target-jump-bytes d))) t))))
          (unless c (error "enc: unhandled jump ~s" (blk-jmp-type b)))
-         (if (eq (blk-fallthrough b) (blk-s2 b))
-             (setf s1 (blk-s2 b) s2 (blk-s1 b) n 0)     ; rotatef: fallthrough is s2
-             (setf s1 (blk-s1 b) s2 (blk-s2 b) n 1))
+         (cond ((eq (blk-fallthrough b) (blk-s2 b))
+                (setf s1 (blk-s2 b) s2 (blk-s1 b) n 0))    ; rotatef: fallthrough is s2
+               ;; not upstream (qbcl #41, worklog 283): neither falls through
+               ;; and s1 is a loop's back edge (s2 is not): the jcc takes it,
+               ;; so an iteration runs one branch and the jmp is the exit's
+               ((and (not (eq (blk-fallthrough b) (blk-s1 b)))
+                     (<= (blk-id (blk-s1 b)) (blk-id b))
+                     (> (blk-id (blk-s2 b)) (blk-id b)))
+                (setf s1 (blk-s2 b) s2 (blk-s1 b) n 0))
+               (t (setf s1 (blk-s1 b) s2 (blk-s2 b) n 1)))
          (let* ((nib (cc-nibble (aref (aref *cc-suffix* c) n)))
                 (jcc (make-item :kind :jcc :nib nib :target (blk-id s2))))
            (if (eq s1 (blk-fallthrough b))
@@ -1013,7 +1020,13 @@ not through enc-copy, which would pick the shorter movl."
                (values (list jcc (make-item :kind :jmp :target (blk-id s1))) t)))))))
 
 (defun relax-items (items)
-  "Assign each item a size+offset to a fixpoint; return a blk-id -> offset table."
+  "Assign each item a size+offset to a fixpoint; return a blk-id -> offset table.
+Not upstream (qbcl #41, worklog 283): the order of gas's relax_segment, so the
+jumps come out as `as` makes them: one walk per pass, a jump's distance taken
+from the label's place this pass when the walk has passed it (backward), and
+from its place last pass plus this pass's growth so far when not (forward);
+jumps only grow.  (Taking every distance from one table after the walk made a
+backward jmp long that `as` leaves short once alignment padding moved.)"
   (dolist (it items)
     (setf (it-size it) (ecase (it-kind it)
                          (:bytes (length (it-bytes it)))
@@ -1021,22 +1034,52 @@ not through enc-copy, which would pick the shorter movl."
                          ((:label :align) 0)
                          (:lea 7)                     ; REX.W 8D modrm disp32
                          ((:jmp :jcc) 2))))          ; optimistic short
-  (let ((labels (make-hash-table)))
+  (let ((old (make-hash-table)) (labels (make-hash-table)) (pos 0)
+        (region (make-hash-table)) (r 0))
+    ;; pass 0: the offsets with every jump short and the padding they give;
+    ;; REGION numbers the stretches between alignments (gas's frag->region)
+    (dolist (it items)
+      (when (eq (it-kind it) :align)
+        (incf r)
+        (setf (it-size it) (logand (- pos) 15)))
+      (setf (it-off it) pos)
+      (when (eq (it-kind it) :label) (setf (gethash (it-id it) old) pos (gethash (it-id it) region) r))
+      (when (member (it-kind it) '(:jmp :jcc)) (setf (gethash it region) r))
+      (incf pos (it-size it)))
     (dotimes (pass 100 (error "enc: jump relaxation did not converge"))
-      (let ((pos 0) (changed nil))
-        (dolist (it items)                            ; assign offsets, size aligns
-          (when (eq (it-kind it) :align)
-            (let ((pad (logand (- pos) 15)))          ; bytes to next 16-boundary
-              (unless (= pad (it-size it)) (setf (it-size it) pad changed t))))
-          (setf (it-off it) pos)
-          (when (eq (it-kind it) :label) (setf (gethash (it-id it) labels) pos))
-          (incf pos (it-size it)))
-        (dolist (it items)                            ; grow jumps that overflow int8
-          (when (member (it-kind it) '(:jmp :jcc))
-            (let ((disp (- (gethash (it-target it) labels) (+ (it-off it) (it-size it)))))
-              (when (and (= (it-size it) 2) (not (<= -128 disp 127)))
-                (setf (it-size it) (if (eq (it-kind it) :jmp) 5 6) changed t)))))
-        (unless changed (return labels))))))
+      (let ((pos 0) (changed nil) (seen (make-hash-table)) (frag 0))
+        (clrhash labels)
+        (dolist (it items)
+          (let ((stretch (- pos (it-off it))) (old-off (it-off it)) (old-size (it-size it)))
+            (setf (it-off it) pos)
+            (case (it-kind it)
+              (:align
+               (let ((pad (logand (- pos) 15)))          ; bytes to next 16-boundary
+                 (unless (= pad (it-size it)) (setf (it-size it) pad changed t))))
+              (:label (setf (gethash (it-id it) labels) pos (gethash (it-id it) seen) t))
+              ((:jmp :jcc)
+               (let* ((tg (it-target it))
+                      (target (cond ((gethash tg seen) (gethash tg labels))
+                                    ;; gas relax_frag: a label not reached
+                                    ;; yet moves by STRETCH unless an
+                                    ;; alignment lies between (it may absorb it)
+                                    ((or (zerop stretch) (< stretch 0)
+                                         (= (gethash tg region) (gethash it region)))
+                                     (+ (gethash tg old) stretch))
+                                    ;; ... and a target the stretch has passed
+                                    ;; is taken as the next frag's place
+                                    ((< (gethash tg old) frag) (+ old-off old-size stretch))
+                                    (t (gethash tg old))))
+                      (disp (- target (+ pos (it-size it)))))
+                 (when (and (= (it-size it) 2) (not (<= -128 disp 127)))
+                   (setf (it-size it) (if (eq (it-kind it) :jmp) 5 6) changed t)))))
+            (incf pos (it-size it))
+            ;; a jump or an alignment ends a gas frag
+            (when (member (it-kind it) '(:jmp :jcc :align)) (setf frag pos))))
+        (rotatef old labels)
+        (unless changed
+          ;; sizes settled: OLD (this pass's labels) is the final table
+          (return old))))))
 
 (defun emit-items (fn items)
   "Relax ITEMS, then emit final bytes -> (values code symbols fixups)."
@@ -1152,7 +1195,11 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
       ;; before it jumps (blk-fallthrough), so LBL is set
       (let ((gap (blk-segment-gap b)))
         (when (plusp gap) (push (make-item :kind :gap :target gap) items)))
-      (when (and (or lbl (> (length (blk-preds b)) 1) (member b entries))
+      ;; not upstream (qbcl #41, worklog 283): only where the block before
+      ;; does not fall through (LBL), so the padding is never executed -- a
+      ;; loop body falling into its 16-aligned header ran up to 15 bytes of
+      ;; NOPs every iteration
+      (when (and lbl
                  (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
         (push (make-item :kind :align) items))
       (push (make-item :kind :label :id (blk-id b)) items)

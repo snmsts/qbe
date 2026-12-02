@@ -616,7 +616,14 @@ cvtsd2ss in place a shufps $252."
            ;; a float comparison (`|| c >= NCmpI`): the negated float condition
            ;; is not the complement, since unordered makes both false.
            (if (or (eq (blk-fallthrough b) (blk-s2 b))
-                   (and (tg-windows) (>= c +ncmpi+)))
+                   (and (tg-windows) (>= c +ncmpi+))
+                   ;; not upstream (qbcl #41, worklog 283; the encoder's
+                   ;; plan-term likewise): neither falls through and s1 is a
+                   ;; loop's back edge, s2 not -- the jcc takes the back edge
+                   (and (not (tg-windows))
+                        (not (eq (blk-fallthrough b) (blk-s1 b)))
+                        (<= (blk-id (blk-s1 b)) (blk-id b))
+                        (> (blk-id (blk-s2 b)) (blk-id b))))
                (progn (rotatef (blk-s1 b) (blk-s2 b)) (setf n 0))
                (setf n 1))
            (format s "~Cj~a ~abb~d~%" #\Tab (aref (aref *cc-suffix* c) n) l
@@ -700,7 +707,9 @@ cvtsd2ss in place a shufps $252."
         (when (or lbl (> (length (blk-preds b)) 1) (member b entries))
           ;; amd64_winabi_emitfn has no loop-header alignment; only the SysV
           ;; emitter pads a block that a back edge reaches.
-          (when (and (not (tg-windows))
+          ;; not upstream (qbcl #41, worklog 283): only after a block that
+          ;; does not fall through (LBL), so the padding is never executed
+          (when (and (not (tg-windows)) lbl
                      (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
             (format stream ".p2align 4~%"))
           (format stream "~abb~d:~%" l (+ id0 (blk-id b))))
