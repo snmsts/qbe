@@ -580,7 +580,7 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
   (let* ((vals (lisp-fixed-args args))
          (regs (lisp-fixed-arg-regs fn vals))
          (unboxed (eq (ins-arg1 call) :lisp-fixed-unboxed))
-         (x 24) (r (newtmp "abi" :l fn)) (nf (newtmp "abi" :l fn)))
+         (x 24) (nf (newtmp "abi" :l fn)))
     (when (and (ins-to call) (not unboxed) (not (eq (ins-cls call) :l)))
       (lisp-unsupported "non-l Lisp call result"))
     (if unboxed
@@ -597,8 +597,9 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
           do (emit :copy cls (rg reg) v nil))
     (emit :copy :l (rg +lisp-newfp-reg+) nf nil)
     (emit :storel :w nil (rg +rbp+) nf)
-    (emit :add :l nf r (getcon (- x 16) fn))
-    (emit :salloc :l r (getcon x fn) nil)))
+    ;; newFP straight from rsp, as sel-call-lisp (qbcl #41, worklog 284)
+    (emit :add :l nf (rg +rsp+) (getcon (- x 16) fn))
+    (emit :salloc :l nil (getcon x fn) nil)))
 
 (defun sel-call-lisp (fn args call)
   "Lower a Lisp call.  Program order of what is emitted:
@@ -624,7 +625,7 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
       (lisp-unsupported "non-l Lisp call result"))
     (let* ((n (length vals)) (nreg (min n +lisp-nregargs+))
            (nstk (- n nreg)) (x (* 8 (+ 3 nstk)))
-           (r (newtmp "abi" :l fn)) (nf (newtmp "abi" :l fn)))
+           (nf (newtmp "abi" :l fn)))
       ;; like sysv.c, always emit the copy out of the return register (to R if
       ;; the result is unused): rega's dopm keys off the copy after a call.
       ;; An unboxed call's value: the first fixed-call register of its class
@@ -653,8 +654,11 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
       ;; store rbp itself: a `copy` FROM a register would be taken by rega for
       ;; part of a parallel move, which rbp (rglob) must never join
       (emit :storel :w nil (rg +rbp+) nf)
-      (emit :add :l nf r (getcon (- x 16) fn))
-      (emit :salloc :l r (getcon x fn) nil)))))
+      ;; not upstream (qbcl #41, worklog 284): newFP straight from rsp
+      ;; (`lea x-16(%rsp)`) after a result-less salloc, in place of a copy of
+      ;; rsp out of the salloc and an add: 4 instructions for the frame, not 6
+      (emit :add :l nf (rg +rsp+) (getcon (- x 16) fn))
+      (emit :salloc :l nil (getcon x fn) nil)))))
 
 ;;; `%r =l call lisp pushed F(env E, l START)` (qbcl #31, SBCL's CALL-VARIABLE,
 ;;; x86-64/call.lisp define-full-call with VARIABLE): the arguments are the

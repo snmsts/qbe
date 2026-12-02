@@ -774,6 +774,15 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
   (let ((op (ins-op i)) (k (ins-cls i)))
     (cond
       ((eq op :nop))
+      ;; not upstream (qbcl #41, worklog 284): `add rsp, c` (a Lisp call's
+      ;; new frame pointer, amd64-sbcl.lisp) is one `lea c(%rsp)`, not a copy
+      ;; of rsp and an add
+      ((and (eq op :add) (eq k :l) (reg-p (ins-arg0 i)) (eql (reg-id (ins-arg0 i)) +rsp+)
+            (con-p (ins-arg1 i)) (eq (con-kind (ins-arg1 i)) :bits) (null (con-flt (ins-arg1 i)))
+            (typep (con-value (ins-arg1 i)) '(signed-byte 32)))
+       (emit :addr :l (ins-to i)
+             (make-mem :base (rg +rsp+) :offset (make-con :kind :bits :value (con-value (ins-arg1 i))))
+             nil))
       ((eq op :xarg)                    ; folded into its list op (amd64-isel)
        (error "qbe: an xarg not followed by the list op it belongs to"))
       ((member op *sel-passthrough*) (sel-emit i fn))
