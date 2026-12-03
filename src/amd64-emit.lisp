@@ -769,7 +769,10 @@ cvtsd2ss in place a shufps $252."
   (argholds-plan fn)  ; not upstream (qbcl #11): `holdargs` (backend.lisp)
   (be-fill-live fn) (fill-loop fn) (fill-cost fn)
   (dbg-final-live fn) ; not upstream (qbcl #11 S3)
-  (spill fn) (rega fn)
+  (spill fn)
+  ;; not upstream (qbcl #41, worklog 294): amd64_sbcl only
+  (when (string= (target-name *target*) "amd64_sbcl") (sink-reloads fn))
+  (rega fn)
   (flag-exact-subs fn) ; not upstream (qbcl #41 P6b): an overflow jump's sub
   (argholds-check fn) ; not upstream (qbcl #11): nothing wrote a held home
   ;; not upstream (qbcl (ロ), confirmation 3): measurement only

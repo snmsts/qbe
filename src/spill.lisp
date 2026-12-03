@@ -305,3 +305,45 @@ in place and replaces in/out with register-resident sets (spill.c spill)."
     ;; align locals to 16 bytes (NAlign==3)
     (incf *sp-slot8* (logand *sp-slot8* 3))
     (incf (fn-slot fn) *sp-slot8*)))
+
+;;; ------------------------------------------------------------ sink reloads
+;;; Not upstream (qbcl #41, worklog 294).  A call clobbers every register in
+;;; amd64_sbcl's Lisp convention, so the spiller evicts every temp live across
+;;; it and reloads them all right after it -- also the ones used much later,
+;;; or on one path only (OUTPUT-SYMBOL: six reloads after a call).  Run after
+;;; spill, before rega: within a block, a reload (`%t = load` of %t's own
+;;; spill slot) moves down to just before the first instruction that uses or
+;;; defines %t, or to the block's end when none does.  A spill slot is written
+;;; only at its temp's definitions, so nothing in between changes it; a
+;;; shorter live range only frees registers.
+(defun reload-p (i)
+  (and (eq (ins-op i) :load) (slot-ref-p (ins-arg0 i)) (tmp-p (ins-to i))
+       (eql (slot-ref-n (ins-arg0 i)) (tmp-slot (ins-to i)))))
+
+(defun ins-touches-tmp-p (i tm)
+  (flet ((in (a) (or (eq a tm)
+                     (and (mem-ref-p a) (or (eq (mem-ref-base a) tm) (eq (mem-ref-index a) tm))))))
+    (or (eq (ins-to i) tm) (in (ins-arg0 i)) (in (ins-arg1 i))
+        (some (lambda (x) (eq x tm)) (ins-xargs i)))))
+
+(defun sink-reloads (fn)
+  (let ((moved 0))
+    (dolist (b (fn-blocks fn) moved)
+      (let ((ins (blk-ins b)))
+        (when (some #'reload-p ins)
+          ;; walk the reloads last to first, each sunk past what follows it
+          (let ((vec (coerce ins 'list)))
+            (loop for k from (1- (length vec)) downto 0
+                  for i = (nth k vec)
+                  when (reload-p i)
+                    do (let* ((tm (ins-to i))
+                              (rest (nthcdr (1+ k) vec))
+                              (j (position-if (lambda (x) (ins-touches-tmp-p x tm)) rest))
+                              (dest (or j (length rest))))
+                         (when (plusp dest)
+                           (setf vec (append (subseq vec 0 k)
+                                             (subseq rest 0 dest)
+                                             (list i)
+                                             (nthcdr dest rest)))
+                           (incf moved))))
+            (setf (blk-ins b) vec)))))))
