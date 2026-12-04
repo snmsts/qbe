@@ -454,9 +454,13 @@ jump to the routine, which takes the frame down itself."
           (emit :copy :l (rg (car sr)) (cdr sr) nil))
         ;; an `abs` displacement rides beside the mask, whose field is 0
         (setf (blk-jmp-arg b)
-              (if (abscon-p retasm)
-                  (make-call-ref (asmjmp-mask (mapcar #'car setregs) 0) retasm)
-                  (make-call-ref (asmjmp-mask (mapcar #'car setregs) retasm))))
+              (cond ((eq retasm :retmv)
+                     (unless (equal (sort (mapcar #'car setregs) #'<) (list +rcx+ +rsi+))
+                       (lisp-unsupported "lispretasm $__qbe_retmv needs lispsetreg of RCX and RSI only"))
+                     (make-call-ref (asmjmp-mask (mapcar #'car setregs) 0) :retmv))
+                    ((abscon-p retasm)
+                     (make-call-ref (asmjmp-mask (mapcar #'car setregs) 0) retasm))
+                    (t (make-call-ref (asmjmp-mask (mapcar #'car setregs) retasm)))))
         (return-from sel-ret-lisp))
       (when setregs (lisp-unsupported "lispsetreg without lispretasm"))
       (unless (or (eq j :retl) (and (eq j :ret0) setcount))
@@ -533,11 +537,16 @@ Returns (values vec setvals setcount setregs retasm); setvals is
            (push (cons r (ins-arg1 i)) setregs)))
         (:lispretasm
          ;; an integer, or `abs $name`: the routine's cell is known only at
-         ;; load time (qbcl fasl step 3)
-         (unless (or (and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
-                     (abscon-p (ins-arg0 i)))
-           (lisp-unsupported "lispretasm without a constant displacement"))
-         (setf retasm (if (abscon-p (ins-arg0 i)) (ins-arg0 i) (con-value (ins-arg0 i)))))
+         ;; load time (qbcl fasl step 3).  Not upstream (qbcl #41, decision
+         ;; 295): `lispretasm $__qbe_retmv` is SBCL's return-multiple done
+         ;; here, inline (*retmv-bytes*), no routine
+         (cond ((and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :addr)
+                     (equal (con-symname (ins-arg0 i)) "__qbe_retmv"))
+                (setf retasm :retmv))
+               ((or (and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
+                    (abscon-p (ins-arg0 i)))
+                (setf retasm (if (abscon-p (ins-arg0 i)) (ins-arg0 i) (con-value (ins-arg0 i)))))
+               (t (lisp-unsupported "lispretasm without a constant displacement"))))
         (t (push i out))))
     (when (and (not lispfn) (or setvals setcount setregs retasm))
       (lisp-unsupported "lispsetval/lispsetcount/lispsetreg/lispretasm outside a lisp function"))
@@ -1119,3 +1128,34 @@ ends in it and that @bad still holds only what lisp-argcheck-entry allowed
               do (unless (s8p rel) (error "qbe amd64_sbcl: &more prologue branch too far"))
                  (setf (aref v (1+ pos)) (logand rel #xff)))
         v))))
+
+;;; ------------------------------------------------- inline return-multiple
+;;; Not upstream (qbcl #41, decision 295): SBCL x86-64's RETURN-MULTIPLE
+;;; assembly routine (assem-rtns.lisp), done at the return itself: RCX the
+;;; count (a fixnum), RSI the values' start (value i at [RSI-8(i+1)]).  0..3
+;;; values: the registers, CF, leave; ret.  More: the values blitted down to
+;;; the caller's frame top, RSP below them, the first three in RDI / RSI /
+;;; RDX, stc, jmp to the return address.  The bytes were assembled with `as`
+;;; from *retmv-asm* and match the routine instruction for instruction.
+(defparameter *retmv-asm*
+  '("cmpl $2, %ecx" "je 1f" "jb 0f" "cmpl $6, %ecx" "jb 2f" "je 3f"
+    "leaq 16(%rbp), %rbx" "movq %rcx, %rdx" "movq 8(%rbp), %rax" "movq 0(%rbp), %rbp"
+    "xorl %r9d, %r9d"
+    "4: subq $8, %r9" "movq (%rsi,%r9), %r8" "movq %r8, (%rbx,%r9)" "subq $2, %rdx" "jnz 4b"
+    "leaq (%rbx,%r9), %rsp" "movq -8(%rbx), %rdi" "movq -16(%rbx), %rsi" "movq -24(%rbx), %rdx"
+    "stc" "jmp *%rax"
+    "0: leaq 16(%rbp), %rbx" "movq %r12, %rdi" "movq %r12, %rsi" "movq %r12, %rdx" "stc" "leave" "ret"
+    "1: movq -8(%rsi), %rdi" "clc" "leave" "ret"
+    "2: leaq 16(%rbp), %rbx" "movq -8(%rsi), %rdi" "movq %r12, %rdx" "movq -16(%rsi), %rsi" "stc" "leave" "ret"
+    "3: leaq 16(%rbp), %rbx" "movq -8(%rsi), %rdi" "movq -24(%rsi), %rdx" "movq -16(%rsi), %rsi" "stc" "leave" "ret"))
+
+(defparameter *retmv-bytes*
+  (coerce '(#x83 #xf9 #x02 #x74 #x50 #x72 #x3e #x83 #xf9 #x06 #x72 #x50 #x74 #x60 #x48 #x8d #x5d #x10
+            #x48 #x89 #xca #x48 #x8b #x45 #x08 #x48 #x8b #x6d #x00 #x45 #x31 #xc9 #x49 #x83 #xe9 #x08
+            #x4e #x8b #x04 #x0e #x4e #x89 #x04 #x0b #x48 #x83 #xea #x02 #x75 #xee #x4a #x8d #x24 #x0b
+            #x48 #x8b #x7b #xf8 #x48 #x8b #x73 #xf0 #x48 #x8b #x53 #xe8 #xf9 #xff #xe0 #x48 #x8d #x5d
+            #x10 #x4c #x89 #xe7 #x4c #x89 #xe6 #x4c #x89 #xe2 #xf9 #xc9 #xc3 #x48 #x8b #x7e #xf8 #xf8
+            #xc9 #xc3 #x48 #x8d #x5d #x10 #x48 #x8b #x7e #xf8 #x4c #x89 #xe2 #x48 #x8b #x76 #xf0 #xf9
+            #xc9 #xc3 #x48 #x8d #x5d #x10 #x48 #x8b #x7e #xf8 #x48 #x8b #x56 #xe8 #x48 #x8b #x76 #xf0
+            #xf9 #xc9 #xc3)
+          '(vector (unsigned-byte 8))))
