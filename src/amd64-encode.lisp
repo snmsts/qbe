@@ -953,9 +953,9 @@ not through enc-copy, which would pick the shorter movl."
 (defun enc-epilogue (e es &optional retref)
   (let ((fn (es-fn es)))
     ;; Lisp convention (be-emit-epilogue): no callee-saves; CF from the mask
-    (when (and (lisp-fn-p fn) retref (eq (call-ref-con retref) :retmv))
-      ;; qbcl #41 decision 295: return-multiple inline (amd64-sbcl.lisp)
-      (loop for byte across *retmv-bytes* do (e8 e byte))
+    (when (and (lisp-fn-p fn) retref (keywordp (call-ref-con retref)))
+      ;; qbcl #41 decision 295: an inline terminator (amd64-sbcl.lisp)
+      (loop for byte across (fifth (inline-terminator-of (call-ref-con retref))) do (e8 e byte))
       (return-from enc-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-asmjmp-p (call-ref-val retref)))
       (e8 e #x41) (e8 e #xff) (e8 e (modrm 2 4 4)) (e8 e #x24)    ; jmpq *disp32(%r12)

@@ -558,9 +558,9 @@ cvtsd2ss in place a shufps $252."
     ;; tells a CF-reading caller (SBCL's own code) single (0) or multiple (1)
     ;; values; leave and ret keep the flags.  RCX holds the count as a fixnum,
     ;; and r11 is free here, so CF = (RCX != fixnum 1) is `neg (rcx - 2)`.
-    (when (and (lisp-fn-p fn) retref (eq (call-ref-con retref) :retmv))
-      ;; qbcl #41 decision 295: return-multiple inline (amd64-sbcl.lisp)
-      (dolist (l *retmv-asm*) (format s "~C~a~%" #\Tab l))
+    (when (and (lisp-fn-p fn) retref (keywordp (call-ref-con retref)))
+      ;; qbcl #41 decision 295: an inline terminator (amd64-sbcl.lisp)
+      (dolist (l (fourth (inline-terminator-of (call-ref-con retref)))) (format s "~C~a~%" #\Tab l))
       (return-from be-emit-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-asmjmp-p (call-ref-val retref)))
       ;; a return through an SBCL assembly routine (qbcl #14): it takes the

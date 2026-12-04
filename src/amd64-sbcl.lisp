@@ -454,10 +454,11 @@ jump to the routine, which takes the frame down itself."
           (emit :copy :l (rg (car sr)) (cdr sr) nil))
         ;; an `abs` displacement rides beside the mask, whose field is 0
         (setf (blk-jmp-arg b)
-              (cond ((eq retasm :retmv)
-                     (unless (equal (sort (mapcar #'car setregs) #'<) (list +rcx+ +rsi+))
-                       (lisp-unsupported "lispretasm $__qbe_retmv needs lispsetreg of RCX and RSI only"))
-                     (make-call-ref (asmjmp-mask (mapcar #'car setregs) 0) :retmv))
+              (cond ((keywordp retasm)
+                     (let ((it (find retasm *inline-terminators* :key #'second)))
+                       (unless (equal (sort (mapcar #'car setregs) #'<) (sort (copy-list (third it)) #'<))
+                         (lisp-unsupported (format nil "lispretasm $~a needs lispsetreg of ~s only" (first it) (third it))))
+                       (make-call-ref (asmjmp-mask (mapcar #'car setregs) 0) retasm)))
                     ((abscon-p retasm)
                      (make-call-ref (asmjmp-mask (mapcar #'car setregs) 0) retasm))
                     (t (make-call-ref (asmjmp-mask (mapcar #'car setregs) retasm)))))
@@ -541,8 +542,8 @@ Returns (values vec setvals setcount setregs retasm); setvals is
          ;; 295): `lispretasm $__qbe_retmv` is SBCL's return-multiple done
          ;; here, inline (*retmv-bytes*), no routine
          (cond ((and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :addr)
-                     (equal (con-symname (ins-arg0 i)) "__qbe_retmv"))
-                (setf retasm :retmv))
+                     (inline-terminator (con-symname (ins-arg0 i))))
+                (setf retasm (first (inline-terminator (con-symname (ins-arg0 i))))))
                ((or (and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
                     (abscon-p (ins-arg0 i)))
                 (setf retasm (if (abscon-p (ins-arg0 i)) (ins-arg0 i) (con-value (ins-arg0 i)))))
@@ -1159,3 +1160,37 @@ ends in it and that @bad still holds only what lisp-argcheck-entry allowed
             #xc9 #xc3 #x48 #x8d #x5d #x10 #x48 #x8b #x7e #xf8 #x48 #x8b #x56 #xe8 #x48 #x8b #x76 #xf0
             #xf9 #xc9 #xc3)
           '(vector (unsigned-byte 8))))
+
+;;; ------------------------------------------------- inline tail-call-variable
+;;; Not upstream (qbcl #41, decision 295): SBCL x86-64's TAIL-CALL-VARIABLE
+;;; routine (assem-rtns.lisp prepare-for-tail-call-variable) at the call
+;;; itself: RSI the arguments' start (argument i at [RSI-8(i+1)], down to
+;;; RSP), RAX the function.  RCX the count from RSI - RSP; up to three in RDI /
+;;; RSI / RDX, more blitted to the frame's start; RSP set, the return address
+;;; pushed, jmp through the function's closure-fun slot.  Assembled with `as`;
+;;; the routine's instructions one for one.
+(defparameter *tcv-asm*
+  '("movq %rsi, %rcx" "subq %rsp, %rcx" "shrq $2, %rcx" "cmpq $6, %rcx" "jle 1f"
+    "movq %rsi, %r8" "movq -8(%r8), %rdi" "movq -16(%r8), %rsi" "movq -24(%r8), %rdx"
+    "xorl %ebx, %ebx" "leaq -6(%rcx), %r9"
+    "0: subq $8, %rbx" "movq -24(%r8,%rbx), %r10" "movq %r10, -8(%rbp,%rbx)" "subq $2, %r9" "jnz 0b"
+    "leaq -8(%rbp,%rbx), %rsp" "pushq 8(%rbp)" "jmp *-3(%rax)"
+    "1: movq -8(%rsi), %rdi" "movq -24(%rsi), %rdx" "movq -16(%rsi), %rsi"
+    "leaq -8(%rbp), %rsp" "pushq 8(%rbp)" "jmp *-3(%rax)"))
+
+(defparameter *tcv-bytes*
+  (coerce '(#x48 #x89 #xf1 #x48 #x29 #xe1 #x48 #xc1 #xe9 #x02 #x48 #x83 #xf9 #x06 #x7e #x34 #x49 #x89
+            #xf0 #x49 #x8b #x78 #xf8 #x49 #x8b #x70 #xf0 #x49 #x8b #x50 #xe8 #x31 #xdb #x4c #x8d #x49
+            #xfa #x48 #x83 #xeb #x08 #x4d #x8b #x54 #x18 #xe8 #x4c #x89 #x54 #x1d #xf8 #x49 #x83 #xe9
+            #x02 #x75 #xec #x48 #x8d #x64 #x1d #xf8 #xff #x75 #x08 #xff #x60 #xfd #x48 #x8b #x7e #xf8
+            #x48 #x8b #x56 #xe8 #x48 #x8b #x76 #xf0 #x48 #x8d #x65 #xf8 #xff #x75 #x08 #xff #x60 #xfd)
+          '(vector (unsigned-byte 8))))
+
+;;; The inline terminators `lispretasm $NAME` asks for (decision 295):
+;;; (name key registers-set asm bytes)
+(defparameter *inline-terminators*
+  (list (list "__qbe_retmv" :retmv (list +rcx+ +rsi+) *retmv-asm* *retmv-bytes*)
+        (list "__qbe_tcv" :tcv (list +rax+ +rsi+) *tcv-asm* *tcv-bytes*)))
+
+(defun inline-terminator (name) (rest (find name *inline-terminators* :key #'first :test #'equal)))
+(defun inline-terminator-of (key) (find key *inline-terminators* :key #'second))
