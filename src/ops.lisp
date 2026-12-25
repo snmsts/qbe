@@ -107,6 +107,7 @@
   "The textual mnemonic printed for an op keyword (matches optab[].name).
 A declared target op prints its IL name (target-ops.lisp); an op known only
 by an alias prints that alias."
+  (declare (notinline target-op-il-name)) ; its DEFSTRUCT comes later
   (let ((d (target-op op-keyword)))     ; target-ops.lisp, loaded later
     (cond
       (d (target-op-il-name d))

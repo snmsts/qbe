@@ -448,6 +448,7 @@ where a `lisp` function's value KEY arrives -- parameter KEY's register
 an UNBOXED-RETURN function): the `ret` value in the first fixed-call register
 of its class, `lispsetval N, %v` in the N-th of %v's class; no count, CF
 untouched (the mask's cf 3: the epilogue is leave; ret)."
+  (declare (ignore fn))
   (when (or setcount setregs retasm)
     (lisp-unsupported "lispsetcount / lispsetreg / lispretasm in a lisp unboxed function"))
   (let* ((j (blk-jmp-type b))
