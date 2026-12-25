@@ -99,14 +99,32 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 (defun lisp-fixed-arg-regs (fn vals)
   "Place the fixed-call arguments VALS ((cls . value) ...): their registers, in
 order (FIXED-CALL-ARG-LOCATION: words and descriptors in *lisp-fixed-gprs*,
-floats in XMM0..).  One on the stack is refused."
+floats in XMM0..), or (:stack j) for the J-th word past the registers, which
+goes where stack argument J of a standard call does ([rbp-16-8j])."
   (declare (ignore fn))
-  (let ((ng 0) (nf 0))
+  (let ((ng 0) (nf 0) (max (length *lisp-fixed-gprs*)))
     (mapcar (lambda (cv)
-              (if (member (car cv) '(:d :s))
-                  (prog1 (lisp-fixed-reg (car cv) nf) (incf nf))
-                  (prog1 (lisp-fixed-reg :l ng) (incf ng))))
+              (cond ((member (car cv) '(:d :s))
+                     (prog1 (lisp-fixed-reg (car cv) nf) (incf nf)))
+                    ((< ng max) (prog1 (lisp-fixed-reg :l ng) (incf ng)))
+                    (t (prog1 (list :stack (- ng max)) (incf ng)))))
             vals)))
+
+(defun lisp-fixed-nstk (places)
+  "How many of PLACES (lisp-fixed-arg-regs) are on the stack."
+  (count-if #'consp places))
+
+(defun emit-lisp-fixed-args (vals places frame)
+  "Emit (backwards) the moves of VALS into PLACES; the stack ones, stored
+first, relative to FRAME, the callee's frame pointer."
+  (loop for (cls . v) in (reverse vals) for p in (reverse places)
+        unless (consp p) do (emit :copy cls (rg p) v nil))
+  (lambda (fn)
+    (loop for (nil . v) in (reverse vals) for p in (reverse places)
+          when (consp p)
+            do (let ((a (newtmp "abi" :l fn)))
+                 (emit :storel :w nil v a)
+                 (emit :add :l a frame (getcon (- (+ 16 (* 8 (second p)))) fn))))))
 
 (defun lisp-mask (&key (nreg 0) env newfp (nvals 1) (cf 0) tail)
   (logior (ash 1 +lisp-call-bit+) (ash nreg 4) nvals (ash cf 8)
@@ -333,7 +351,7 @@ below rbp for a Lisp function instead of above it."
 (defun sel-par-lisp-fixed (fn pars argcs mores)
   "A `lisp fixed function`'s parameters (qbcl #41, SBCL's FIXED-ARGS entry):
 by class in the fixed-call registers (words and descriptors *lisp-fixed-gprs*,
-floats XMM0..), none on the stack, no count, no env, no &more."
+floats XMM0..), the words past them on the stack, no count, no env, no &more."
   (when (or argcs mores) (lisp-unsupported "lispargc / moreargs in a lisp fixed function"))
   (let ((vals (mapcar (lambda (i)
                         (unless (and (eq (ins-op i) :par) (member (ins-cls i) '(:l :d :s)))
@@ -342,14 +360,16 @@ floats XMM0..), none on the stack, no count, no env, no &more."
                       pars)))
     (let ((regs (lisp-fixed-arg-regs fn vals)))
       (loop for (cls . to) in vals for r in regs
-            do (emit :copy cls to (rg r) nil))
-      (setf (fn-lispstk fn) 0 (fn-lispmore fn) nil
+            do (if (consp r)
+                   (emit :load :l to (lisp-stack-arg-slot (second r)) nil)
+                   (emit :copy cls to (rg r) nil)))
+      (setf (fn-lispstk fn) (lisp-fixed-nstk regs) (fn-lispmore fn) nil
             (fn-lispfixed fn) (coerce regs 'vector))
       (let ((h (fn-argholds fn)))
         (when (and h (> (car h) (length regs)))
           (error "qbe amd64_sbcl: holdargs ~d, but ~a has ~d parameters" (car h) (fn-name fn) (length regs)))
         (when (and h (cdr h)) (lisp-unsupported "holdargs count in a lisp fixed function")))
-      (setf (fn-reg fn) (reduce (lambda (m r) (logior m (ash 1 r))) regs :initial-value 0))
+      (setf (fn-reg fn) (reduce (lambda (m r) (logior m (ash 1 r))) (remove-if #'consp regs) :initial-value 0))
       0)))
 
 (defun sel-par-lisp (fn pars argcs &optional mores)
@@ -405,7 +425,8 @@ where a `lisp` function's value KEY arrives -- parameter KEY's register
 (RDI/RSI/RDX) or incoming stack slot ([rbp-16-8j] for parameter 3+j), or for
 :count the argument count's register (RCX)."
   (cond ((and (vectorp (fn-lispfixed fn)) (integerp key))   ; qbcl #41: a fixed-args entry
-         (rg (aref (fn-lispfixed fn) key)))
+         (let ((p (aref (fn-lispfixed fn) key)))
+           (if (consp p) (lisp-stack-arg-slot (second p)) (rg p))))
         ((eq key :count) (rg +rcx+))
         ((< key +lisp-nregargs+) (rg (aref *lisp-arg-regs* key)))
         (t (lisp-stack-arg-slot (- key +lisp-nregargs+)))))
@@ -584,13 +605,13 @@ Returns (values vec setvals setcount setregs retasm); setvals is
 
 (defun sel-call-lisp-fixed (fn args call)
   "A fixed-args Lisp call (`call lisp fixed [unboxed]`, qbcl #41): as
-sel-call-lisp, with the arguments by class in the fixed-call registers, none
-on the stack, and no count.  Its results: the standard ones (cmovc after it),
+sel-call-lisp, with the arguments by class in the fixed-call registers, the
+words past them on the stack, and no count.  Its results: the standard ones (cmovc after it),
 or, unboxed, the fixed-call registers (lispval :lispfixval)."
   (let* ((vals (lisp-fixed-args args))
          (regs (lisp-fixed-arg-regs fn vals))
          (unboxed (eq (ins-arg1 call) :lisp-fixed-unboxed))
-         (x 24) (nf (newtmp "abi" :l fn)))
+         (x (* 8 (+ 3 (lisp-fixed-nstk regs)))) (nf (newtmp "abi" :l fn)))
     (when (and (ins-to call) (not unboxed) (not (eq (ins-cls call) :l)))
       (lisp-unsupported "non-l Lisp call result"))
     (if unboxed
@@ -599,13 +620,13 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
         (emit :copy :l (ins-to call) (rg +rdi+) nil))
     (emit :call :l nil (ins-arg0 call)
           (make-call-ref (logior (lisp-mask :nreg 0 :newfp t)
-                                 (lisp-fixed-args-mask regs)
+                                 (lisp-fixed-args-mask (remove-if #'consp regs))
                                  (if (eq (ins-arg1 call) :lisp-fixed-mv) (ash 1 +lisp-mvrecv-bit+) 0)
                                  (if unboxed (ash 1 +lisp-unboxed-bit+) 0))))
     (setf (ins-ctx (first *emitted*)) (ins-ctx call))
-    (loop for (cls . v) in (reverse vals) for reg in (reverse regs)
-          do (emit :copy cls (rg reg) v nil))
-    (emit :copy :l (rg +lisp-newfp-reg+) nf nil)
+    (let ((stores (emit-lisp-fixed-args vals regs nf)))
+      (emit :copy :l (rg +lisp-newfp-reg+) nf nil)
+      (funcall stores fn))
     (emit :storel :w nil (rg +rbp+) nf)
     ;; newFP straight from rsp, as sel-call-lisp (qbcl #41, worklog 284)
     (emit :add :l nf (rg +rsp+) (getcon (- x 16) fn))
@@ -773,11 +794,11 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
     ;; arguments by class in the fixed-call registers, no count
     (let* ((vals (lisp-fixed-args args)) (regs (lisp-fixed-arg-regs fn vals)))
       (emit :copy :l (rg +lisp-newfp-reg+) (ins-arg0 call) nil)
-      (loop for (cls . v) in (reverse vals) for reg in (reverse regs)
-            do (emit :copy cls (rg reg) v nil))
+      (setf (fn-lispstk fn) (max (fn-lispstk fn) (lisp-fixed-nstk regs)))
+      (funcall (emit-lisp-fixed-args vals regs (rg +rbp+)) fn)
       (setf (blk-jmp-type b) :ret0
             (blk-jmp-arg b) (make-call-ref (logior (lisp-mask :nreg 0 :tail t)
-                                                   (lisp-fixed-args-mask regs))))
+                                                   (lisp-fixed-args-mask (remove-if #'consp regs)))))
       (return-from sel-tail-lisp)))
   (let ((vals '()) (env nil))
     (dolist (i args)

@@ -2307,6 +2307,56 @@ export lisp function l $fxin_user(l %a, l %b) {
   %z =l call lisp $id(l %s)
   ret %z
 }
+# more words than the fixed-call registers (nine): the rest are stack arguments,
+# a standard call's argument 3 on.  fx11 folds its 11 words by s = 3 s + p, plus
+# the double; through a call, and a tail call from a function without any
+export lisp fixed function l $fx11(l %p1, l %p2, l %p3, l %p4, l %p5, d %x, l %p6, l %p7, l %p8, l %p9, l %p10, l %p11) {
+@start
+  %s1 =l copy %p1
+  %m2 =l mul %s1, 3
+  %s2 =l add %m2, %p2
+  %m3 =l mul %s2, 3
+  %s3 =l add %m3, %p3
+  %m4 =l mul %s3, 3
+  %s4 =l add %m4, %p4
+  %m5 =l mul %s4, 3
+  %s5 =l add %m5, %p5
+  %m6 =l mul %s5, 3
+  %s6 =l add %m6, %p6
+  %m7 =l mul %s6, 3
+  %s7 =l add %m7, %p7
+  %m8 =l mul %s7, 3
+  %s8 =l add %m8, %p8
+  %m9 =l mul %s8, 3
+  %s9 =l add %m9, %p9
+  %m10 =l mul %s9, 3
+  %s10 =l add %m10, %p10
+  %m11 =l mul %s10, 3
+  %s11 =l add %m11, %p11
+  %xi =l dtosi %x
+  %t =l add %s11, %xi
+  %z =l call lisp $id(l %t)
+  ret %z
+}
+export lisp function l $fx11_tail(l %a, l %b) {
+@start
+  %x =d sltof %b
+  %r =l call lisp fixed tail $fx11(l %a, l 2, l 3, l 4, l 5, d %x, l 6, l 7, l 8, l 9, l %b, l %a)
+  ret %r
+}
+export lisp function l $fx11_user(l %a, l %b) {
+@start
+  %x =d sltof %b
+  %r =l call lisp fixed $fx11(l %a, l 2, l 3, l 4, l 5, d %x, l 6, l 7, l 8, l 9, l %b, l %a)
+  %q =l call lisp $fx11_tail(l %a, l %b)
+  # %a, %b read again: the stores did not land on them
+  %d =l sub %r, %q
+  %e =l mul %d, 1000
+  %f =l add %r, %e
+  %g =l add %f, %a
+  %h =l add %g, %b
+  ret %h
+}
 # an unboxed function tail-calling another: the callee returns for it
 export lisp unboxed function d $ubtail(l %x) {
 @start
@@ -2647,7 +2697,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(), asmr(), asmrlive(), asmrloop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
-  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail(), ubret_user(), fxin_user();
+  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail(), ubret_user(), fxin_user(), fx11_user();
 extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
@@ -2742,6 +2792,7 @@ static void run_all(void) {
   check(\"fixed-args tail call\", call(fxtail, 5, 6, 0, 2), 5 + 60 + 100);
   check(\"unboxed return\", call(ubret_user, 10, 0, 0, 1), 81 + 11);
   check(\"fixed-args entries\", call(fxin_user, 3, 4, 0, 2), (3 + 30 + 400) + 9);
+  check(\"fixed-args stack arguments\", call(fx11_user, 7, 50, 0, 2), 487371);
   check(\"add3\", call(add3, 10, 20, 30, 3), 10 + 40 + 90);
   check(\"stack args\", call(via5, 5, 0, 0, 1), (1 + 4 + 9 + 16 + 25) + 5);
   long want = cl(7);
