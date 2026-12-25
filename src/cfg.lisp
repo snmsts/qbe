@@ -10,6 +10,20 @@
 
 (in-package #:qbe)
 
+(defun keep-boundaries (fn live)
+  "Not upstream (qbcl #41, P6e): FN's layout is about to lose the blocks not in
+LIVE.  A :boundary op (target-ops.lisp) in one of them starts a layout segment
+that may have live blocks left: it moves to the head of the segment's first
+live block (an error trap proved unreachable took the start of the elsewhere
+code with it).  A segment with no live block has no start."
+  (let ((moved '()))
+    (dolist (b (fn-blocks fn))
+      (let ((own (remove-if-not (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-boundary d))))
+                                (blk-ins b))))
+        (when own (setf moved '()))     ; a new segment
+        (cond ((not (gethash b live)) (when own (setf moved own)))
+              (moved (setf (blk-ins b) (append moved (blk-ins b)) moved '())))))))
+
 (defun fill-rpo (fn)
   "Number reachable blocks in reverse-postorder, build FN's rpo vector, and
 drop unreachable blocks from the layout list."
@@ -25,6 +39,7 @@ drop unreachable blocks from the layout list."
                  (incf po))))
       (rec (fn-start fn)))
     (let ((rpo (make-array po)))
+      (keep-boundaries fn visited)
       (setf (fn-blocks fn) (remove-if-not (lambda (b) (gethash b visited)) (fn-blocks fn)))
       (dolist (b (fn-blocks fn))
         (setf (blk-id b) (- po (blk-id b) 1))

@@ -537,6 +537,38 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
            (equal (sort (block-names seg) #'string<) (sort (block-names ctl) #'string<)))
     (format t "~&layout without a boundary: ~s~%layout with one:          ~s~%" (block-names ctl) (block-names seg))))
 
+;;; The block that starts a segment is proved unreachable (its condition is a
+;;; constant only gvn sees), a later one of the segment is not: the boundary
+;;; moves to that one.  A dead segment's own boundary goes with it.
+(flet ((holders (fn) (loop for b in (fn-blocks fn) when (blk-boundary-p b) collect (blk-name b))))
+  (let* ((fmt "function l $f(l %a) {
+@s
+	%x =l sub 5, 5
+	jnz %x, @dead, @m
+@m
+	jnz %a, @live, @r
+@r
+	ret %a
+@dead
+	testseg
+	%b =l call $g(l %a)
+	ret %b
+@~a
+	~a
+	%c =l call $h(l %a)
+	ret %c
+}")
+         (moved (through-gcm (format nil fmt "live" "")))
+         (own (through-gcm (format nil fmt "live" "testseg"))))
+    (check (format nil "gvn drops the segment's first block: ~s" (block-names moved))
+           (not (member "dead" (block-names moved) :test #'string=)))
+    (check (format nil "the segment starts at its first live block: ~s" (holders moved))
+           (equal (holders moved) '("live")))
+    (check (format nil "a dead segment's boundary does not join the next one's: ~s" (holders own))
+           (and (equal (holders own) '("live"))
+                (= 1 (count :test-seg (blk-ins (find "live" (fn-blocks own) :key #'blk-name :test #'string=))
+                            :key #'ins-op))))))
+
 ;;; 7. gaps before layout segments (qbcl #11 S5): a :boundary op with a :gap
 ;;;    makes the encoder leave that many bytes free before its segment.
 ;;;    `testgap` asks for *TEST-GAP* bytes; `testgapctl` is the same boundary
