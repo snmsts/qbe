@@ -244,11 +244,21 @@
       (be-emitf (omap-match :mul (ins-cls i)) i e)))
 
 (defun be-emit-sub (i e)
-  (if (and (ref= (ins-to i) (ins-arg1 i)) (not (ref= (ins-arg0 i) (ins-to i))))
-      (progn (be-emitins (make-instance 'ins :op :neg :cls (ins-cls i)
-                                        :to (ins-to i) :arg0 (ins-to i)) e)
-             (be-emitf "add%k %0, %=" i e))
-      (be-emitf (omap-match :sub (ins-cls i)) i e)))
+  (cond
+    ((not (and (ref= (ins-to i) (ins-arg1 i)) (not (ref= (ins-arg0 i) (ins-to i)))))
+     (be-emitf (omap-match :sub (ins-cls i)) i e))
+    ((= (cls-base* (ins-cls i)) 0)
+     (be-emitins (make-instance 'ins :op :neg :cls (ins-cls i)
+                                :to (ins-to i) :arg0 (ins-to i)) e)
+     (be-emitf "add%k %0, %=" i e))
+    ;; Float: upstream negates through a stashed sign mask; xmm15, as be-emit-div does,
+    ;; gives the same result (a - b, one rounding) without the mask.
+    (t
+     (setf (ins-arg1 i) (rg (+ +xmm0+ 15)))
+     (be-emitf "mov%k %=, %1" i e)
+     (be-emitf "mov%k %0, %=" i e)
+     (setf (ins-arg0 i) (ins-to i))
+     (be-emitf (omap-match :sub (ins-cls i)) i e))))
 
 (defun be-emit-neg (i e)
   (unless (ref= (ins-to i) (ins-arg0 i)) (be-emitf "mov%k %0, %=" i e))

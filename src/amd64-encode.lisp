@@ -208,8 +208,15 @@
         (t (error "enc: TODO fcopy ~s <- ~s" to a0))))))
 
 (defun enc-fbin (e i op commutative)
-  "addss/subss/mulss/divss and the sd forms: copy arg0->to, then op %arg1,%to."
+  "addss/subss/mulss/divss and the sd forms: copy arg0->to, then op %arg1,%to.
+When to is arg1 of a sub or div, that copy would overwrite the divisor / subtrahend
+first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
   (when (and commutative (ref= (ins-arg1 i) (ins-to i))) (rotatef (ins-arg0 i) (ins-arg1 i)))
+  (when (and (not commutative) (ref= (ins-arg1 i) (ins-to i))
+             (or (= op #x5e) (not (ref= (ins-arg0 i) (ins-to i)))))
+    (let ((x15 (rg (+ +xmm0+ 15))))
+      (enc-fcopy e x15 (ins-to i) (ins-cls i))
+      (setf (ins-arg1 i) x15)))
   (enc-fcopy e (ins-to i) (ins-arg0 i) (ins-cls i))
   (sse-op e (fpfx (ins-cls i)) op (ins-to i) (ins-arg1 i)))
 

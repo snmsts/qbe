@@ -469,6 +469,54 @@ export function l $writable(l %rb) {
           (bad (format nil "~a: the fp pool is named as the code refers to it" name)
                "code refers to ~s, pool defines ~s" refs pool)))))
 
+;;; A sub / div whose result lands in its right operand's register (the return value is
+;;; in xmm0, where %x arrives): the copy of the left operand into the result must not
+;;; overwrite the right one first. enc-fn did, and computed y/y; the text path does it
+;;; through xmm15. Each function encoded on its own against `as` of the text path, then
+;;; the text path run.
+(defparameter *reversed-fp*
+  '(("rdivd" "export function d $rdivd(d %x, d %y) { @s %r =d div %y, %x ret %r }")
+    ("rsubd" "export function d $rsubd(d %x, d %y) { @s %r =d sub %y, %x ret %r }")
+    ("rdivs" "export function s $rdivs(s %x, s %y) { @s %r =s div %y, %x ret %r }")
+    ("rsubs" "export function s $rsubs(s %x, s %y) { @s %r =s sub %y, %x ret %r }")))
+
+(defun text-bytes (asm)
+  "ASM assembled by *cc*: its .text section's bytes."
+  (let ((sf (tmp "qbe-x64win-enc.s")) (of (tmp "qbe-x64win-enc.o")) (bf (tmp "qbe-x64win-enc.bin")))
+    (with-open-file (s sf :direction :output :if-exists :supersede) (write-string asm s))
+    (uiop:run-program (list *cc* "-c" (uiop:native-namestring sf) "-o" (uiop:native-namestring of))
+                      :error-output :string)
+    (uiop:run-program (list "objcopy" "--only-section=.text" "-O" "binary"
+                            (uiop:native-namestring of) (uiop:native-namestring bf))
+                      :error-output :string)
+    (with-open-file (s bf :element-type '(unsigned-byte 8))
+      (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8)))) (read-sequence v s) v))))
+
+(cond
+  ((not *cc*) (incf *skip* 5) (format t "~&  skip reversed sub/div (no x86_64 Windows cc)~%"))
+  (t
+   (loop for (name src) in *reversed-fp*
+         do (handler-case
+                (let* ((enc (first (encode-all src qbe:*amd64-win-target*)))
+                       (as (text-bytes (win-asm src)))
+                       (as (subseq as 0 (min (length as) (length enc)))))
+                  (if (equalp enc as)
+                      (ok (format nil "win: enc-fn ~a = as" name))
+                      (bad (format nil "win: enc-fn ~a = as" name) "enc ~x~%   as ~x"
+                           (coerce enc 'list) (coerce as 'list))))
+              (error (e) (bad (format nil "win: enc-fn ~a = as" name) "~a" e))))
+   (check "reversed sub/div (y/x, y-x with x in the result register)"
+          (format nil "~{~a~%~}" (mapcar #'second *reversed-fp*))
+          "3.000000 4.000000 3.000000 4.000000"
+          :driver "#include <stdio.h>
+double rdivd(double, double); double rsubd(double, double);
+float rdivs(float, float); float rsubs(float, float);
+int main(void) {
+  printf(\"%f %f %f %f\\n\", rdivd(2.0, 6.0), rsubd(2.0, 6.0), rdivs(2.0f, 6.0f), rsubs(2.0f, 6.0f));
+  return 0;
+}
+")))
+
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
