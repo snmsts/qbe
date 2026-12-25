@@ -21,7 +21,7 @@
 ;;;;   floats/SSE: movss/movsd, add/sub/mul/div, cvt* int<->float & s<->d, ucomi
 ;;;;     compares, movd/movq cast; float const loads via RIP.
 ;;;;   data (enc-data / enc-stash): a `dat` -> octets + symbols + ABS64 ptr relocs;
-;;;;     the fp-const pool -> a rodata blob of size-aligned `.LfpN` -- so the JIT's
+;;;;     the fp-const pool -> a rodata blob of size-aligned `<asloc>fpN` -- so the JIT's
 ;;;;     RIP-relative loads (globals + float consts) resolve at run time.
 ;;;;   misc: cmov (xsel), test, xchg (swap), byte/half ext, div/rem, salloc
 ;;;;     (dynalloc frame), varargs (176B reg-save area), wide-immediate
@@ -585,8 +585,9 @@
     (when (fn-dynalloc fn)                        ; rsp moved by salloc: restore it first
       (rr-hw e #x89 (hwid +rbp+) (hwid +rsp+) 1)  ; movq %rbp, %rsp
       (alu-imm-hw e 5 (+ (es-fsz es) (* (es-nclob es) 8)) (hwid +rsp+) 1))  ; subq $..,%rsp
-    (loop for k from (1- (length *rclob*)) downto 0
-          for rc = (aref *rclob* k)
+    (loop with rclob = (tg-rclob)
+          for k from (1- (length rclob)) downto 0
+          for rc = (aref rclob k)
           when (logbitp rc (fn-reg fn))
             do (enc-pop e (hwid rc)))
     (cond ((= (es-fp es) +rbp+) (e8 e #xc9))                       ; leave
@@ -683,7 +684,7 @@
     (when (> (es-fsz es) 0)
       (alu-imm-hw e 5 (es-fsz es) (hwid +rsp+) 1))        ; subq $fsz, %rsp
     (when (fn-vararg fn) (enc-vararg-save e))             ; spill arg regs (va_start)
-    (loop for rc across *rclob*                            ; callee-save pushes
+    (loop for rc across (tg-rclob)                         ; callee-save pushes (the target's set)
           when (logbitp rc (fn-reg fn))
             do (enc-push e (hwid rc)) (incf (es-nclob es)))))
 
@@ -753,12 +754,12 @@
 
 (defun enc-stash ()
   "Encode the fp-constant pool (*stash*) -> (values octets symbols) for a rodata
-   obj.  Each entry lands size-aligned under the same quoted `.LfpN` name that
-   isel's rip-relative operands reference."
+   obj.  Each entry lands size-aligned under the same quoted `<asloc>fpN` name that
+   isel's rip-relative operands reference (`.LfpN` on sysv, `LfpN` on win / apple)."
   (let ((buf (make-octets)) (syms '()))
     (dotimes (i (fill-pointer *stash*))
       (destructuring-bind (bits . size) (aref *stash* i)
         (loop until (zerop (mod (fill-pointer buf) size)) do (vector-push-extend 0 buf))
-        (push (cons (format nil "\".Lfp~d\"" i) (fill-pointer buf)) syms)
+        (push (cons (format nil "\"~afp~d\"" (tg-asloc) i) (fill-pointer buf)) syms)
         (push-int buf bits size)))
     (values (coerce buf '(simple-array (unsigned-byte 8) (*))) (nreverse syms))))

@@ -412,6 +412,63 @@ int main(void) {
 }
 ")))
 
+;;; ============================ 4b. the JIT encoder follows the target (any host)
+(format t "~&--- 4b. JIT encoder (enc-fn / enc-stash) ---~%")
+
+;;; rb_writable keeps %cap in a callee-saved register across the call, which on
+;;; amd64_win is rsi -- callee-saved there, caller-saved on SysV.
+(defparameter *keep-across-call* "
+function l $readable(l %rb) {
+@start
+	%p =l add %rb, 64
+	%w =l loadl %p
+	ret %w
+}
+export function l $writable(l %rb) {
+@start
+	%capp =l add %rb, 8
+	%cap =l loadl %capp
+	%n =l call $readable(l %rb)
+	%room =l sub %cap, %n
+	ret %room
+}
+")
+
+(defun encode-all (src target)
+  "enc-fn every function of SRC for TARGET, then the fp pool -> (values codes fixups pool-symbols)."
+  (let ((qbe::*target* target) (codes '()) (fixups '()))
+    (qbe::reset-stash)
+    (dolist (fn (qbe:module-funcs (qbe:parse-string src)))
+      (qbe:be-backend-pipeline fn)
+      (multiple-value-bind (bytes syms fx) (qbe::enc-fn fn)
+        (declare (ignore syms))
+        (push bytes codes) (setf fixups (append fixups fx))))
+    (multiple-value-bind (bytes syms) (qbe::enc-stash)
+      (declare (ignore bytes))
+      (values (nreverse codes) fixups (mapcar #'car syms)))))
+
+(let ((win (car (last (encode-all *keep-across-call* qbe:*amd64-win-target*))))
+      (elf (car (last (encode-all *keep-across-call* qbe:*amd64-sysv-target*))))
+      (tail (coerce '(#x5e #xc9 #xc3) '(vector (unsigned-byte 8)))))   ; pop rsi / leave / ret
+  (if (and (search "pushq %rsi" (win-asm *keep-across-call*)) (search tail win))
+      (ok "win: enc-fn saves rsi like the asm path")
+      (bad "win: enc-fn saves rsi like the asm path" "epilogue ~x" (coerce (subseq win (max 0 (- (length win) 6))) 'list)))
+  (if (search tail elf)
+      (bad "sysv: rsi is not callee-saved" "rsi popped in ~x" (coerce elf 'list))
+      (ok "sysv: rsi is not callee-saved")))
+
+(dolist (tg (list qbe:*amd64-win-target* qbe:*amd64-sysv-target* qbe::*amd64-apple-target*))
+  (multiple-value-bind (codes fixups pool) (encode-all *fp-pool* tg)
+    (declare (ignore codes))
+    (let* ((name (qbe::target-name tg))
+           (refs (remove-duplicates (loop for f in fixups for s = (getf f :symbol)
+                                          when (search "fp" s) collect s)
+                                    :test #'string=)))
+      (if (and refs (subsetp refs pool :test #'string=))
+          (ok (format nil "~a: the fp pool is named as the code refers to it" name) refs)
+          (bad (format nil "~a: the fp pool is named as the code refers to it" name)
+               "code refers to ~s, pool defines ~s" refs pool)))))
+
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
