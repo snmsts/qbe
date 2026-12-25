@@ -352,7 +352,10 @@
     (when (member (blk-jmp-type b) '(:jfio :jfiult))
       (let ((cell (let ((last nil))
                     (loop for c on (blk-ins b)
-                          when (member (ins-op (car c)) *overflow-flag-ops*) do (setf last c))
+                          when (member (ins-op (car c)) *overflow-flag-ops*) do (setf last c)
+                          ;; an ordinary unsigned compare's jump is :jfiult
+                          ;; too: it reads the compare's flags, not a sub's
+                          when (member (ins-op (car c)) '(:xcmp :xtest)) do (setf last nil))
                     last)))
         (when cell
           (let* ((i (car cell)) (to (ins-to i)) (x (ins-arg0 i)) (cls (ins-cls i)))

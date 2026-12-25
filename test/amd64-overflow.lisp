@@ -56,6 +56,19 @@ export function l $add_ov_k(l %x) {
 @ov
   ret 7777
 }
+# not an overflow test: the jump is the compare's (`jb` as well), the sub
+# before it may give its result y's register with a constant minuend
+export function l $neg_then_ult(l %x) {
+@s
+  %y =l or %x, 1
+  %r =l sub 0, %y
+  %o =w cultl %r, 5
+  jnz %o, @a, @b
+@a
+  ret %r
+@b
+  ret 5
+}
 # a constant minus a register.  Where register allocation gives the result
 # y's register, the sub is emitted neg + add, whose OF is not the sub's: qbcl
 # run177, (- 1 b) with b most-negative-fixnum, missed the overflow.  The
@@ -227,7 +240,7 @@ export function l $add_ov_used(l %x, l %y) {
 #include <stdint.h>
 #include <stdlib.h>
 extern int64_t add_ov(int64_t, int64_t), sub_ov(int64_t, int64_t), add_ov_k(int64_t), add_ov_used(int64_t, int64_t), ksub_ov(int64_t), bigsub_ov(int64_t), add_ov_sw(int64_t, int64_t), dbl_ov(int64_t), mul_ov(int64_t, int64_t), mul_ov_k(int64_t), neg_ov(int64_t);
-extern uint64_t uadd_ov(uint64_t, uint64_t), uadd_ov_k(uint64_t), usub_ov(uint64_t, uint64_t), uksub_ov(uint64_t);
+extern uint64_t uadd_ov(uint64_t, uint64_t), uadd_ov_k(uint64_t), usub_ov(uint64_t, uint64_t), uksub_ov(uint64_t), neg_then_ult(uint64_t);
 int64_t ident(int64_t x) { return x; }
 static long checks, fails;
 #define CHECK(name, got, want) do { checks++; if ((got) != (want)) { if (fails++ < 10) \\
@@ -265,7 +278,8 @@ int main(void) {
                                CHECK(\"mul_ov_k\", mul_ov_k(a), want_mul(a, 1000));
                                CHECK(\"neg_ov\", neg_ov(a), want_sub(0, a));
                                CHECK(\"uadd_ov_k\", uadd_ov_k(a), want_uadd(a, 8));
-                               CHECK(\"uksub_ov\", uksub_ov(a), want_uksub(a)); }
+                               CHECK(\"uksub_ov\", uksub_ov(a), want_uksub(a));
+                               { uint64_t nr = -((uint64_t)a | 1); CHECK(\"neg_then_ult\", neg_then_ult(a), nr < 5 ? nr : 5); } }
   printf(\"%ld checks, %ld failed\\n\", checks, fails);
   return fails != 0;
 }

@@ -40,6 +40,14 @@ drop unreachable blocks from the layout list."
       (rec (fn-start fn)))
     (let ((rpo (make-array po)))
       (keep-boundaries fn visited)
+      ;; cfg.c fillrpo's edgedel: a phi of a live block loses the arguments
+      ;; that came from the blocks dropped here
+      (dolist (b (fn-blocks fn))
+        (unless (gethash b visited)
+          (dolist (s (list (blk-s1 b) (blk-s2 b)))
+            (when (and s (gethash s visited))
+              (dolist (p (blk-phis s))
+                (setf (phi-args p) (remove b (phi-args p) :key #'car :test #'eq)))))))
       (setf (fn-blocks fn) (remove-if-not (lambda (b) (gethash b visited)) (fn-blocks fn)))
       (dolist (b (fn-blocks fn))
         (setf (blk-id b) (- po (blk-id b) 1))
