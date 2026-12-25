@@ -16,6 +16,10 @@
 
 (in-package #:qbe)
 
+;;; operand sizes, for REGTOA (amd64-emit.lisp)
+(defconstant +slong+ 0) (defconstant +sword+ 1)
+(defconstant +sshort+ 2) (defconstant +sbyte+ 3)
+
 ;;; ------------------------------------------------------- register model
 ;;; QBE amd64 register ids (amd64/all.h): RXX=0, then:
 (defparameter *amd64-reg-spec*

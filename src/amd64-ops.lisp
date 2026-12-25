@@ -53,7 +53,7 @@
   :il-name "xtzcnt" :targets ("amd64_sysv" "amd64_apple" "amd64_win" "amd64_sbcl")
   :result nil :args (:l) :effect :writes-state
   :emit (lambda (i e)
-          (es-out e "~Ctzcntq %~a, %rdx~%" #\Tab (regtoa (reg-id (ins-arg0 i)) +slong+)))
+          (es-out e "~Ctzcntq %~a, %rdx~%" (tab-char) (regtoa (reg-id (ins-arg0 i)) +slong+)))
   :encode (lambda (e i) (sse-op e #xf3 #xbc (rg +rdx+) (ins-arg0 i) 1)))
 
 (define-target-op :ctz
@@ -159,9 +159,9 @@
                  (s (es-stream e)))
             (flet ((r (x) (regtoa (reg-id x) +slong+)))
               (cond ((and (ref= to hi) (not (ref= to lo)))
-                     (format s "~Cshldq $~d, %~a, %~a~%" #\Tab (- 64 n) (r lo) (r to)))
+                     (format s "~Cshldq $~d, %~a, %~a~%" (tab-char) (- 64 n) (r lo) (r to)))
                     (t (be-emitcopy to lo :l e)
-                       (format s "~Cshrdq $~d, %~a, %~a~%" #\Tab n (r hi) (r to)))))))
+                       (format s "~Cshrdq $~d, %~a, %~a~%" (tab-char) n (r hi) (r to)))))))
   :encode (lambda (e i)
             (let* ((to (ins-to i)) (lo (ins-arg0 i)) (hi (ins-arg1 i))
                    (n (con-rawbits (first (ins-xargs i)))))
@@ -216,7 +216,7 @@
 
 (define-target-op :xcpuidtsc
   :il-name "xcpuidtsc" :targets ("amd64_sbcl") :result nil :args () :effect :writes-state
-  :emit (lambda (i e) (declare (ignore i)) (es-out e "~Ccpuid~%~Crdtsc~%" #\Tab #\Tab))
+  :emit (lambda (i e) (declare (ignore i)) (es-out e "~Ccpuid~%~Crdtsc~%" (tab-char) (tab-char)))
   :encode (lambda (e i) (declare (ignore i)) (e8 e #x0F) (e8 e #xA2) (e8 e #x0F) (e8 e #x31)))
 
 (defun sel-regs-written (outs inputs)
@@ -288,8 +288,8 @@ INPUTS, whose copies into them come before it and define them)."
   :emit (lambda (i e)
           (let ((to (ins-to i)) (a (ins-arg0 i)) (s (es-stream e)))
             (unless (ref= to a)
-              (format s "~Cxorl %~a, %~a~%" #\Tab (regtoa (reg-id to) +sword+) (regtoa (reg-id to) +sword+)))
-            (format s "~Cpopcntq %~a, %~a~%" #\Tab (regtoa (reg-id a) +slong+) (regtoa (reg-id to) +slong+))))
+              (format s "~Cxorl %~a, %~a~%" (tab-char) (regtoa (reg-id to) +sword+) (regtoa (reg-id to) +sword+)))
+            (format s "~Cpopcntq %~a, %~a~%" (tab-char) (regtoa (reg-id a) +slong+) (regtoa (reg-id to) +slong+))))
   :encode (lambda (e i)
             (let ((to (ins-to i)) (a (ins-arg0 i)))
               (unless (ref= to a)
@@ -340,7 +340,7 @@ INPUTS, whose copies into them come before it and define them)."
 XMM but the global ones and the op's result right after the op, before the
 restores -- what a routine that does clobber every register would leave.
 A value live across the op that the saves missed then shows as wrong."
-  (when #+sbcl (sb-ext:posix-getenv "QBE_SAVES_TRASH") #-sbcl nil
+  (when (sb-ext:posix-getenv "QBE_SAVES_TRASH")
     (let ((to (and (reg-p (ins-to i)) (reg-id (ins-to i)))))
       (loop for r from +rax+ to +r15+
             unless (or (eql r to) (logbitp r (tg-rglob)))
@@ -368,15 +368,15 @@ A value live across the op that the saves missed then shows as wrong."
 (defun emit-saves (i e)
   (let ((s (es-stream e)))
     (multiple-value-bind (g x) (saves-split i)
-      (dolist (r g) (format s "~Cpushq %~a~%" #\Tab (regtoa r +slong+)))
+      (dolist (r g) (format s "~Cpushq %~a~%" (tab-char) (regtoa r +slong+)))
       (when x
-        (format s "~Csubq $~d, %rsp~%" #\Tab (* 16 (length x)))
-        (loop for r in x for j from 0 do (format s "~Cmovdqu %~a, ~d(%rsp)~%" #\Tab (regtoa r +slong+) (* 16 j)))))))
+        (format s "~Csubq $~d, %rsp~%" (tab-char) (* 16 (length x)))
+        (loop for r in x for j from 0 do (format s "~Cmovdqu %~a, ~d(%rsp)~%" (tab-char) (regtoa r +slong+) (* 16 j)))))))
 
 (defun emit-restores (i e)
   (let ((s (es-stream e)))
     (multiple-value-bind (g x) (saves-split i)
       (when x
-        (loop for r in x for j from 0 do (format s "~Cmovdqu ~d(%rsp), %~a~%" #\Tab (* 16 j) (regtoa r +slong+)))
-        (format s "~Caddq $~d, %rsp~%" #\Tab (* 16 (length x))))
-      (dolist (r (reverse g)) (format s "~Cpopq %~a~%" #\Tab (regtoa r +slong+))))))
+        (loop for r in x for j from 0 do (format s "~Cmovdqu ~d(%rsp), %~a~%" (tab-char) (* 16 j) (regtoa r +slong+)))
+        (format s "~Caddq $~d, %rsp~%" (tab-char) (* 16 (length x))))
+      (dolist (r (reverse g)) (format s "~Cpopq %~a~%" (tab-char) (regtoa r +slong+))))))

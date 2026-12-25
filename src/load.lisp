@@ -10,6 +10,8 @@
 
 (in-package #:qbe)
 
+(defvar *loadopt-debug* nil)
+
 (defconstant +nbit+ 64)
 
 ;;; ------------------------------------------------------------------- Alias
@@ -418,7 +420,6 @@
       (ld-splice fn log))
     (when *loadopt-debug* (format *error-output* "~&> After load elimination:~%~a" (print-fn-to-string fn)))))
 
-(defvar *loadopt-debug* nil)
 
 (defun ld-splice (fn log)
   "Interleave the sorted insertion LOG back into each block (load.c loadopt
@@ -673,7 +674,7 @@
   (when *coalesce-debug*
     (format *error-output* "~&> Slot coalescing:~%")
     (when kill-names
-      (format *error-output* "~ckill [~{ %~a~} ]~%" #\Tab kill-names))
+      (format *error-output* "~ckill [~{ %~a~} ]~%" (tab-char) kill-names))
     (format *error-output* "~csums ~d/~d/~d (killed/fused/total)~%~%~a"
-            #\Tab freed fused total (print-fn-to-string fn)))
+            (tab-char) freed fused total (print-fn-to-string fn)))
   fn)

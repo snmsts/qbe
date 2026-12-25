@@ -34,7 +34,7 @@
                (adv () `(incf (lx-pos l))))
       ;; skip blanks (not newlines)
       (loop while (and (< (lx-pos l) n)
-                       (member (c) '(#\Space #\Tab)))
+                       (or (char= (c) #\Space) (char= (c) (tab-char))))
             do (adv))
       (when (>= (lx-pos l) n) (return-from lx-scan '(:eof)))
       (let ((ch (c)))

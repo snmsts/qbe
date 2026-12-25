@@ -60,6 +60,18 @@ caller's rbp-relative spill reloads that the allocator places before the call.")
 ;;; *lisp-nlx-entry-regs* (qbcl docs/portability-audit.md, pattern 1).
 (defparameter *lisp-mv-regs* (list +rbx+ +rcx+)
   "Registers holding (start count) after an unknown-values Lisp call.")
+(defvar *inline-terminators*)            ; below, by the code it lists
+;;; What an unwinder passes to a jump-in entry, in the order of the IL's
+;;; readers: SBCL x86-64's unwind and throw jump in with the start of the
+;;; values in RBX and their count in RCX ("nlx-entry expects start in RBX and
+;;; count in RCX", assem-rtns.lisp:358; the entry VOPs, nlx.lisp:109-231).
+;;; A target description item, not a literal in the code below: another
+;;; target names its own registers here (qbcl docs/portability-audit.md,
+;;; pattern 1; nlx-design.md decision 4).
+(defparameter *lisp-nlx-entry-regs* (list +rbx+ +rcx+)
+  "Registers holding (start count) when an unwinder enters a jump-in entry.")
+(defparameter *lisp-nlx-entry-ops* '(:nlxstart :nlxcount)
+  "The IL ops reading *lisp-nlx-entry-regs*, position for position.")
 ;;; Where the prologue of a `&more` function (`moreargs`, qbcl #17) leaves the
 ;;; context: the address of the first argument past the fixed ones; the i-th
 ;;; is at [ctx - 8i].  RBX, as SBCL's own COPY-MORE-ARG uses it as a scratch;
@@ -847,18 +859,6 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
 ;;; in `nlxreturn`, a bare `ret` back into the unwinder.  rsp must then be
 ;;; where it was on entry, which it is unless L itself moved it (salloc).
 
-;;; What an unwinder passes to a jump-in entry, in the order of the IL's
-;;; readers: SBCL x86-64's unwind and throw jump in with the start of the
-;;; values in RBX and their count in RCX ("nlx-entry expects start in RBX and
-;;; count in RCX", assem-rtns.lisp:358; the entry VOPs, nlx.lisp:109-231).
-;;; A target description item, not a literal in the code below: another
-;;; target names its own registers here (qbcl docs/portability-audit.md,
-;;; pattern 1; nlx-design.md decision 4).
-(defparameter *lisp-nlx-entry-regs* (list +rbx+ +rcx+)
-  "Registers holding (start count) when an unwinder enters a jump-in entry.")
-(defparameter *lisp-nlx-entry-ops* '(:nlxstart :nlxcount)
-  "The IL ops reading *lisp-nlx-entry-regs*, position for position.")
-
 (defun lisp-nlx-entries (fn)
   "abi1 for amd64_sbcl: check every jump-in entry and open it with the clobber.
 `nlxstart`/`nlxcount` at the head of the entry become copies out of the
@@ -951,12 +951,12 @@ V) (cmpl $V, scratch), on fixnums (2n)."
     (with-output-to-string (s)
       (dolist (st steps)
         (if (eq st :test)
-            (format s "~Ctestl %ecx, %ecx~%" #\Tab)
+            (format s "~Ctestl %ecx, %ecx~%" (tab-char))
             (ecase (first st)
-              (:cmp-count (format s "~Ccmpl $~d, %ecx~%" #\Tab (second st)))
-              (:lea (format s "~Cleal ~d(%rcx), %ebx~%" #\Tab (second st)))
-              (:cmp-scratch (format s "~Ccmpl $~d, %ebx~%" #\Tab (second st))))))
-      (when cc (format s "~Cj~a ~a~%" #\Tab cc label)))))
+              (:cmp-count (format s "~Ccmpl $~d, %ecx~%" (tab-char) (second st)))
+              (:lea (format s "~Cleal ~d(%rcx), %ebx~%" (tab-char) (second st)))
+              (:cmp-scratch (format s "~Ccmpl $~d, %ebx~%" (tab-char) (second st))))))
+      (when cc (format s "~Cj~a ~a~%" (tab-char) cc label)))))
 
 (defun lisp-argcheck-bytes (ck)
   "The check's compare steps as the bytes `as` makes of them (the jump is the
@@ -1060,7 +1060,7 @@ ends in it and that @bad still holds only what lisp-argcheck-entry allowed
   (unless (= *lisp-more-ctx-reg* +rbx+)
     (error "qbe amd64_sbcl: the &more prologue is written for RBX"))
   (with-output-to-string (s)
-    (flet ((i (fmt &rest args) (format s "~C~?~%" #\Tab fmt args)))
+    (flet ((i (fmt &rest args) (format s "~C~?~%" (tab-char) fmt args)))
       (i "leaq ~d(%rbp), %rbx" (- (+ fsz 8)))
       (i "movq %rcx, %r8")
       (i "subq $~d, %r8" (* 2 n))

@@ -106,8 +106,7 @@ QBE_GCROOTS_DERIVED (\"a\" or \"c\"), default :c.")
 ;;; built with UIOP (packages.lisp); without it, the implementation's own.
 (defun qbe-getenv (name)
   #+qbe-cl-uiop (uiop:getenv name)
-  #-qbe-cl-uiop (progn #+sbcl (sb-ext:posix-getenv name)
-                       #-sbcl (progn name nil)))
+  #-qbe-cl-uiop (sb-ext:posix-getenv name))
 
 (defun gcroots-variant ()
   (or *gcroots-derived*
@@ -366,7 +365,7 @@ gcroots saw objects in FN."
   (let ((path (qbe-getenv "QBE_GCROOTS_STATS")))
     (when (and path (plusp (length path)) (equal *gcr-stat-fn* (fn-name fn)))
       ;; one file per process (PATH.<pid>): the suite runs many at once
-      (with-open-file (s (format nil "~a.~d" path #+sbcl (sb-unix:unix-getpid) #-sbcl 0)
+      (with-open-file (s (format nil "~a.~d" path (sb-unix:unix-getpid))
                          :direction :output :if-exists :append :if-does-not-exist :create)
         (format s "~a ~(~a~) keepalives=~d misses=~d spills=~d~%"
                 (fn-name fn) (gcroots-variant) *gcr-stat-keepalives* *gcr-stat-misses*

@@ -142,21 +142,21 @@ trade places)."
   (lambda (i e)
     (flet ((r (x) (regtoa (reg-id x) +slong+)))
       (case kind
-        (:zero (es-out e "~C~a %~a, %~a~%" #\Tab (if (string= mnem "zeropd") "xorpd" "xorps")
+        (:zero (es-out e "~C~a %~a, %~a~%" (tab-char) (if (string= mnem "zeropd") "xorpd" "xorps")
                        (r (ins-to i)) (r (ins-to i))))
         ;; one operand, the whole destination written: no two-address copy
-        (:un (es-out e "~C~a %~a, %~a~%" #\Tab mnem (r (ins-arg0 i)) (r (ins-to i))))
-        (:mask (es-out e "~C~a %~a, %~a~%" #\Tab mnem (r (ins-arg0 i))
+        (:un (es-out e "~C~a %~a, %~a~%" (tab-char) mnem (r (ins-arg0 i)) (r (ins-to i))))
+        (:mask (es-out e "~C~a %~a, %~a~%" (tab-char) mnem (r (ins-arg0 i))
                        (regtoa (reg-id (ins-to i)) +sword+)))
         (t
          (multiple-value-bind (to a1 pre) (vec-prepare i commutes)
            (loop for (d . s) in pre do (be-emitcopy d s :v e))
            (ecase kind
              ((:bin :cmp)
-              (es-out e "~C~a " #\Tab mnem)
+              (es-out e "~C~a " (tab-char) mnem)
               (if (mem-p a1) (emit-mem a1 e) (es-out e "%~a" (r a1)))
               (es-out e ", %~a~%" (r to)))
-             (:shuf (es-out e "~C~a $~d, %~a, %~a~%" #\Tab mnem (vec-imm i) (r to) (r to))))))))))
+             (:shuf (es-out e "~C~a $~d, %~a, %~a~%" (tab-char) mnem (vec-imm i) (r to) (r to))))))))))
 
 (defun vec-encode (prefix opcode kind commutes)
   (lambda (e i)
@@ -264,7 +264,7 @@ trade places)."
      :result :l :args '(,cls) :effect :pure :ctx :before
      :isel (vec-cvt-isel ,cls)
      :emit (lambda (i e)
-             (es-out e "~C~a " #\Tab ,name)
+             (es-out e "~C~a " (tab-char) ,name)
              (let ((a (ins-arg0 i)))
                (if (reg-p a) (es-out e "%~a" (regtoa (reg-id a) +slong+)) (emit-mem a e)))
              (es-out e ", %~a~%" (regtoa (reg-id (ins-to i)) +slong+)))
@@ -288,9 +288,9 @@ trade places)."
      :emit (lambda (i e)
              (let ((to (ins-to i)) (a (ins-arg0 i)))
                (unless (ref= to a)
-                 (es-out e "~C~a %~a, %~a~%" #\Tab ,(if (eq cls :d) "xorpd" "xorps")
+                 (es-out e "~C~a %~a, %~a~%" (tab-char) ,(if (eq cls :d) "xorpd" "xorps")
                          (regtoa (reg-id to) +slong+) (regtoa (reg-id to) +slong+)))
-               (es-out e "~C~a " #\Tab ,name)
+               (es-out e "~C~a " (tab-char) ,name)
                (if (reg-p a) (es-out e "%~a" (regtoa (reg-id a) +slong+)) (emit-mem a e))
                (es-out e ", %~a~%" (regtoa (reg-id to) +slong+))))
      :encode (lambda (e i)

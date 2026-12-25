@@ -8,6 +8,12 @@
 
 (in-package #:qbe)
 
+;;; The tab, as a call: SBCL's cross-compiler (qbcl #41, P6e e3) takes no
+;;; literal character outside the standard ones.  For the same reason the
+;;; docstrings are ASCII and no file but driver.lisp tests #+sbcl.
+(declaim (inline tab-char))
+(defun tab-char () (code-char 9))
+
 ;;; Public operations a user may write as instructions (ops.h, before Onop).
 ;;; Order preserved for reference; only names matter at M0.
 (defparameter *public-op-names*

@@ -331,7 +331,7 @@ it then missed, and the dead inner sink copies it adds stayed after the call
   "gcm.c sinkref: if R is a cheap value defined outside B, return a fresh snk
    copy placed in B (emitting it), else R.  The recursive rewrites of the copy's
    own args are DISCARDED (qbe emits by value), so inner sinks become dead
-   copies — replicated faithfully."
+   copies -- replicated faithfully."
   (if (not (tmp-p r))
       r
       (let ((tm r))

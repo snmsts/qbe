@@ -111,12 +111,12 @@
 (defun load-operand (r cls which fr stream)
   (let ((reg (if (eq which :a) (reg-a cls) (reg-c cls))))
     (cond
-      ((tmp-p r) (format stream "~amov~a ~a, ~a~%" #\Tab (suffix cls) (slot-ref fr r) reg))
-      ((con-p r) (format stream "~amov~a ~a, ~a~%" #\Tab (suffix cls) (const-imm r cls) reg))
+      ((tmp-p r) (format stream "~amov~a ~a, ~a~%" (tab-char) (suffix cls) (slot-ref fr r) reg))
+      ((con-p r) (format stream "~amov~a ~a, ~a~%" (tab-char) (suffix cls) (const-imm r cls) reg))
       (t (error "amd64: bad operand ~s" r)))))
 
 (defun store-a (to cls fr stream)
-  (format stream "~amov~a ~a, ~a~%" #\Tab (suffix cls) (reg-a cls) (slot-ref fr to)))
+  (format stream "~amov~a ~a, ~a~%" (tab-char) (suffix cls) (reg-a cls) (slot-ref fr to)))
 
 ;;; ------------------------------------------------------------ instructions
 
@@ -128,7 +128,7 @@
        (let ((k (car param-counter)))
          (when (>= k (length *sysv-arg-gpr*)) (error "amd64: too many register params"))
          (setf (car param-counter) (1+ k))
-         (format stream "~amov~a ~a, ~a~%" #\Tab (suffix cls)
+         (format stream "~amov~a ~a, ~a~%" (tab-char) (suffix cls)
                  (let ((regs (aref *sysv-arg-gpr* k))) (if (eq cls :l) (car regs) (cdr regs)))
                  (slot-ref fr (ins-to i)))))
       ((eq op :copy)
@@ -136,20 +136,20 @@
        (store-a (ins-to i) cls fr stream))
       ((eq op :neg)
        (load-operand (ins-arg0 i) cls :a fr stream)
-       (format stream "~aneg~a ~a~%" #\Tab (suffix cls) (reg-a cls))
+       (format stream "~aneg~a ~a~%" (tab-char) (suffix cls) (reg-a cls))
        (store-a (ins-to i) cls fr stream))
       ((assoc op *binop-mnemonic*)
        (load-operand (ins-arg0 i) cls :a fr stream)
        (load-operand (ins-arg1 i) cls :c fr stream)
-       (format stream "~a~a~a ~a, ~a~%" #\Tab (cdr (assoc op *binop-mnemonic*))
+       (format stream "~a~a~a ~a, ~a~%" (tab-char) (cdr (assoc op *binop-mnemonic*))
                (suffix cls) (reg-c cls) (reg-a cls))
        (store-a (ins-to i) cls fr stream))
       (cmp
        (destructuring-bind (cc . ocls) cmp
          (load-operand (ins-arg0 i) ocls :a fr stream)
          (load-operand (ins-arg1 i) ocls :c fr stream)
-         (format stream "~acmp~a ~a, ~a~%" #\Tab (suffix ocls) (reg-c ocls) (reg-a ocls))
-         (format stream "~aset~a %al~%~amovzbl %al, %eax~%" #\Tab cc #\Tab)
+         (format stream "~acmp~a ~a, ~a~%" (tab-char) (suffix ocls) (reg-c ocls) (reg-a ocls))
+         (format stream "~aset~a %al~%~amovzbl %al, %eax~%" (tab-char) cc (tab-char))
          (store-a (ins-to i) cls fr stream)))
       ((assoc op *load-info*)
        (destructuring-bind (wm . lm) (cdr (assoc op *load-info*))
@@ -159,15 +159,15 @@
          ;; (movl zero-extends into rax), never `movl …,%rax` (which won't assemble).
          (let* ((mn (if (eq cls :l) lm wm))
                 (dst (if (char= (char mn (1- (length mn))) #\q) "%rax" "%eax")))
-           (format stream "~a~a (%rax), ~a~%" #\Tab mn dst))
+           (format stream "~a~a (%rax), ~a~%" (tab-char) mn dst))
          (store-a (ins-to i) cls fr stream)))
       ((assoc op *store-info*)
        (destructuring-bind (mn . vreg) (cdr (assoc op *store-info*))
          (load-operand (ins-arg1 i) :l :a fr stream)   ; pointer -> rax
          (load-operand (ins-arg0 i) (if (eq op :storel) :l :w) :c fr stream) ; value -> rcx/ecx
-         (format stream "~a~a ~a, (%rax)~%" #\Tab mn vreg)))
+         (format stream "~a~a ~a, (%rax)~%" (tab-char) mn vreg)))
       ((member op '(:alloc4 :alloc8 :alloc16))
-       (format stream "~aleaq ~d(%rbp), %rax~%" #\Tab (gethash i (frame-allocs fr)))
+       (format stream "~aleaq ~d(%rbp), %rax~%" (tab-char) (gethash i (frame-allocs fr)))
        (store-a (ins-to i) :l fr stream))
       (t (error "amd64: unsupported op ~s" op)))))
 
@@ -180,11 +180,11 @@ safe against parallel-copy hazards)."
     (loop for p in phis for i from 0 do
       (let ((src (cdr (assoc pred (phi-args p)))) (cls (m1-class (phi-cls p))))
         (load-operand src cls :a fr stream)
-        (format stream "~amov~a ~a, ~d(%rbp)~%" #\Tab (suffix cls)
+        (format stream "~amov~a ~a, ~d(%rbp)~%" (tab-char) (suffix cls)
                 (reg-a cls) (aref staging i))))
     (loop for p in phis for i from 0 do
       (let ((cls (m1-class (phi-cls p))))
-        (format stream "~amov~a ~d(%rbp), ~a~%" #\Tab (suffix cls)
+        (format stream "~amov~a ~d(%rbp), ~a~%" (tab-char) (suffix cls)
                 (aref staging i) (reg-a cls))
         (store-a (phi-to p) cls fr stream)))))
 
@@ -201,31 +201,31 @@ safe against parallel-copy hazards)."
          (pc (list 0)))
     (flet ((lbl (b) (gethash b blk-labels)))
       (format stream "~a.globl ~a~%~a.type ~a, @function~%~a:~%"
-              #\Tab name #\Tab name name)
-      (format stream "~apushq %rbp~%~amovq %rsp, %rbp~%" #\Tab #\Tab)
+              (tab-char) name (tab-char) name name)
+      (format stream "~apushq %rbp~%~amovq %rsp, %rbp~%" (tab-char) (tab-char))
       (unless (zerop (frame-size fr))
-        (format stream "~asubq $~d, %rsp~%" #\Tab (frame-size fr)))
+        (format stream "~asubq $~d, %rsp~%" (tab-char) (frame-size fr)))
       (loop for (b . rest) on blocks
             for next = (car rest) do
         (format stream "~a:~%" (lbl b))
         (dolist (i (blk-ins b)) (emit-ins i fr pc stream))
         (let ((jt (blk-jmp-type b)))
           (case jt
-            (:ret0 (format stream "~aleave~%~aret~%" #\Tab #\Tab))
+            (:ret0 (format stream "~aleave~%~aret~%" (tab-char) (tab-char)))
             ((:retw :retl)
              (load-operand (blk-jmp-arg b) (if (eq jt :retw) :w :l) :a fr stream)
-             (format stream "~aleave~%~aret~%" #\Tab #\Tab))
+             (format stream "~aleave~%~aret~%" (tab-char) (tab-char)))
             (:jmp
              (emit-edge b (blk-s1 b) fr stream)
              (unless (eq (blk-s1 b) next)
-               (format stream "~ajmp ~a~%" #\Tab (lbl (blk-s1 b)))))
+               (format stream "~ajmp ~a~%" (tab-char) (lbl (blk-s1 b)))))
             (:jnz
              (let ((else (format nil ".LBB~d_~de" fnid (position b blocks))))
                (load-operand (blk-jmp-arg b) :w :a fr stream)
-               (format stream "~atestl %eax, %eax~%~aje ~a~%" #\Tab #\Tab else)
+               (format stream "~atestl %eax, %eax~%~aje ~a~%" (tab-char) (tab-char) else)
                (emit-edge b (blk-s1 b) fr stream)
-               (format stream "~ajmp ~a~%~a:~%" #\Tab (lbl (blk-s1 b)) else)
+               (format stream "~ajmp ~a~%~a:~%" (tab-char) (lbl (blk-s1 b)) else)
                (emit-edge b (blk-s2 b) fr stream)
-               (format stream "~ajmp ~a~%" #\Tab (lbl (blk-s2 b)))))
+               (format stream "~ajmp ~a~%" (tab-char) (lbl (blk-s2 b)))))
             (t (error "amd64: unsupported terminator ~s" jt)))))
-      (format stream "~a.size ~a, .-~a~%" #\Tab name name))))
+      (format stream "~a.size ~a, .-~a~%" (tab-char) name name))))

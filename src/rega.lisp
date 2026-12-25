@@ -298,7 +298,7 @@ allocation is unchanged: the op still kills only its result for rega."
               (pushnew r regs))))
         ;; test only: QBE_SAVES_DROP empties the set, so QBE_SAVES_TRASH
         ;; (amd64-ops.lisp) can be seen to bite
-        (when #+sbcl (sb-ext:posix-getenv "QBE_SAVES_DROP") #-sbcl nil (setf regs '()))
+        (when (sb-ext:posix-getenv "QBE_SAVES_DROP") (setf regs '()))
         (setf (ins-saves i) (sort regs #'<))))))
 
 (defun ra-note-slow-live (i cur)
@@ -308,7 +308,7 @@ name has SLOW, or ALLOCFUNINST), one line: the function, the op, and how many
 values other than its result are in registers right after it -- GPRs, XMM --
 what a slow path that clobbers every register would have to save and restore
 around itself.  Never changes the allocation."
-  (let ((log #+sbcl (sb-ext:posix-getenv "QBE_SLOWLIVE_LOG") #-sbcl nil)
+  (let ((log (sb-ext:posix-getenv "QBE_SLOWLIVE_LOG"))
         (name (symbol-name (ins-op i))))
     (when (and log (or (search "SLOW" name) (search "ALLOCFUNINST" name)))
       (let ((to (and (tmp-p (ins-to i)) (tmp-id (ins-to i)))) (g 0) (x 0))
@@ -318,7 +318,7 @@ around itself.  Never changes the allocation."
               (if (>= r +xmm0+) (incf x) (incf g)))))
         (ignore-errors
          (with-open-file (o log :direction :output :if-exists :append :if-does-not-exist :create)
-           (format o "~a~c~(~a~)~c~d~c~d~%" (fn-name *ra-fn*) #\Tab name #\Tab g #\Tab x)))))))
+           (format o "~a~c~(~a~)~c~d~c~d~%" (fn-name *ra-fn*) (tab-char) name (tab-char) g (tab-char) x)))))))
 
 (defun ra-doblk (b cur)
   "Allocate registers within block B (rega.c doblk).  Returns the new blk-ins."

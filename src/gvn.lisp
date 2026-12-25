@@ -497,7 +497,7 @@ where SBCL's float environment holds (sbcl-float-env-p)."
 
 (defun pinned-ins (i fn)
   "gcm.c pinned(): optab pinned flag OR an integer div/rem.  (Not upstream,
-qbcl (ロ): `mkobj` is pinned in the optab.  It tags a fresh allocation inside
+qbcl (ro): `mkobj` is pinned in the optab.  It tags a fresh allocation inside
 pseudo-atomic; sunk past pa_end, the object would be visible only as its
 untagged address, which the GC does not take as a root -- GCM had sunk it past
 a second allocation's slow path, which can collect.)  Not upstream either

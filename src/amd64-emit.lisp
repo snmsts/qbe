@@ -26,9 +26,6 @@
           do (setf (aref v id) (vector q d w b)))
     v))
 
-(defconstant +slong+ 0) (defconstant +sword+ 1)
-(defconstant +sshort+ 2) (defconstant +sbyte+ 3)
-
 (defun regtoa (id sz)
   (if (>= id +xmm0+) (format nil "xmm~d" (- id +xmm0+))
       (aref (aref *rname* id) sz)))
@@ -183,7 +180,7 @@
         (rotatef (ins-arg0 i) (ins-arg1 i)))
       (be-emitcopy (ins-to i) (ins-arg0 i) (ins-cls i) e)
       (setf p 1))
-    (write-char #\Tab s)
+    (write-char (tab-char) s)
     (flet ((arg-at () (prog1 (getarg (char fmt p) i) (incf p))))
       (loop while (< p n) do
         (let ((c (char fmt p)))
@@ -245,7 +242,7 @@
       ;; non-local exits (amd64-sbcl.lisp, qbcl #18)
       ((eq op :blkaddr)
        (unless (reg-p (ins-to i)) (error "emit: blkaddr into ~s" (ins-to i)))
-       (es-out e "~Cleaq ~abb~d(%rip), %~a~%" #\Tab (tg-asloc)
+       (es-out e "~Cleaq ~abb~d(%rip), %~a~%" (tab-char) (tg-asloc)
                (+ *emit-id0* (blk-id (nlx-target *emit-blk*)))
                (regtoa (reg-id (ins-to i)) +slong+)))
       ((eq op :salloc)                    ; dynamic stack alloc: rsp -= size
@@ -258,7 +255,7 @@
       ((find op *xsel-ops*) (be-emit-xsel i e))
       ((gethash op *flag-op-code*)
        (let ((suf (aref (aref *cc-suffix* (gethash op *flag-op-code*)) 0)))
-         (be-emitf (format nil "set~a %B=~C~Cmovzb%k %B=, %=" suf #\Newline #\Tab) i e)))
+         (be-emitf (format nil "set~a %B=~C~Cmovzb%k %B=, %=" suf #\Newline (tab-char)) i e)))
       (t (let ((fmt (omap-match op (ins-cls i))))
            (unless fmt (error "emit: no omap match for ~s(~s)" op (ins-cls i)))
            (be-emitf fmt i e))))))
@@ -417,20 +414,20 @@ dllimport form, but that needs source-level knowledge the IL does not carry;
           ;; that turns it into the variable's address (amd64/emit.c Oaddr,
           ;; `T.apple && (sym.type & SThr)`).
           ((and (tg-apple) (member :thr st))
-           (es-out e "~Cmovq ~a@tlvp(%rip), %~a~%" #\Tab sym rn)
+           (es-out e "~Cmovq ~a@tlvp(%rip), %~a~%" (tab-char) sym rn)
            t)
           ((tg-windows)
            (when (member :thr st)
              (error "emit: thread-local ~a unsupported on amd64_win" sym))
            (pushnew sym *amd64-refptrs* :test #'string=)
-           (es-out e "~Cmovq .refptr.~a(%rip), %~a~%" #\Tab sym rn)
+           (es-out e "~Cmovq .refptr.~a(%rip), %~a~%" (tab-char) sym rn)
            t)
           ;; SExt: load the address out of the GOT.  Shared by ELF and mach-o
           ;; (amd64/emit.c Oaddr case SExt is not apple-gated).  The two ELF TLS
           ;; forms, SThr and SExtThr, are not written here -- isel refuses
           ;; SExtThr, and plain SThr still falls through to the table.
           ((and (member :ext st) (not (member :thr st)))
-           (es-out e "~Cmovq ~a@gotpcrel(%rip), %~a~%" #\Tab sym rn)
+           (es-out e "~Cmovq ~a@gotpcrel(%rip), %~a~%" (tab-char) sym rn)
            t))))))
 
 (defparameter *mv-receive-text*
@@ -452,19 +449,19 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
   (when (nlx-entry-call-p i) (return-from be-emit-call))   ; emits nothing
   (when (asmcall-p i)                    ; SBCL assembly routine (amd64-sbcl.lisp)
     (let ((cc (asmcall-cc (call-ref-val (ins-arg1 i)))))
-      (es-out e "~Ccallq *" #\Tab)
+      (es-out e "~Ccallq *" (tab-char))
       (asm-disp-out (ins-arg0 i) e)
       (es-out e "(%r12)~%")
       (when cc
-        (es-out e "~Cset~a %al~%~Cmovzbl %al, %eax~%" #\Tab
+        (es-out e "~Cset~a %al~%~Cmovzbl %al, %eax~%" (tab-char)
                 (aref #("o" "no" "b" "ae" "e" "ne" "be" "a" "s" "ns" "p" "np" "l" "ge" "le" "g") cc)
-                #\Tab)))
+                (tab-char))))
     (return-from be-emit-call))
   (let ((a0 (ins-arg0 i)))
     ;; Lisp call: only now hand the callee its frame (amd64-sbcl.lisp) -- the
     ;; allocator may have put rbp-relative reloads anywhere before this point.
     (when (lisp-call-ins-p i)
-      (es-out e "~Cmovq %~a, %rbp~%" #\Tab (regtoa +lisp-newfp-reg+ +slong+)))
+      (es-out e "~Cmovq %~a, %rbp~%" (tab-char) (regtoa +lisp-newfp-reg+ +slong+)))
     (cond
       ((con-p a0)
        ;; A call needs no indirection on COFF: the linker resolves a direct
@@ -472,7 +469,7 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
        ;; turns out to be imported.  Only TLS has no answer.
        (when (and (eq (con-kind a0) :addr) (tg-windows) (member :thr (con-symtype a0)))
          (error "emit: thread-local ~a unsupported on amd64_win" (con-symname a0)))
-       (es-out e "~Ccallq " #\Tab) (be-emitcon a0 e)
+       (es-out e "~Ccallq " (tab-char)) (be-emitcon a0 e)
        ;; mach-o resolves through a stub the linker synthesises, so `@plt` is an
        ;; ELF-only decoration (emit.c: SExt && !T.apple).
        (when (and (eq (con-kind a0) :addr) (member :ext (con-symtype a0))
@@ -493,9 +490,9 @@ con, or an `abs` con (`name+off`, a 4-byte field fixed at load time)."
           ;; room below RBX; then the register values are stored there.
           ;; After it: RBX = start, RCX = count, values at [RBX-8], ...,
           ;; RSP = RBX - 8*count.
-          (dolist (l *mv-receive-text*) (es-out e "~C~a~%" #\Tab l))
+          (dolist (l *mv-receive-text*) (es-out e "~C~a~%" (tab-char) l))
           (unless (lisp-mask-unboxed-p (call-ref-val (ins-arg1 i)))
-            (es-out e "~Ccmovcq %rbx, %rsp~%" #\Tab))))))
+            (es-out e "~Ccmovcq %rbx, %rsp~%" (tab-char)))))))
 
 
 (defun fconv-zero-first-p (i)
@@ -563,42 +560,42 @@ cvtsd2ss in place a shufps $252."
     ;; and r11 is free here, so CF = (RCX != fixnum 1) is `neg (rcx - 2)`.
     (when (and (lisp-fn-p fn) retref (keywordp (call-ref-con retref)))
       ;; qbcl #41 decision 295: an inline terminator (amd64-sbcl.lisp)
-      (dolist (l (fourth (inline-terminator-of (call-ref-con retref)))) (format s "~C~a~%" #\Tab l))
+      (dolist (l (fourth (inline-terminator-of (call-ref-con retref)))) (format s "~C~a~%" (tab-char) l))
       (return-from be-emit-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-asmjmp-p (call-ref-val retref)))
       ;; a return through an SBCL assembly routine (qbcl #14): it takes the
       ;; frame down itself (return-multiple, tail-call-variable, unwind)
-      (format s "~Cjmpq *" #\Tab)
+      (format s "~Cjmpq *" (tab-char))
       (asm-disp-out (or (call-ref-con retref) (asmjmp-disp (call-ref-val retref))) e)
       (format s "(%r12)~%")
       (return-from be-emit-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
       ;; a tail call (amd64-sbcl.lisp): the callee reuses this frame
-      (format s "~Cpushq 8(%rbp)~%~Cjmpq *%r11~%" #\Tab #\Tab)
+      (format s "~Cpushq 8(%rbp)~%~Cjmpq *%r11~%" (tab-char) (tab-char))
       (return-from be-emit-epilogue))
     (when (lisp-fn-p fn)
       (ecase (if retref (lisp-mask-cf (call-ref-val retref)) 0)
-        (0 (format s "~Cleave~%~Cclc~%" #\Tab #\Tab))
+        (0 (format s "~Cleave~%~Cclc~%" (tab-char) (tab-char)))
         ;; a `lisp unboxed function` (qbcl #41): KNOWN-RETURN, CF untouched
-        (3 (format s "~Cleave~%" #\Tab))
+        (3 (format s "~Cleave~%" (tab-char)))
         ;; multiple values: RBX = RSP before our frame (rbp+16), which a
         ;; caller resets RSP to when CF is set (SBCL's convention:
         ;; return-multiple sets it, assembly/x86-64/assem-rtns.lisp)
-        (1 (format s "~Cleaq 16(%rbp), %rbx~%~Cleave~%~Cstc~%" #\Tab #\Tab #\Tab))
-        (2 (format s "~Cleaq 16(%rbp), %rbx~%~Cleaq -2(%rcx), %r11~%~Cnegq %r11~%~Cleave~%" #\Tab #\Tab #\Tab #\Tab)))
-      (format s "~Cret~%" #\Tab)
+        (1 (format s "~Cleaq 16(%rbp), %rbx~%~Cleave~%~Cstc~%" (tab-char) (tab-char) (tab-char)))
+        (2 (format s "~Cleaq 16(%rbp), %rbx~%~Cleaq -2(%rcx), %r11~%~Cnegq %r11~%~Cleave~%" (tab-char) (tab-char) (tab-char) (tab-char))))
+      (format s "~Cret~%" (tab-char))
       (return-from be-emit-epilogue))
     ;; a dynalloc function moved rsp; restore it to the fixed frame before leave
     (when (fn-dynalloc fn)
-      (format s "~Cmovq %rbp, %rsp~%~Csubq $~d, %rsp~%" #\Tab #\Tab
+      (format s "~Cmovq %rbp, %rsp~%~Csubq $~d, %rsp~%" (tab-char) (tab-char)
               (+ (es-fsz e) (* (es-nclob e) 8))))
     (loop for k from (1- (length rclob)) downto 0
           for rc = (aref rclob k)
           when (logbitp rc (fn-reg fn))
-          do (format s "~Cpopq %~a~%" #\Tab (regtoa rc +slong+)))
-    (cond ((= (es-fp e) +rbp+) (format s "~Cleave~%" #\Tab))
-          ((> (es-fsz e) 0) (format s "~Caddq $~d, %rsp~%" #\Tab (es-fsz e))))
-    (format s "~Cret~%" #\Tab)))
+          do (format s "~Cpopq %~a~%" (tab-char) (regtoa rc +slong+)))
+    (cond ((= (es-fp e) +rbp+) (format s "~Cleave~%" (tab-char)))
+          ((> (es-fsz e) 0) (format s "~Caddq $~d, %rsp~%" (tab-char) (es-fsz e))))
+    (format s "~Cret~%" (tab-char))))
 
 (defconstant +ncmpi+ 10 "NCmpI: integer comparison codes come before the float ones.")
 
@@ -606,17 +603,17 @@ cvtsd2ss in place a shufps $252."
   "Emit B's terminator; return the lbl flag for the next block (emit.c switch)."
   (let ((s (es-stream e)) (l (tg-asloc)))
     (case (blk-jmp-type b)
-      (:hlt (format s "~Cud2~%" #\Tab) t)
+      (:hlt (format s "~Cud2~%" (tab-char)) t)
       (:ret0 (be-emit-epilogue e (blk-jmp-arg b)) t)
       ;; :nlx (after a blkaddr) goes on to s1 only; s2 is the jump-in entry.
       ;; :argcheck (qbcl #11) likewise: the prologue jumps to s2
       ((:jmp :nlx :argcheck) (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
-                          (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
+                          (format s "~Cjmp ~abb~d~%" (tab-char) l (+ id0 (blk-id (blk-s1 b)))) t)
                          (t nil)))
       (t (let ((c (gethash (blk-jmp-type b) *jf-jump-code*)) (n 1))
            (let ((d (target-jump (blk-jmp-type b)))) ; declared (target-ops.lisp)
              (when d
-               (format s "~C~a~%" #\Tab (target-jump-emit d))
+               (format s "~C~a~%" (tab-char) (target-jump-emit d))
                (return-from be-emit-jmp t)))
            (unless c (error "emit: unhandled jump ~s" (blk-jmp-type b)))
            ;; amd64_winabi_emitfn additionally always takes the swapped form for
@@ -633,10 +630,10 @@ cvtsd2ss in place a shufps $252."
                         (> (blk-id (blk-s2 b)) (blk-id b))))
                (progn (rotatef (blk-s1 b) (blk-s2 b)) (setf n 0))
                (setf n 1))
-           (format s "~Cj~a ~abb~d~%" #\Tab (aref (aref *cc-suffix* c) n) l
+           (format s "~Cj~a ~abb~d~%" (tab-char) (aref (aref *cc-suffix* c) n) l
                    (+ id0 (blk-id (blk-s2 b))))
            (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
-                  (format s "~Cjmp ~abb~d~%" #\Tab l (+ id0 (blk-id (blk-s1 b)))) t)
+                  (format s "~Cjmp ~abb~d~%" (tab-char) l (+ id0 (blk-id (blk-s1 b)))) t)
                  (t nil)))))))
 
 (defun be-emit-fn (fn stream id0)
@@ -652,7 +649,7 @@ cvtsd2ss in place a shufps $252."
       ;; code as instructions (editcore's ELF split, qbcl P3 elfcore.test)
       (if (lisp-fn-p fn)
           (format stream "~a~a:~%" pfx (fn-name fn))
-          (format stream "~a~a:~%~Cendbr64~%" pfx (fn-name fn) #\Tab)))
+          (format stream "~a~a:~%~Cendbr64~%" pfx (fn-name fn) (tab-char))))
     ;; Win64 varargs: the four integer argument registers go into the shadow
     ;; space the CALLER reserved, i.e. above the return address -- so this has
     ;; to happen before the rbp frame is pushed, and the ABI pass has already
@@ -660,14 +657,14 @@ cvtsd2ss in place a shufps $252."
     (when (and (tg-windows) (fn-vararg fn))
       (loop for rid in (list +rcx+ +rdx+ +r8+ +r9+)
             for off from #x8 by 8
-            do (format stream "~Cmovq %~a, 0x~x(%rsp)~%" #\Tab (regtoa rid +slong+) off)))
+            do (format stream "~Cmovq %~a, 0x~x(%rsp)~%" (tab-char) (regtoa rid +slong+) off)))
     (cond
       ;; Lisp convention: the caller already set rbp to our frame and stored
       ;; its own rbp at [rbp]; move the return address `call` pushed into the
       ;; slot above it, then put rsp below the frame.
       ((lisp-fn-p fn)
        (setf (es-fp e) +rbp+)
-       (format stream "~Cpopq 8(%rbp)~%" #\Tab)
+       (format stream "~Cpopq 8(%rbp)~%" (tab-char))
        ;; not upstream (qbcl #11): `argcheck`, before rsp moves (amd64-sbcl.lisp)
        (let ((bad (lisp-argcheck-target fn)))
          (when bad
@@ -676,7 +673,7 @@ cvtsd2ss in place a shufps $252."
                          stream))))
       ((or (not leaf) (fn-vararg fn) (fn-dynalloc fn))
        (setf (es-fp e) +rbp+)
-       (format stream "~Cpushq %rbp~%~Cmovq %rsp, %rbp~%" #\Tab #\Tab))
+       (format stream "~Cpushq %rbp~%~Cmovq %rsp, %rbp~%" (tab-char) (tab-char)))
       (t (setf (es-fp e) +rsp+)))
     (be-framesz e)
     (cond ((lisp-fn-p fn)
@@ -684,22 +681,22 @@ cvtsd2ss in place a shufps $252."
            ;; never above an argument it has not moved yet
            (if (fn-lispmore fn)
                (write-string (lisp-more-prologue-text (es-fsz e) (fn-lispmore fn)) stream)
-               (format stream "~Cleaq -~d(%rbp), %rsp~%" #\Tab (es-fsz e))))
-          ((> (es-fsz e) 0) (format stream "~Csubq $~d, %rsp~%" #\Tab (es-fsz e))))
+               (format stream "~Cleaq -~d(%rbp), %rsp~%" (tab-char) (es-fsz e))))
+          ((> (es-fsz e) 0) (format stream "~Csubq $~d, %rsp~%" (tab-char) (es-fsz e))))
     ;; SysV variadic: save the argument registers into the frame's register-save
     ;; area (amd64/emit.c: RDI..R9 at -176(%rbp), XMM0..7 above them)
     (when (and (fn-vararg fn) (not (tg-windows)))
       (let ((o -176))
         (dolist (rid (list +rdi+ +rsi+ +rdx+ +rcx+ +r8+ +r9+))
-          (format stream "~Cmovq %~a, ~d(%rbp)~%" #\Tab (regtoa rid +slong+) o)
+          (format stream "~Cmovq %~a, ~d(%rbp)~%" (tab-char) (regtoa rid +slong+) o)
           (incf o 8))
         (dotimes (n 8)
-          (format stream "~Cmovaps %xmm~d, ~d(%rbp)~%" #\Tab n o)
+          (format stream "~Cmovaps %xmm~d, ~d(%rbp)~%" (tab-char) n o)
           (incf o 16))))
     (unless (lisp-fn-p fn)                ; the Lisp convention saves nothing
       (loop for rc across (tg-rclob)
             when (logbitp rc (fn-reg fn))
-            do (format stream "~Cpushq %~a~%" #\Tab (regtoa rc +slong+))
+            do (format stream "~Cpushq %~a~%" (tab-char) (regtoa rc +slong+))
                (incf (es-nclob e))))
     (let ((lbl nil) (l (tg-asloc)) (*emit-id0* id0)
           ;; jump-in entries, and argcheck's @bad (qbcl #11): reached from
@@ -802,7 +799,7 @@ section, so the difference is purely assembler dialect."
   (dolist (s (sort (copy-list *amd64-refptrs*) #'string<))
     (format stream ".section~C.rdata$.refptr.~a,\"dr\"~%.globl~C.refptr.~a~%~
                     .linkonce~Cdiscard~%.p2align~C3~%.refptr.~a:~%~C.quad~C~a~%"
-            #\Tab s #\Tab s #\Tab #\Tab s #\Tab #\Tab s)))
+            (tab-char) s (tab-char) s (tab-char) (tab-char) s (tab-char) (tab-char) s)))
 
 (defparameter *macho-litsec*
   #("__TEXT,__literal4,4byte_literals"
@@ -828,10 +825,10 @@ section, so the difference is purely assembler dialect."
                     lg (tg-asloc) i)
             (ecase lg
               ;; the upper quad: a class v constant's (qbcl #41), else 0
-              (4 (format stream "~%~c.quad ~d~%~c.quad ~d~%~%" #\Tab (ldb (byte 64 0) (car b))
-                         #\Tab (ldb (byte 64 64) (car b))))
-              (3 (format stream "~%~c.quad ~d~%~%" #\Tab (car b)))
-              (2 (format stream "~%~c.int ~d~%~%" #\Tab (s32* (car b)))))))))))
+              (4 (format stream "~%~c.quad ~d~%~c.quad ~d~%~%" (tab-char) (ldb (byte 64 0) (car b))
+                         (tab-char) (ldb (byte 64 64) (car b))))
+              (3 (format stream "~%~c.quad ~d~%~%" (tab-char) (car b)))
+              (2 (format stream "~%~c.int ~d~%~%" (tab-char) (s32* (car b)))))))))))
 
 (defun be-emit-data (d s)
   "Emit one data definition (emit.c emitdat / emitlnk), everything to .data.
@@ -844,7 +841,7 @@ resolver __tlv_bootstrap hands out the address of the `$tlv$init` template."
       ((and (tg-apple) (dat-thread d))
        (format s ".section __DATA,__thread_vars,thread_local_variables~%")
        (format s "~a~a:~%~C.quad __tlv_bootstrap~%~C.quad 0~%~C.quad ~a~a~a~%~%"
-               pfx (dat-name d) #\Tab #\Tab #\Tab pfx (dat-name d) sfx)
+               pfx (dat-name d) (tab-char) (tab-char) (tab-char) pfx (dat-name d) sfx)
        (format s ".section __DATA,__thread_data,thread_local_regular~%"))
       ((dat-thread d) (format s ".section .tdata,\"awT\",@progbits~%"))
       (t (format s ".data~%")))
@@ -857,15 +854,16 @@ resolver __tlv_bootstrap hands out the address of the `$tlv$init` template."
               (let ((decl (ecase size (1 ".byte") (2 ".short") (4 ".int") (8 ".quad")))
                     (v (if (= size 8) (norm-i64 value)
                            (logand value (1- (ash 1 (* 8 size)))))))
-                (format s "~C~a ~d~%" #\Tab decl v))))
-      (:str (format s "~C.ascii ~a~%" #\Tab (second it)))
+                (format s "~C~a ~d~%" (tab-char) decl v))))
+      (:str (format s "~C.ascii ~a~%" (tab-char) (second it)))
       (:ref (destructuring-bind (size name off) (rest it)
-              (format s "~C~a ~a~a~@[~a~]~%" #\Tab (if (= size 8) ".quad" ".int")
+              (format s "~C~a ~a~a~@[~a~]~%" (tab-char) (if (= size 8) ".quad" ".int")
                       (be-sym-prefix name) name
                       (unless (zerop off) (format nil "~@d" off)))))
-      (:zero (format s "~C.zero ~d~%" #\Tab (second it)))))
+      (:zero (format s "~C.zero ~d~%" (tab-char) (second it)))))
   (format s "~%"))
 
+(defvar *amd64-sysv-target*)             ; amd64-targ.lisp gives it its value
 (defun be-emit-module (module &optional (*target* *amd64-sysv-target*))
   "Run the backend per function and return the module's assembly string.
 *target* selects the machine (defaults to amd64 SysV)."
