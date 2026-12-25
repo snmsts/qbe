@@ -817,6 +817,11 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
 ;; target, so RBX is free at the call.
 (defvar *call-symbol-encoder* nil)
 
+;; not upstream (qbcl #41): the same for a call through a register that is not
+;; a Lisp call, a function of (e register).  qbcl's amd64_sbcl calls a C
+;; function pointer as SBCL does, through RBX.
+(defvar *call-register-encoder* nil)
+
 (defun enc-call (e i)
   (when (nlx-entry-call-p i) (return-from enc-call))   ; emits nothing (be-emit-call)
   (when (asmcall-p i)                    ; call *disp32(%r12) [; setcc %al; movzbl %al,%eax]
@@ -845,6 +850,9 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
          (e32 e 0)
          (push (list :offset pos :symbol (con-symname a0) :kind :plt32 :addend -4)
                (enc-fixups e))))
+      ((and (reg-p a0) *call-register-encoder* (not (lisp-call-ins-p i))
+            (lisp-target-p)
+            (funcall *call-register-encoder* e a0)))
       ((reg-p a0)
        (maybe-rex e 0 0 0 (ash (rhw a0) -3))
        (e8 e #xff) (e8 e (modrm 3 2 (rhw a0))))
