@@ -20,8 +20,6 @@
 (defvar *sp-slot8*)     ; next 8-byte slot
 (defvar *sp-fst*)       ; BSet to prioritise in registers (tcmp1)
 
-(defun emiti (ins) (push ins *emitted*))   ; emit an existing instruction
-
 (defun sp-tmp (tid) (aref (fn-tmp *sp-fn*) tid))
 
 ;;; ---------------------------------------------------------------- slot(t)
