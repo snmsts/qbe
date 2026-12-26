@@ -13,11 +13,11 @@
 
 ;;; RMap (rega.c): t/r parallel arrays (temp<->reg), w wait-list, b membership.
 (defstruct (rmap (:constructor %make-rmap))
-  (tt (make-array +tmp0+ :initial-element 0))
-  (rr (make-array +tmp0+ :initial-element 0))
-  (ww (make-array +tmp0+ :initial-element 0))
-  b (n 0))
-(defun make-rmap (nt) (let ((m (%make-rmap))) (setf (rmap-b m) (bs-make nt)) m))
+  (tt (make-array +tmp0+ :initial-element 0) :type simple-vector)
+  (rr (make-array +tmp0+ :initial-element 0) :type simple-vector)
+  (ww (make-array +tmp0+ :initial-element 0) :type simple-vector)
+  (b (bs-make 0) :type simple-bit-vector) (n 0 :type (integer 0 1000)))
+(defun make-rmap (nt) (%make-rmap :b (bs-make nt)))
 
 (defun rmap-copy (ma mb)              ; rcopy: ma := mb
   (replace (rmap-tt ma) (rmap-tt mb))
@@ -36,7 +36,8 @@
 (defvar *ra-stmov*)
 (defvar *ra-stblk*)
 
-(defun ra-tmp (t*) (aref *ra-tmp* t*))
+(declaim (inline ra-tmp))
+(defun ra-tmp (t*) (svref *ra-tmp* t*))
 
 ;;; ---------------------------------------------------------------- hints
 (defun ra-hint (t*) (tmp-hint-r (ra-tmp (phicls t* *ra-tmp*))))
@@ -49,8 +50,10 @@
 
 ;;; --------------------------------------------------------- RMap operations
 (defun ra-rfind (m t*)
-  (dotimes (i (rmap-n m) -1)
-    (when (= (aref (rmap-tt m) i) t*) (return (aref (rmap-rr m) i)))))
+  (declare (fixnum t*))
+  (let ((tt (rmap-tt m)))
+    (dotimes (i (rmap-n m) -1)
+      (when (eql (svref tt i) t*) (return (svref (rmap-rr m) i))))))
 
 (defun ra-rref (m t*)
   (let ((r (ra-rfind m t*)))
@@ -479,7 +482,7 @@ vector; bubbles t* left while it should precede its left neighbour."
 
 (defun rega (fn)
   "Register allocation (requires rpo, phi, cost, spill).  Rewrites FN in place."
-  (let* ((*ra-fn* fn) (*ra-tmp* (fn-tmp fn)) (*ra-regu* 0) (*ra-loop* most-positive-fixnum)
+  (let* ((*ra-fn* fn) (*ra-tmp* (tmp-vector fn)) (*ra-regu* 0) (*ra-loop* most-positive-fixnum)
          (*ra-pm* (make-array 64)) (*ra-npm* 0) (*ra-stmov* 0) (*ra-stblk* 0)
          (nt (fn-ntmp fn)) (nblk (fn-nblk fn))
          (end (make-array nblk)) (beg (make-array nblk))
@@ -507,10 +510,8 @@ vector; bubbles t* left while it should precede its left neighbour."
           (setf *ra-loop* (blk-loop b) (rmap-n cur) 0)
           (bs-zero (rmap-b cur)) (fill (rmap-ww cur) 0)
           (let ((rl (make-array 8 :fill-pointer 0 :adjustable t)))
-            (loop for t* from +tmp0+ below nt when (bs-has (blk-out b) t*)
-                  do (ra-insert-prio2 rl t*))
-            (loop for r from 0 below +tmp0+ when (bs-has (blk-out b) r)
-                  do (ra-radd cur r r))
+            (do-bset (t* (blk-out b) +tmp0+) (ra-insert-prio2 rl t*))
+            (do-bset (r (blk-out b) 0 +tmp0+) (ra-radd cur r r))
             (loop for t* across rl do (ra-ralloctry cur t* t))
             (loop for t* across rl do (ra-ralloc cur t*)))
           (rmap-copy (aref end n) cur)

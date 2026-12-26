@@ -273,6 +273,11 @@ the instruction that can trap (not upstream, qbcl #31)."
 
 (defstruct (num (:constructor make-num)) (n 0) (nl 0) (nr 0) (l nil) (r nil))
 
+(defvar *num-none* (make-num)
+  "The Num of a temp the block has not numbered; never written.")
+(defvar *num-leaf* (make-num :n 2)
+  "The Num of a temp the block only uses (refn); never written.")
+
 (defvar *num* nil "Current block's Num array (temp id -> num).")
 
 (defvar *getfp-tmps* nil
@@ -317,7 +322,7 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
   (cond
     ((tmp-p r)
      (let ((nm (aref tn (tmp-id r))))
-       (when (= (num-n nm) 0) (setf (num-n nm) 2))
+       (when (= (num-n nm) 0) (setf nm *num-leaf* (aref tn (tmp-id r)) nm))
        (num-n nm)))
     ((con-p r)
      (if (not (eq (con-kind r) :bits)) 1
@@ -352,8 +357,9 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
   "amd64/isel.c anumber: fill TN for block B's temps (forward order)."
   (dolist (i (blk-ins b))
     (when (tmp-p (ins-to i))
-      (let ((nm (aref tn (tmp-id (ins-to i)))))
-        (setf (num-l nm) (ins-arg0 i) (num-r nm) (ins-arg1 i)
+      (let ((nm (make-num)))
+        (setf (aref tn (tmp-id (ins-to i))) nm
+              (num-l nm) (ins-arg0 i) (num-r nm) (ins-arg1 i)
               (num-nl nm) (refn (ins-arg0 i) tn)
               (num-nr nm) (refn (ins-arg1 i) tn)
               (num-n nm) (opn (ins-op i) (num-nl nm) (num-nr nm)))))))
@@ -1241,8 +1247,7 @@ would live across it)."
         (*getfp-tmps* (getfp-tmps fn)))
     (dolist (b (fn-blocks fn))
       (let ((*emitted* nil)
-            (*num* (let ((v (make-array ntmp)))
-                     (dotimes (i ntmp) (setf (aref v i) (make-num))) v)))
+            (*num* (make-array ntmp :initial-element *num-none*)))
         ;; fix up phi arguments coming from this block
         (dolist (s (remove-duplicates (remove nil (list (blk-s1 b) (blk-s2 b)))))
           (dolist (p (blk-phis s))

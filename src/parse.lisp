@@ -13,13 +13,15 @@
 ;;; ---------------------------------------------------------------- lexer
 
 (defstruct (lx (:constructor %make-lx))
-  (str "") (pos 0) (len 0) (ahead nil))
+  (str (make-string 0) :type (simple-array character (*)))
+  (pos 0 :type (and fixnum unsigned-byte)) (len 0 :type (and fixnum unsigned-byte)) (ahead nil))
 
-(defun make-lexer (str) (%make-lx :str str :len (length str)))
+(defun make-lexer (str) (%make-lx :str (coerce str '(simple-array character (*))) :len (length str)))
 
 (declaim (inline word-char-p))
 (defun word-char-p (c)
-  (or (alpha-char-p c) (digit-char-p c)
+  (or (char<= #\a c #\z) (char<= #\0 c #\9)
+      (alpha-char-p c) (digit-char-p c)
       (char= c #\.) (char= c #\_) (char= c #\$)))
 
 (defun parse-c-float (s)
@@ -413,10 +415,9 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
       (:typ (values :c (intern-type mod (cdr tok))))
       (:word
        (values
-        (cond ((string= (cdr tok) "w") :w) ((string= (cdr tok) "l") :l)
-              ;; not upstream (qbcl (ロ)): a Lisp object (gcroots.lisp)
-              ((string= (cdr tok) "o") :o)
-              ((string= (cdr tok) "s") :s) ((string= (cdr tok) "d") :d)
+        ;; :o is not upstream (qbcl (ロ)): a Lisp object (gcroots.lisp)
+        (cond ((and (= (length (cdr tok)) 1)
+                    (case (char (cdr tok) 0) (#\w :w) (#\l :l) (#\o :o) (#\s :s) (#\d :d))))
               ;; not upstream (qbcl #41): a whole 128-bit vector register,
               ;; for instruction results and phis only (no-class-v)
               ((string= (cdr tok) "v") :v)

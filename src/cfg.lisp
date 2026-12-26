@@ -18,8 +18,8 @@ live block (an error trap proved unreachable took the start of the elsewhere
 code with it).  A segment with no live block has no start."
   (let ((moved '()))
     (dolist (b (fn-blocks fn))
-      (let ((own (remove-if-not (lambda (i) (let ((d (target-op (ins-op i)))) (and d (target-op-boundary d))))
-                                (blk-ins b))))
+      (let ((own (loop for i in (blk-ins b) for d = (target-op (ins-op i))
+                       when (and d (target-op-boundary d)) collect i)))
         (when own (setf moved '()))     ; a new segment
         (cond ((not (gethash b live)) (when own (setf moved own)))
               (moved (setf (blk-ins b) (append moved (blk-ins b)) moved '())))))))

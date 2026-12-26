@@ -64,6 +64,12 @@ BODY may remove I itself."
   (let ((ot (aref (fn-tmp fn) tid)))
     (newtmp (tmp-name ot) (tmp-cls ot) fn)))
 
+(declaim (inline tmp-vector))
+(defun tmp-vector (fn)
+  "FN's temps, id -> tmp, as the simple vector behind the adjustable one: for a
+pass that makes no temps (NEWTMP may put a longer one in its place)."
+  (the simple-vector (sb-ext:array-storage-vector (fn-tmp fn))))
+
 (defun phicls (tid tmps)
   "Union-find find over phi classes (ssa.c phicls), with path compression."
   (let ((p (tmp-phi (aref tmps tid))))
@@ -84,7 +90,7 @@ BODY may remove I itself."
 ;;; needed by spill/rega; left at :full for now.)
 
 (defun fill-use (fn)
-  (let ((tmps (fn-tmp fn)))
+  (let ((tmps (tmp-vector fn)))
     (dotimes (tid (fn-ntmp fn))
       (let ((tm (aref tmps tid)))
         (setf (tmp-def tm) nil (tmp-bid tm) -1 (tmp-ndef tm) 0

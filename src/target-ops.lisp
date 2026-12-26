@@ -107,12 +107,10 @@
                 ; `%w =l asmval %v, 1` right after the op (sel-asmval)
   )
 
-(defvar *target-ops* (make-hash-table :test 'eq)
-  "op keyword -> target-op, for every declared target op.")
-
 (defun target-op (op)
-  "The declaration of OP if it is a declared target op, else NIL."
-  (and (keywordp op) (values (gethash op *target-ops*))))
+  "The declaration of OP if it is a declared target op, else NIL.  It is on the
+keyword's property list: every pass asks for every instruction."
+  (and (keywordp op) (get op 'target-op)))
 
 (defun blk-boundary-p (b)
   "Not upstream (qbcl #11 S5): does block B hold a :boundary target op, the
@@ -222,7 +220,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :idemp nil :cmpeqwl nil :cmplgtewl nil :eqval 0
                         :pinned (not (eq effect :pure)))))
   (setf (gethash il-name *writable-op*) op
-        (gethash op *target-ops*)
+        (get op 'target-op)
         (make-target-op :op op :il-name il-name :targets targets :result result
                         :args args :list-args (and list-args t)
                         :effect effect :commutes (and commutes t)
