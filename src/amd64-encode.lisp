@@ -713,6 +713,7 @@ first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
     ;; additionally gets a `.p2align 4`.  (Mirrors be-emit-fn's label placement.)
     (loop for b = (fn-start fn) then (blk-link b) while b do
       (when (and (or lbl (> (length (blk-preds b)) 1))
+                 (not (tg-windows))                 ; as be-emit-fn: no loop alignment on Win64
                  (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
         (push (make-item :kind :align) items))
       (push (make-item :kind :label :id (blk-id b)) items)

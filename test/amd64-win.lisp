@@ -557,6 +557,21 @@ float id(float x) { return x; }
 int main(void) { printf(\"%f %f\\n\", pick(2.0f, 1), pick(2.0f, 0)); return 0; }
 ")))
 
+;;; A loop header: the SysV emitter pads it to 16 (.p2align 4), amd64_winabi_emitfn does not, and
+;;; enc-fn padded it on every target. Encoded against `as` of the text path.
+(cond
+  ((not *cc*) (incf *skip*) (format t "~&  skip loop header (no x86_64 Windows cc)~%"))
+  (t
+   (handler-case
+       (let* ((enc (first (encode-all *loop-sum* qbe:*amd64-win-target*)))
+              (as (text-bytes (win-asm *loop-sum*)))
+              (as (subseq as 0 (min (length as) (length enc)))))
+         (if (equalp enc as)
+             (ok "win: enc-fn leaves a loop header unaligned = as")
+             (bad "win: enc-fn leaves a loop header unaligned = as" "enc ~x~%   as ~x"
+                  (coerce enc 'list) (coerce as 'list))))
+     (error (e) (bad "win: enc-fn leaves a loop header unaligned = as" "~a" e)))))
+
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
