@@ -365,6 +365,43 @@
                                                 :arg0 (make-mem :base to :index x :scale 1))
                                       (cdr cell))))))))))
 
+;;; not upstream (qbcl #41): an add whose result is in another register than its
+;;; operands is one lea, SBCL's own + VOPs' choice (x86-64/arith.lisp,
+;;; FAST-+/FIXNUM=>FIXNUM: ADD where the result shares a register, else LEA),
+;;; in place of upstream's mov and add.  lea leaves the flags alone, so an add
+;;; whose flags something may read stays: the next instruction that has to do
+;;; with flags must be one that sets them, or the block ends in a jump that
+;;; reads none.
+(defun flags-dead-p (rest b)
+  "True if no instruction of the list REST, nor B's jump, reads the flags as
+they are before it."
+  (dolist (i rest (or (null (blk-jmp-type b))
+                      (not (eql 0 (search "JF" (symbol-name (blk-jmp-type b)))))))
+    (case (ins-op i)
+      ((:xcmp :xtest :add :sub :and :or :xor :mul :neg :call) (return t))
+      ((:copy :addr :keepalive :nop :extsw :extuw :extsb :extub :extsh :extuh
+        :load :loaduw :loadsw :loadsh :loaduh :loadsb :loadub
+        :storel :storew :storeh :storeb :stores :stored :storev))
+      (t (return nil)))))
+
+(defun adds-by-lea (fn)
+  (flet ((gpr (x) (and (reg-p x) (< (reg-id x) +xmm0+))))
+    (dolist (b (fn-blocks fn))
+      (loop for c on (blk-ins b)
+            for i = (car c) for x = (ins-arg0 i) for y = (ins-arg1 i) for to = (ins-to i)
+            when (and (eq (ins-op i) :add) (member (ins-cls i) '(:w :l)) (null (ins-ctx i)))
+              do (when (and (con-p x) (gpr y)) (rotatef x y))
+                 (when (and (gpr to) (gpr x) (not (ref= to x))
+                            (or (and (gpr y) (not (ref= to y)))
+                                (and (con-p y) (eq (con-kind y) :bits)
+                                     (<= (- (ash 1 31)) (con-value y) (1- (ash 1 31)))))
+                            (flags-dead-p (cdr c) b))
+                   (when (and (reg-p y) (= (reg-id y) +rsp+)) (rotatef x y)) ; rsp is no index
+                   (setf (car c) (make-ins :op :addr :cls (ins-cls i) :to to
+                                           :arg0 (if (con-p y)
+                                                     (make-mem :base x :offset y)
+                                                     (make-mem :base x :index y)))))))))
+
 (defun be-emit-neg (i e)
   (unless (ref= (ins-to i) (ins-arg0 i)) (be-emitf "mov%k %0, %=" i e))
   (if (= (cls-base* (ins-cls i)) 0)
@@ -778,6 +815,7 @@ cvtsd2ss in place a shufps $252."
   (when (string= (target-name *target*) "amd64_sbcl") (sink-reloads fn))
   (rega fn)
   (flag-exact-subs fn) ; not upstream (qbcl #41 P6b): an overflow jump's sub
+  (when (string= (target-name *target*) "amd64_sbcl") (adds-by-lea fn)) ; not upstream (qbcl #41)
   (argholds-check fn) ; not upstream (qbcl #11): nothing wrote a held home
   ;; not upstream (qbcl (ロ), confirmation 3): measurement only
   (gcr-write-stats fn)

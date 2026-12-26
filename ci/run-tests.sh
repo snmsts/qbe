@@ -71,6 +71,7 @@ case "$OS" in
     run amd64-msb
     run amd64-overflow
     run amd64-test-zero
+    run amd64-lea
     run amd64-fcmp-signal
     run amd64-divrem
     run amd64-vclass

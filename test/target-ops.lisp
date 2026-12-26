@@ -205,15 +205,15 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
 (let ((fn (through-backend "function l $f(l %a, l %b) {
 @s
 	%r =l testbump
-	%s =l add %a, %b
+	%s =l xor %a, %b
 	ret %s
 }")))
   (check "rega keeps the op with live values around it" (fn-ins-of fn :test-bump))
   (let ((bump (first (fn-ins-of fn :test-bump)))
-        (add (first (fn-ins-of fn :add))))
+        (use (first (fn-ins-of fn :xor))))
     (check "the dead result's register is not one holding a live value"
-           (and bump add (reg-p (ins-to bump))
-                (not (member (ins-to bump) (list (ins-arg0 add) (ins-arg1 add))
+           (and bump use (reg-p (ins-to bump))
+                (not (member (ins-to bump) (list (ins-arg0 use) (ins-arg1 use))
                              :test #'ref=))))))
 
 ;;; 3. a declared op or terminator on a target that does not accept it is
