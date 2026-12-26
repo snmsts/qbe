@@ -32,6 +32,10 @@
 
 (defun ae-out (e fmt &rest args) (apply #'format (ae-stream e) fmt args))
 
+(defun a64-scratch ()
+  "The emitters' integer scratch register: IP1, unless the target says."
+  (or (target-raw-scratch *target*) +a64-ip1+))
+
 ;;; ------------------------------------------------------------------ omap
 ;;; arm64/emit.c omap: (op cls fmt).  cls is :ki (Kw/Kl), :ka (all), or a
 ;;; specific class; a Ki entry matches an integer instruction class.
@@ -105,15 +109,16 @@
   "The register the swap I goes through.  Not upstream: two objects swap
 through the reserved boxed one, where the GC sees the one in passing."
   (cond ((/= (cls-base (ins-cls i)) 0) +a64-v31+)
-        ((not (tg-banks)) +a64-ip1+)
+        ((not (tg-banks)) (a64-scratch))
         (t (let ((k0 (reg-bank (reg-id (ins-arg0 i)))) (k1 (reg-bank (reg-id (ins-arg1 i)))))
              (unless (= k0 k1) (error "qbe: a swap of an object and a word"))
-             (if (= k0 2) (target-boxed-scratch *target*) +a64-ip1+)))))
+             (if (= k0 2) (target-boxed-scratch *target*) (a64-scratch))))))
 
 (defun a64-slot (r e)
   "arm64/emit.c slot: RSlot R -> byte offset off x29."
   (let ((s (slot-ref-n r)) (fn (ae-fn e)))
     (cond
+      ((lisp-fn-p fn) (nth-value 1 (sa-slot r fn))) ; not upstream (arm64-sbcl.lisp)
       ((>= s +oslot0+)                 ; not upstream (qbcl #41, P7): an object
        (+ 16 (ae-padding e) (* 4 (+ (a64-oslot-base fn) (- s +oslot0+)))))
       ((= s -1) (+ 16 (ae-frame e)))
@@ -121,6 +126,11 @@ through the reserved boxed one, where the GC sees the one in passing."
                   (if (fn-vararg fn) (tg-vararg-save) 0)
                   (- (+ s 2))))
       (t (+ 16 (ae-padding e) (* 4 s))))))
+
+(defun a64-slot-base (r e)
+  "The register slot R is addressed from: x29 (not upstream: a Lisp function's
+ordinary slots, sp; arm64-sbcl.lisp)."
+  (if (lisp-fn-p (ae-fn e)) (values (sa-slot r (ae-fn e))) +a64-fp+))
 
 ;;; ------------------------------------------------------------------ emitf
 (defun a64-getarg (ch i)
@@ -152,7 +162,7 @@ through the reserved boxed one, where the GC sees the one in passing."
                (case d
                  (#\W (setf k :w)) (#\L (setf k :l)) (#\S (setf k :s)) (#\D (setf k :d))
                  (#\? (write-string (a64-rname (if (eq (ins-op i) :swap) (a64-swap-scratch i)
-                                                    (if (= (cls-base (ins-cls i)) 0) +a64-ip1+ +a64-v31+))
+                                                    (if (= (cls-base (ins-cls i)) 0) (a64-scratch) +a64-v31+))
                                                 (ins-cls i)) s)
                       (return))
                  ((#\= #\0) (write-string (a64-rname (reg-id (a64-getarg d i)) k) s) (return))
@@ -164,7 +174,7 @@ through the reserved boxed one, where the GC sees the one in passing."
                  (#\M (let* ((mc (char fmt p)) (r (a64-getarg mc i)))
                         (incf p)
                         (cond ((reg-p r) (ae-out e "[~a]" (a64-rname (reg-id r) :l)))
-                              ((slot-ref-p r) (ae-out e "[x29, ~d]" (a64-slot r e)))
+                              ((slot-ref-p r) (ae-out e "[~a, ~d]" (a64-rname (a64-slot-base r e) :l) (a64-slot r e)))
                               (t (error "arm64 emit: unhandled %M ref ~s" r))))
                       (return))
                  (t (error "arm64 emit: bad spec %~a" d))))))
@@ -265,15 +275,18 @@ register TID (or return t when TID<0 = 'no scratch available')."
       (:dbgloc)                                          ; debug info: skipped
       (:copy (a64-emit-copyins i e))
       (:addr
-       (let ((rn (a64-rname (reg-id (ins-to i)) :l)) (sl (a64-slot (ins-arg0 i) e)))
+       (let ((rn (a64-rname (reg-id (ins-to i)) :l)) (sl (a64-slot (ins-arg0 i) e))
+             (base (a64-rname (a64-slot-base (ins-arg0 i) e) :l)))
          (cond
-           ((<= sl 4095) (ae-out e "~Cadd~C~a, x29, #~d~%" #\Tab #\Tab rn sl))
+           ((<= sl 4095) (ae-out e "~Cadd~C~a, ~a, #~d~%" #\Tab #\Tab rn base sl))
            ((<= sl 65535)
-            (ae-out e "~Cmov~C~a, #~d~%~Cadd~C~a, x29, ~a~%" #\Tab #\Tab rn sl #\Tab #\Tab rn rn))
-           (t (ae-out e "~Cmov~C~a, #~d~%~Cmovk~C~a, #~d, lsl #16~%~Cadd~C~a, x29, ~a~%"
+            (ae-out e "~Cmov~C~a, #~d~%~Cadd~C~a, ~a, ~a~%" #\Tab #\Tab rn sl #\Tab #\Tab rn base rn))
+           (t (ae-out e "~Cmov~C~a, #~d~%~Cmovk~C~a, #~d, lsl #16~%~Cadd~C~a, ~a, ~a~%"
                       #\Tab #\Tab rn (logand sl #xffff) #\Tab #\Tab rn (ash sl -16)
-                      #\Tab #\Tab rn rn)))))
+                      #\Tab #\Tab rn base rn)))))
       (:call
+       (when (sa-call-p i)              ; not upstream: SBCL's Lisp call
+         (return-from a64-emitins (sa-text (sa-call i) e)))
        (if (not (con-p (ins-arg0 i)))
            (a64-emitins-table i e)
            (let ((c (ins-arg0 i)))
@@ -296,18 +309,18 @@ register TID (or return t when TID<0 = 'no scratch available')."
 then look the op up in omap."
   (let ((op (ins-op i)))
     (when (isload-op op)
-      (a64-emit-fixarg i 0 (loadsz i) +a64-ip1+ e))
+      (a64-emit-fixarg i 0 (loadsz i) (a64-scratch) e))
     (when (isstore-op op)
       (let ((tid (tg-store-tmp)))
         (when (a64-emit-fixarg i 1 (storesz i) tid e)
           ;; the address needs a scratch but only IP1 is free and it may hold the
           ;; value; bounce the value through V31, then re-fix with IP1.
-          (when (and (reg-p (ins-arg0 i)) (= (reg-id (ins-arg0 i)) +a64-ip1+))
-            (ae-out e "~Cfmov~C~a31, ~a17~%" #\Tab #\Tab
-                    (if (eq (ins-cls i) :w) "s" "d") (if (eq (ins-cls i) :w) "w" "x"))
+          (when (and (reg-p (ins-arg0 i)) (= (reg-id (ins-arg0 i)) (a64-scratch)))
+            (ae-out e "~Cfmov~C~a31, ~a~%" #\Tab #\Tab
+                    (if (eq (ins-cls i) :w) "s" "d") (a64-rname (a64-scratch) (if (eq (ins-cls i) :w) :w :l)))
             (setf (ins-arg0 i) (a64rg +a64-v31+)
                   (ins-op i) (aref #(:storew :storel :stores :stored) (cls-code (ins-cls i)))))
-          (a64-emit-fixarg i 1 (storesz i) +a64-ip1+ e))))
+          (a64-emit-fixarg i 1 (storesz i) (a64-scratch) e))))
     (a64-emitf (a64-omap-match (ins-op i) (ins-cls i)) i e)))
 
 (defun a64-emit-copyins (i e)
@@ -318,7 +331,7 @@ then look the op up in omap."
       ((slot-ref-p to)                                   ; copy into a slot -> store
        (let ((r to))
          (unless (reg-p a0)
-           (setf (ins-to i) (a64rg +a64-ip1+))
+           (setf (ins-to i) (a64rg (a64-scratch)))
            (a64-emitins i e)
            (setf (ins-arg0 i) (ins-to i)))
          (setf (ins-op i) (aref #(:storew :storel :stores :stored) (cls-code (ins-cls i)))
@@ -353,6 +366,8 @@ spill slots, and locals."
 (defvar *a64-id0* 0 "Running block-label counter across a module's functions.")
 
 (defun a64-emit-prologue (e)
+  (when (lisp-fn-p (ae-fn e))           ; not upstream (arm64-sbcl.lisp)
+    (return-from a64-emit-prologue (sa-text (sa-prologue (ae-fn e)) e)))
   ;; The variadic register save area sits between the frame and the incoming
   ;; stack arguments, which is exactly where a64-slot already places slot -1, so
   ;; allocating it is just a bigger frame.
@@ -447,7 +462,10 @@ spill slots, and locals."
   "Emit B's terminator; return the next-block lbl flag (arm64/emit.c switch)."
   (case (blk-jmp-type b)
     (:hlt (ae-out e "~Cbrk~C#1000~%" #\Tab #\Tab) t)
-    (:ret0 (a64-emit-epilogue e) t)
+    (:ret0 (if (lisp-fn-p (ae-fn e))    ; not upstream (arm64-sbcl.lisp)
+               (sa-text (sa-epilogue b (ae-fn e)) e)
+               (a64-emit-epilogue e))
+     t)
     (:jmp (cond ((not (eq (blk-s1 b) (blk-link b)))
                  (ae-out e "~Cb~C~a~%" #\Tab #\Tab
                          (a64-block-label e (+ *a64-id0* (blk-id (blk-s1 b))))) t)
@@ -518,7 +536,7 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
   (gvn fn) (fill-cfg fn) (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
   (gcroots fn)                          ; not upstream: nothing without class `o`
-  (arm64-abi fn) (simpl fn) (fill-cfg fn) (fill-use fn)
+  (funcall (target-abi1 *target*) fn) (simpl fn) (fill-cfg fn) (fill-use fn)
   (arm64-isel fn)
   (materialize-regs fn)
   (fill-cfg fn) (be-fill-live fn) (fill-loop fn) (fill-cost fn)

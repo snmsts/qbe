@@ -78,7 +78,7 @@
                        ; calling convention (`lisp function`, `call lisp`, the
                        ; lisp* ops; amd64-sbcl.lisp)?  Read through
                        ; lisp-target-p; the other targets refuse them
-                       ; (lisp-conv-check).  amd64_sbcl only.
+                       ; (lisp-conv-check).  amd64_sbcl, arm64_sbcl.
   (abs-cons nil)       ; not upstream (qbcl fasl step 3): does this target take
                        ; `abs $name` constants (ir.lisp con)?  Its isel keeps
                        ; them as 4-byte immediate/displacement fields and its
@@ -119,6 +119,8 @@
                        ; (+oslot0+), any other word only in a RAW register or
                        ; an ordinary slot.  NIL (amd64: the GC scans registers
                        ; and stack conservatively): gcroots lowers `o` to `l`.
+  (raw-scratch nil)    ; not upstream: the emitters' integer scratch register on
+                       ; arm64, when it is not IP1 (arm64_sbcl: x9, SBCL's tmp)
   (boxed-scratch -1)   ; not upstream: with BANKS, the reserved BOXED register
                        ; that swaps two objects; -1 without
   litsec)              ; arm64 emitfin: read-only literal sections by log2 size-4
@@ -222,7 +224,7 @@ decoder counted them, on a target without banks."
 
 (defun lisp-target-p ()
   "Not upstream: does the current target implement SBCL's Lisp convention
-(target-lisp-conv; amd64_sbcl, amd64-sbcl.lisp)?  NIL when no target is bound
+(target-lisp-conv; amd64-sbcl.lisp, arm64-sbcl.lisp)?  NIL when no target is bound
 (the mid-end tests).  Read by gvn too, so defined here."
   (and (boundp '*target*) (target-lisp-conv *target*) t))
 

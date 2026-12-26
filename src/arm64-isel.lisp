@@ -198,6 +198,7 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
          (let ((i0 (car *emitted*)))
            (when (a64-selcmp (ins-arg0 i) (ins-arg1 i) ck fn)
              (setf (ins-op i0) (aref *flag-ops* (aref *cmpop-swap* cc)))))))
+      ((sa-call-p i) (emiti i))         ; not upstream: its callee is no operand
       ((and (eq op :call) (a64-callable (ins-arg0 i) fn))
        (emiti i))
       ;; not upstream (qbcl #41): a declared target op (target-ops.lisp)
@@ -211,7 +212,11 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
       ((not (eq op :nop))
        (emiti i)
        (let ((i0 (car *emitted*)))
-         (setf (ins-arg0 i0) (a64-fixarg (ins-arg0 i0) (argcls op (ins-cls i) 0) nil fn)
+         (setf (ins-arg0 i0) (a64-fixarg (ins-arg0 i0)
+                                         ;; not upstream: a tagged constant goes
+                                         ;; straight to an object's register
+                                         (if (and (eq op :copy) (eq (ins-cls i) :o)) :o (argcls op (ins-cls i) 0))
+                                         nil fn)
                (ins-arg1 i0) (a64-fixarg (ins-arg1 i0) (argcls op (ins-cls i) 1) nil fn)))))))
 
 ;;; ------------------------------------------------------------------ seljmp

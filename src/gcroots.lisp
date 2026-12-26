@@ -444,7 +444,9 @@ call and in one block.  Each copy gets its objects as TMP-BASES."
 and stored to an object slot and any other word an ordinary one; and between
 the computation of an address into an object and its last use no call comes
 and the object is not loaded again (the GC may have moved it meanwhile)."
-  (flet ((oslot-p (r) (>= (slot-ref-n r) +oslot0+)))
+  (flet ((oslot-p (r) (or (>= (slot-ref-n r) +oslot0+)
+                          ;; a Lisp function's incoming stack arguments
+                          (and (lisp-fn-p fn) (minusp (slot-ref-n r))))))
     (dolist (b (fn-blocks fn))
       (let ((live '()))                 ; the addresses computed and still used
         (loop for (i . rest) on (blk-ins b)

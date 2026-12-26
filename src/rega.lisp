@@ -108,7 +108,10 @@
        (ra-sethint t* r)
        (setf (tmp-visit (ra-tmp t*)) r)
        (let ((h (ra-hint t*)))
-         (when (and (/= h -1) (/= h r)) (setf (aref (rmap-ww m) h) t*)))
+         (when (and (/= h -1) (/= h r)
+                    ;; not upstream (qbcl #41, P7): not one of the other bank
+                    (or (not (tg-banks)) (= (reg-bank h) (tid-bank t* *ra-fn*))))
+           (setf (aref (rmap-ww m) h) t*)))
        (tid-ref r *ra-fn*)))))
 
 (defun ra-ralloc (m t*) (ra-ralloctry m t* nil))

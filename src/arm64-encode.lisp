@@ -215,7 +215,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 (defun a64-mem-base-off (e r)
   (cond
     ((reg-p r) (values r 0))
-    ((slot-ref-p r) (values (a64rg +a64-fp+) (a64-slot r (aenc-es e))))
+    ((slot-ref-p r) (values (a64rg (a64-slot-base r (aenc-es e))) (a64-slot r (aenc-es e))))
     (t (error "arm64 enc: unhandled %M ref ~s" r))))
 
 (defparameter *a64-ld-size/opc*
@@ -334,6 +334,8 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 
 (defun aenc-call (e i)
   "arm64/emit.c Ocall: bl sym (CAddr, off 0) -> BRANCH26 fixup; else blr Xn."
+  (when (sa-call-p i)                   ; not upstream: SBCL's Lisp call
+    (return-from aenc-call (sa-encode (sa-call i) e)))
   (let ((a0 (ins-arg0 i)))
     (cond
       ((and (con-p a0) (eq (con-kind a0) :addr) (zerop (con-off a0))
@@ -400,7 +402,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 ;;; msub is data-processing 3-source with op31=000, o0=1.
 (defun aenc-rem (e i signed)
   (let ((cls (ins-cls i)) (to (ins-to i)) (a0 (ins-arg0 i)) (a1 (ins-arg1 i))
-        (q (a64rg +a64-ip1+)))
+        (q (a64rg (a64-scratch))))
     (a64-dp2 e cls q a0 a1 (if signed #b000011 #b000010))    ; sdiv/udiv q, a0, a1
     (a64-dp3 e cls to q a1 a0 #b000 1)))                      ; msub to, q, a1, a0
 
@@ -487,7 +489,8 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
       ((member op '(:load :loadsw :loadsb :loadub :loadsh :loaduh :loaduw)) (aenc-load e i))
       ((member op '(:storeb :storeh :storew :storel :stores :stored)) (aenc-store e i))
       ((eq op :addr)                                          ; add Xd, x29, #slot
-       (a64-addsub-imm e 0 :l (ins-to i) (a64rg +a64-fp+) (a64-slot (ins-arg0 i) (aenc-es e))))
+       (a64-addsub-imm e 0 :l (ins-to i) (a64rg (a64-slot-base (ins-arg0 i) (aenc-es e)))
+                       (a64-slot (ins-arg0 i) (aenc-es e))))
       ((member op '(:extsb :extub :extsh :extuh :extsw :extuw)) (aenc-ext e i))
       ((eq op :swap) (aenc-swap e i))
       ((eq op :call) (aenc-call e i))
@@ -555,6 +558,8 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   (a64-addsub-reg e (if subp 1 0) :l (a64rg +a64-sp+) (a64rg +a64-sp+) (a64rg +a64-ip0+)))
 
 (defun aenc-prologue (e frame fn)
+  (when (lisp-fn-p fn)                  ; not upstream (arm64-sbcl.lisp)
+    (return-from aenc-prologue (sa-encode (sa-prologue fn) e)))
   ;; The text emitter grows the frame by tg-vararg-save and spills x0-x7 into it;
   ;; this encoder has no counterpart yet, and the epilogue below already frees
   ;; those bytes -- so refuse rather than emit an unbalanced frame.
@@ -618,7 +623,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   "Emit B's terminator, recording pending intra-fn branches in *abrs*."
   (case (blk-jmp-type b)
     (:hlt (aw e (logior #xd4200000 (ash 1000 5))) t)       ; brk #1000
-    (:ret0 (aenc-epilogue e frame fn) t)
+    (:ret0 (if (lisp-fn-p fn) (sa-encode (sa-epilogue b fn) e) (aenc-epilogue e frame fn)) t)
     (:jmp (cond ((not (eq (blk-s1 b) (blk-link b)))
                  (push (make-abr :pos (ahere e) :kind :b :target (blk-id (blk-s1 b))) *abrs*)
                  (a64-b e) t)
