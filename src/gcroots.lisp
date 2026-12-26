@@ -26,6 +26,15 @@
 ;;;;                           NIL in static space).  Not an alias, not a
 ;;;;                           derived pointer: nothing keeps the object live.
 ;;;;     gcroots lowers both to `copy`; on amd64 they cost nothing.
+;;;;   - `i` is a tagged immediate (SBCL's any-reg: a fixnum, a character): the
+;;;;     same bits as an `o`, never a pointer, so an `i` may go wherever an `o`
+;;;;     may, and nothing computed from one is a derived pointer.  Unlike `o`
+;;;;     it has arithmetic of its own, which keeps the tag: add, sub, or, xor
+;;;;     of `i` values and constants, neg, shl of an `i`, and mul and `and` of
+;;;;     an `i` with anything (a fixnum's tag is a 0 bit).  Any other word
+;;;;     becomes one by `%x =i mkobj %w`, which also says that an object is an
+;;;;     immediate (`%x =i mkobj %o`).  That the word is tagged is, as for `o`,
+;;;;     the producer's word.
 ;;;;   - A word that is a copy of an `o` is an alias: the same bits, so the GC
 ;;;;     sees it as it sees the object (x86-64 scans words conservatively).
 ;;;;   - A word computed from an `o` or an alias by address arithmetic (add,
@@ -77,7 +86,18 @@
 (defun gcr-fail (fn fmt &rest args)
   (error "qbe: gcroots: ~a: ~?" (fn-name fn) fmt args))
 
-(defun gcr-tmp-o-p (r) (and (tmp-p r) (eq (tmp-cls r) :o)))
+(defun gcr-tmp-o-p (r) (and (tmp-p r) (cls-boxed-p (tmp-cls r))))
+
+(defun gcr-tagged-arith-p (i)
+  "Does I, of class `i`, compute a tagged immediate from tagged ones (see the
+header)?  Of the IL as written; what the optimizer makes of it stays so."
+  (labels ((tag (r) (or (and (tmp-p r) (eq (tmp-cls r) :i))
+                        (and (con-p r) (eq (con-kind r) :bits) (/= 3 (logand (con-value r) 3))))))
+    (let ((a (ins-arg0 i)) (b (ins-arg1 i)))
+      (case (ins-op i)
+        ((:add :sub :or :xor) (and (tag a) (tag b)))
+        ((:mul :and) (or (tag a) (tag b)))
+        ((:neg :shl) (tag a))))))
 
 (defun gcr-small-mask-p (r)
   "Is R a constant in [0, 4095]?  An AND with it cannot yield a heap address."
@@ -127,41 +147,50 @@ QBE_GCROOTS_DERIVED (\"a\" or \"c\"), default :c.")
 (defun gcr-o-result-ok-p (i)
   "May I produce an `o`?  (Its arguments are checked separately.)"
   (let ((op (ins-op i)))
-    (or (member op '(:copy :load :mkobj :call :par :arg :sel1 :lispval))
+    (or (member op '(:copy :load :mkobj :call :par :arg :sel1 :lispval :lispfixval))
         (let ((d (target-op op)))
-          (and d (let ((r (target-op-result d))) (if (listp r) (member :o r) (eq r :o))))))))
+          (and d (let ((r (target-op-result d))) (if (listp r) (some #'cls-boxed-p r) (cls-boxed-p r))))))))
 
 (defun gcr-has-o-p (fn)
-  (or (eq (fn-retclass fn) :o)
+  (or (cls-boxed-p (fn-retclass fn))
       (some (lambda (b)
-              (or (some (lambda (p) (eq (phi-cls p) :o)) (blk-phis b))
-                  (some (lambda (i) (eq (ins-cls i) :o)) (blk-ins b))))
+              (or (some (lambda (p) (cls-boxed-p (phi-cls p))) (blk-phis b))
+                  (some (lambda (i) (cls-boxed-p (ins-cls i))) (blk-ins b))))
             (fn-blocks fn))))
 
-(defun gcr-check-classes (fn)
+(defun gcr-check-classes (fn &optional written)
   "Reject an `o` that does not come from one of the ways listed above.  The
 pipeline runs this on the IL as written (before copies are propagated away)
-and again in GCROOTS.  Needs FILL-USE."
-  (flet ((ok-o-arg (r) (or (con-p r) (gcr-tmp-o-p r) (null r))))
+and again in GCROOTS; WRITTEN is the first time, when class `i` arithmetic is
+checked too.  Needs FILL-USE."
+  (flet ((ok-arg (r cls) (or (con-p r) (null r)
+                             (and (tmp-p r) (or (eq (tmp-cls r) cls) (eq (tmp-cls r) :i))))))
     (dolist (b (fn-blocks fn))
       (dolist (p (blk-phis b))
-        (when (eq (phi-cls p) :o)
+        (when (cls-boxed-p (phi-cls p))
           (dolist (pa (phi-args p))
-            (unless (ok-o-arg (cdr pa))
-              (gcr-fail fn "phi ~a of class o takes the word ~a" (tmp-name (phi-to p)) (tmp-name (cdr pa)))))))
+            (unless (ok-arg (cdr pa) (phi-cls p))
+              (gcr-fail fn "phi ~a of class ~(~a~) takes the ~:[word~;object~] ~a" (tmp-name (phi-to p)) (phi-cls p)
+                        (gcr-tmp-o-p (cdr pa)) (tmp-name (cdr pa)))))))
       (dolist (i (blk-ins b))
-        (when (eq (ins-cls i) :o)
-          (let ((op (ins-op i)))
-            (unless (gcr-o-result-ok-p i)
-              (gcr-fail fn "~a of class o: arithmetic never yields an object (mkobj a tagged word)"
-                        (op-name op)))
+        (when (cls-boxed-p (ins-cls i))
+          (let ((op (ins-op i)) (cls (ins-cls i)))
+            (cond ((gcr-o-result-ok-p i))
+                  ((eq cls :o)
+                   (gcr-fail fn "~a of class o: arithmetic never yields an object (mkobj a tagged word)"
+                             (op-name op)))
+                  ((not (member op '(:add :sub :or :xor :mul :and :neg :shl)))
+                   (gcr-fail fn "~a of class i: it yields no tagged immediate (mkobj a tagged word)" (op-name op)))
+                  ((and written (not (gcr-tagged-arith-p i)))
+                   (gcr-fail fn "~a of class i reads a word: the result need not be tagged" (op-name op))))
             (when (and (member op '(:copy :sel1 :arg))
-                       (not (and (ok-o-arg (ins-arg0 i)) (ok-o-arg (ins-arg1 i)))))
-              (gcr-fail fn "~a of class o reads a word; make it an object with mkobj" (op-name op)))))
-        (when (and (eq (ins-op i) :mkobj) (not (eq (ins-cls i) :o)))
+                       (not (and (ok-arg (ins-arg0 i) cls) (ok-arg (ins-arg1 i) cls))))
+              (gcr-fail fn "~a of class ~(~a~) reads ~:[a word~;an object~]; make it ~:*~:[an object~;an immediate~] with mkobj"
+                        (op-name op) cls (and (eq cls :i) (or (gcr-tmp-o-p (ins-arg0 i)) (gcr-tmp-o-p (ins-arg1 i))))))))
+        (when (and (eq (ins-op i) :mkobj) (not (cls-boxed-p (ins-cls i))))
           (gcr-fail fn "mkobj of class ~a (it makes an object: =o)" (ins-cls i)))
-        (when (and (eq (ins-op i) :objbits) (eq (ins-cls i) :o))
-          (gcr-fail fn "objbits of class o (it yields a word: =l)")))))
+        (when (and (eq (ins-op i) :objbits) (cls-boxed-p (ins-cls i)))
+          (gcr-fail fn "objbits of class ~(~a~) (it yields a word: =l)" (ins-cls i))))))
   fn)
 
 (defun gcr-address-use-p (i n)
@@ -262,7 +291,7 @@ use as one) or of a declared target op."
       (fill-live fn)
       (dolist (b (fn-blocks fn))
         (loop for (i . rest) on (blk-ins b)
-              when (and (eq (ins-op i) :mkobj) (tmp-p (ins-arg0 i)))
+              when (and (eq (ins-op i) :mkobj) (eq (ins-cls i) :o) (tmp-p (ins-arg0 i)))
                 do (let ((raw (loop with r = (ins-arg0 i) with acc = '()
                                     ;; the words the tagged word was made from by
                                     ;; adding a tag (or/add/xor with a constant),
@@ -355,15 +384,15 @@ use as one) or of a declared target op."
     (dolist (b (fn-blocks fn))
       ;; (with banks `o` stays, for liveness, spill and rega: gcr-lower-banks)
       (dolist (p (blk-phis b))
-        (when (and (eq (phi-cls p) :o) (not (tg-banks)))
+        (when (and (cls-boxed-p (phi-cls p)) (not (tg-banks)))
           (setf (tmp-boxed (phi-to p)) t (phi-cls p) :l)))
       (dolist (i (blk-ins b))
-        (when (and (eq (ins-cls i) :o) (not (tg-banks)))
+        (when (and (cls-boxed-p (ins-cls i)) (not (tg-banks)))
           (when (tmp-p (ins-to i)) (setf (tmp-boxed (ins-to i)) t))
           (setf (ins-cls i) :l))
         (when (member (ins-op i) '(:mkobj :objbits))
           (setf (ins-op i) :copy))))
-    (when (eq (fn-retclass fn) :o) (setf (fn-retclass fn) :l))
+    (when (and (cls-boxed-p (fn-retclass fn)) (not (tg-banks))) (setf (fn-retclass fn) :l))
     (fill-use fn)
     fn))
 
@@ -451,10 +480,10 @@ and the object is not loaded again (the GC may have moved it meanwhile)."
       (let ((live '()))                 ; the addresses computed and still used
         (loop for (i . rest) on (blk-ins b)
               do (when (and (eq (ins-op i) :load) (slot-ref-p (ins-arg0 i))
-                            (not (eq (oslot-p (ins-arg0 i)) (eq (ins-cls i) :o))))
+                            (not (eq (oslot-p (ins-arg0 i)) (cls-boxed-p (ins-cls i)))))
                    (gcr-fail fn "a slot of the wrong kind is loaded"))
                  (when (and (isstore-op (ins-op i)) (slot-ref-p (ins-arg1 i)) (tmp-p (ins-arg0 i))
-                            (not (eq (oslot-p (ins-arg1 i)) (eq (tmp-cls (ins-arg0 i)) :o))))
+                            (not (eq (oslot-p (ins-arg1 i)) (cls-boxed-p (tmp-cls (ins-arg0 i))))))
                    (gcr-fail fn "~a is stored in a slot of the wrong kind" (tmp-name (ins-arg0 i))))
                  (setf live (remove-if-not
                              (lambda (d) (or (eq d (blk-jmp-arg b))
@@ -472,11 +501,11 @@ and the object is not loaded again (the GC may have moved it meanwhile)."
   (or (eq (ins-arg0 i) tm) (eq (ins-arg1 i) tm) (member tm (ins-xargs i))))
 
 (defun gcr-check-rega (fn)
-  "After rega, on a target with banks: every instruction of class `o` writes a
+  "After rega, on a target with banks: every instruction of class `o` or `i` writes a
 BOXED register or an object slot."
   (dolist (b (fn-blocks fn))
     (dolist (i (blk-ins b))
-      (when (and (eq (ins-cls i) :o) (ins-to i))
+      (when (and (cls-boxed-p (ins-cls i)) (ins-to i))
         (unless (if (slot-ref-p (ins-to i))
                     (>= (slot-ref-n (ins-to i)) +oslot0+)
                     (= 2 (reg-bank (reg-id (ins-to i)))))
@@ -487,4 +516,4 @@ BOXED register or an object slot."
 says what it is, and the emitters see words."
   (gcr-check-rega fn)
   (dolist (b (fn-blocks fn))
-    (dolist (i (blk-ins b)) (when (eq (ins-cls i) :o) (setf (ins-cls i) :l)))))
+    (dolist (i (blk-ins b)) (when (cls-boxed-p (ins-cls i)) (setf (ins-cls i) :l)))))

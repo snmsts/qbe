@@ -238,7 +238,7 @@ value wherever it is live."
   (let ((ndef (make-hash-table :test 'eq)) (cls (make-hash-table :test 'eq))
         (back (make-hash-table :test 'eq)) (fwd (make-hash-table :test 'eq)))
     (flet ((def (x c) (when (tmp-p x) (incf (gethash x ndef 0)) (setf (gethash x cls) c)))
-           (width (c) (if (member c '(:l :o)) :l c)))
+           (width (c) (if (member c '(:l :o :i)) :l c)))
       (dolist (b (fn-blocks fn))
         (dolist (p (blk-phis b)) (def (phi-to p) (phi-cls p)))
         (dolist (i (blk-ins b)) (def (ins-to i) (ins-cls i))))

@@ -217,7 +217,7 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
          (setf (ins-arg0 i0) (a64-fixarg (ins-arg0 i0)
                                          ;; not upstream: a tagged constant goes
                                          ;; straight to an object's register
-                                         (if (and (eq op :copy) (eq (ins-cls i) :o)) :o (argcls op (ins-cls i) 0))
+                                         (if (and (eq op :copy) (cls-boxed-p (ins-cls i))) (ins-cls i) (argcls op (ins-cls i) 0))
                                          nil fn)
                (ins-arg1 i0) (a64-fixarg (ins-arg1 i0) (argcls op (ins-cls i) 1) nil fn)))))))
 

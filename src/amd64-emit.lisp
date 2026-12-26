@@ -783,7 +783,7 @@ cvtsd2ss in place a shufps $252."
   "Full amd64 backend (mirrors main.c for T.cansel=1), through simpljmp."
   (fill-cfg fn) (fill-use fn)
   ;; not upstream (qbcl (ロ)): class `o` as written, before copies go away
-  (when (gcr-has-o-p fn) (gcr-check-classes fn))
+  (when (gcr-has-o-p fn) (gcr-check-classes fn t))
   ;; not upstream (qbcl #14/#18): a function with jump-in entries keeps its
   ;; stack slots in memory.  An entry sees what was live at its blkaddr;
   ;; a value stored after that point reaches the entry only through memory

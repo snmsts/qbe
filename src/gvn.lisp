@@ -10,7 +10,7 @@
 (in-package #:qbe)
 
 ;;; class code + KWIDE (all.h: Kx=-1 Kw=0 Kl=1 Ks=2 Kd=3; parse.c Ke=-2 Km=Kl)
-(defun cls-code (k) (ecase k (:w 0) (:l 1) (:s 2) (:d 3) (:x -1) (:e -2) (:m 1) (:o 1)
+(defun cls-code (k) (ecase k (:w 0) (:l 1) (:s 2) (:d 3) (:x -1) (:e -2) (:m 1) ((:o :i) 1)
                          ;; not upstream (qbcl #41): class v is not KWIDE (it is
                          ;; no word); each place that sizes a value tests :v
                          (:v 4)))
@@ -438,8 +438,8 @@
   "fold.c opfold: fold OP to a con Ref, or NIL if non-foldable."
   (cond
     ((and (float-op-p op cls) (sbcl-float-env-p fn)) nil)
-    ((member cls '(:w :l))
-     (multiple-value-bind (ok x typ sym symt) (foldint op (eq cls :l) cl cr)
+    ((member cls '(:w :l :i))           ; :i: not upstream (gcroots.lisp)
+     (multiple-value-bind (ok x typ sym symt) (foldint op (kwide cls) cl cr)
        (when ok
          (unless (kwide cls) (setf x (u32 x)))
          (newcon (if (eq typ :addr)

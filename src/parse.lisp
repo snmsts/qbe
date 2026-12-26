@@ -415,9 +415,10 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
       (:typ (values :c (intern-type mod (cdr tok))))
       (:word
        (values
-        ;; :o is not upstream (qbcl (ロ)): a Lisp object (gcroots.lisp)
+        ;; :o and :i are not upstream (qbcl (ロ)): a Lisp object, a tagged
+        ;; immediate (gcroots.lisp)
         (cond ((and (= (length (cdr tok)) 1)
-                    (case (char (cdr tok) 0) (#\w :w) (#\l :l) (#\o :o) (#\s :s) (#\d :d))))
+                    (case (char (cdr tok) 0) (#\w :w) (#\l :l) (#\o :o) (#\i :i) (#\s :s) (#\d :d))))
               ;; not upstream (qbcl #41): a whole 128-bit vector register,
               ;; for instruction results and phis only (no-class-v)
               ((string= (cdr tok) "v") :v)
@@ -438,7 +439,7 @@ ABI says how yet); refuse it as WHAT."
 
 (defun retclass->rettype (rc)
   (ecase rc
-    (:w :retw) (:l :retl) (:s :rets) (:d :retd) (:o :retl)
+    (:w :retw) (:l :retl) (:s :rets) (:d :retd) ((:o :i) :retl)
     (:sb :retsb) (:ub :retub) (:sh :retsh) (:uh :retuh)
     (:c :retc) (:0 :ret0)))
 

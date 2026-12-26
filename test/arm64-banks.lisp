@@ -94,8 +94,65 @@ export function $put(l %p, l %q) {
   storel %w, %d
   ret
 }
+# tagged immediates: 2 * (sum of i * k + (i & 6) for i < n), over a call
+export function l $fix(l %n, l %k) {
+@s
+  %n2 =l shl %n, 1
+  %in =i mkobj %n2
+@loop
+  %i =i phi @s 0, @next %i1
+  %t =i phi @s 0, @next %t2
+  %c =w csltl %i, %in
+  jnz %c, @next, @end
+@next
+  %m =i mul %i, %k
+  %a =i and 12, %i
+  %u =i add %m, %a
+  call $gc()
+  %t1 =i add %t, %u
+  %t2 =i sub %t1, 0
+  %i1 =i add %i, 2
+  jmp @loop
+@end
+  ret %t
+}
+# an immediate or an object, in an object phi and in a word phi; through memory
+export function l $mix(l %p, l %q) {
+@s
+  %m =l alloc8 8
+  %x =i shl 2, %q
+  %o =o mkobj %p
+  storel %x, %m
+  jnz %q, @a, @b
+@a
+  %w0 =l copy %x
+  jmp @c
+@b
+  jmp @c
+@c
+  %y =o phi @a %x, @b %o
+  %w =l phi @a %w0, @b 100
+  call $gc()
+  %z =i load %m
+  %l =l load %m
+  %nz =i neg %z
+  %b =l objbits %y
+  %r0 =l add %b, %w
+  %r1 =l add %r0, %nz
+  %r2 =l add %r1, %l
+  ret %r2
+}
 " s)
     ;; more objects and words than registers, across a call and not
+    (format s "export function l $manyi(l %p) {~%@s~%  %s0 =i copy 0~%")
+    (dotimes (i 20)
+      (format s "  %a~d =l add %p, ~d~%  %w~d =l load %a~d~%  %x~d =i mkobj %w~d~%  %y~d =l add %w~d, 1~%"
+              i (* 8 i) i i i i i i))
+    (format s "  call $gc()~%  %z0 =l copy 0~%")
+    (dotimes (i 20)
+      (format s "  %s~d =i add %s~d, %x~d~%  %q~d =l mul %y~d, %x~d~%  %z~d =l add %z~d, %q~d~%"
+              (1+ i) i i i i i (1+ i) i i))
+    (format s "  %r =l add %s20, %z20~%  ret %r~%}~%")
     (loop for (name call) in '(("many" nil) ("manyc" t))
           do (format s "export function l $~a(l %p) {~%@s~%  %v =o mkobj %p~%" name)
              (dotimes (i 20)
@@ -115,7 +172,7 @@ typedef uint64_t u;
 struct o { u a, d; };
 /* the code reads word i of an object at its bits + 1 + 8 i */
 #define OBJ(p) ((u)(p) - 1)
-extern u sum(u), flip(u,u,u), elt(u,u), many(u), manyc(u);
+extern u sum(u), flip(u,u,u), elt(u,u), many(u), manyc(u), fix(u,u), mix(u,u), manyi(u);
 extern void put(u,u);
 void gc(void) {   /* leaves nothing in a caller-save register */
   __asm__ volatile (\"mov x0,#-1\\nmov x1,#-1\\nmov x2,#-1\\nmov x3,#-1\\nmov x4,#-1\\nmov x5,#-1\\nmov x6,#-1\\nmov x7,#-1\\nmov x8,#-1\\nmov x9,#-1\\nmov x10,#-1\\nmov x11,#-1\\nmov x12,#-1\\nmov x13,#-1\\nmov x14,#-1\\nmov x15,#-1\\nmov x16,#-1\\nmov x17,#-1\\nmov x18,#-1\"
@@ -135,6 +192,9 @@ int main(void) {
   for (int i = 0; i < 20; i++) { s += c[i].a; c[i].d = i < 19 ? OBJ(&c[i + 1]) : 0; }
   CHECK(\"sum\", sum(v[0]), s);
   put(v[3], v[4]); CHECK(\"put a\", c[3].a, v[4]); CHECK(\"put d\", c[3].d, v[4]);
+  for (u n = 0; n < 12; n++) { u w = 0; for (u i = 0; i < n; i++) w += 2 * (i * (n + 3) + (i & 6)); CHECK(\"fix\", fix(n, n + 3), w); }
+  CHECK(\"mix a\", mix(v[2], 3), 32); CHECK(\"mix b\", mix(v[2], 0), v[2] + 100);
+  { u a[20], w = 0; for (u i = 0; i < 20; i++) { a[i] = 2 * i * i + 40; w += a[i] + (a[i] + 1) * a[i]; } CHECK(\"manyi\", manyi((u)a), w); }
   printf(\"%d checks, %d failed\\n\", checks, fails);
   return fails != 0;
 }
@@ -211,6 +271,32 @@ int main(void) {
   %a =l add %o, 1
   storel %a, %q
   ret
+}")
+            ("add of class i reads a word" "export function l $f(l %p) {
+@s
+  %x =i add %p, 2
+  ret %x
+}")
+            ("shr of class i" "export function l $f(l %p) {
+@s
+  %x =i mkobj %p
+  %y =i shr %x, 2
+  ret %y
+}")
+            ("copy of class i reads an object" "export function l $f(l %p) {
+@s
+  %o =o mkobj %p
+  %y =i copy %o
+  ret %y
+}")
+            ("of class i takes the object" "export function l $f(l %p, l %q) {
+@s
+  %o =o mkobj %p
+  jnz %q, @a, @b
+@a
+@b
+  %y =i phi @s %o, @a 0
+  ret %y
 }"))
           do (let ((e (error-of (lambda () (compile-text text)))))
                (check (format nil "refused (~a): ~a" what e) (and e (search what e)))))

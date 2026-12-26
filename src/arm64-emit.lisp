@@ -535,7 +535,7 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
     (error "qbe: class o is not supported on ~a: ~a" (target-name *target*) (fn-name fn)))
   (funcall (target-abi0 *target*) fn)
   (fill-cfg fn) (fill-use fn)
-  (when (gcr-has-o-p fn) (gcr-check-classes fn))
+  (when (gcr-has-o-p fn) (gcr-check-classes fn t))
   (promote fn) (fill-use fn)
   ;; not upstream (qbcl #11): the temps before SSA, for dbg-snapshot
   (let ((n0 (fn-ntmp fn)))

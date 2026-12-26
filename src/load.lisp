@@ -215,13 +215,14 @@
         (cond
           ((or (eq cls0 cls) (and (eq cls :w) (eq cls0 :l))) r)
           ;; not upstream (qbcl (ロ)): an object may be read as a word
-          ((and (member cls '(:w :l)) (eq cls0 :o)) r)
+          ((and (member cls '(:w :l)) (member cls0 '(:o :i))) r)
+          ((and (eq cls :o) (eq cls0 :i)) r) ; an immediate is an object
           ((< (if (kwide cls0) 1 0) (if (kwide cls) 1 0))
            (when (eq cls0 :s) (setf r (iins :w :cast r nil l)))
            (setf r (iins :l :extuw r nil l))
            (when (eq cls :d) (setf r (iins :d :cast r nil l)))
            ;; not upstream (qbcl (ロ)): a word forwarded to a load of an object
-           (when (eq cls :o) (setf r (iins :o :mkobj r nil l)))
+           (when (member cls '(:o :i)) (setf r (iins cls :mkobj r nil l)))
            r)
           (t
            (when (and (eq cls0 :d) (not (eq cls :l))) (setf r (iins :l :cast r nil l)))
@@ -229,7 +230,7 @@
            ;; object becomes one through mkobj (cast keeps its upstream
            ;; meaning; gcroots.lisp)
            (when (or (not (eq cls0 :d)) (not (eq cls :w)))
-             (setf r (iins cls (if (eq cls :o) :mkobj :cast) r nil l)))
+             (setf r (iins cls (if (member cls '(:o :i)) :mkobj :cast) r nil l)))
            r)))))
 
 (defun ld-mask (cls r msk l)

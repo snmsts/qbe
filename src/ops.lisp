@@ -127,7 +127,7 @@ by an alias prints that alias."
   "The ktoc[] character for a base class."
   (ecase cls (:w #\w) (:l #\l) (:s #\s) (:d #\d)
          ;; not upstream (qbcl (ロ)): a Lisp object, `l` on the machine (gcroots.lisp)
-         (:o #\o)
+         (:o #\o) (:i #\i)
          ;; not upstream (qbcl #41): a whole 128-bit vector register
          (:v #\v)))
 
@@ -426,7 +426,7 @@ no class-v instruction (:e :e).  The upstream rows above stay four wide.")
 (defun op-eqval     (op) (opdesc-eqval     (opdesc op)))   ; 0/1 value
 (defun op-pinned    (op) (opdesc-pinned    (opdesc op)))
 
-(defun cls-idx (cls) (ecase cls (:w 0) (:l 1) (:s 2) (:d 3) (:o 1)   ; :o reads l's row
+(defun cls-idx (cls) (ecase cls (:w 0) (:l 1) (:s 2) (:d 3) ((:o :i) 1)   ; :o, :i read l's row
                          (:v 4)))     ; not upstream (qbcl #41): *optab-v-column*
 
 (defun argcls (op cls n)

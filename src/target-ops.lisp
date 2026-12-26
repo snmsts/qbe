@@ -187,7 +187,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
   (let ((allowed (cond ((null result) '(:w)) ((listp result) result) (t (list result)))))
     ;; not upstream (qbcl (ロ)): a result class :o (a Lisp object, gcroots.lisp)
     ;; reads l's row, as every :o instruction does (cls-idx)
-    (when (member :o allowed) (setf allowed (adjoin :l allowed)))
+    (when (or (member :o allowed) (member :i allowed)) (setf allowed (adjoin :l allowed)))
     ;; not upstream (qbcl #41): the float classes and class v too, for the
     ;; class-v ops (amd64-vec.lisp): `%re =d unpcklpd %c, %z` takes v operands
     (dolist (a args)

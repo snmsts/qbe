@@ -472,7 +472,10 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
       ((and (member cls '(:s :d)) (member op '(:add :sub :mul :div)))
        (aenc-fbin e i op))
       ((eq op :neg) (if (member cls '(:s :d)) (aenc-fneg e i)
-                        (a64-addsub-reg e 1 cls (ins-to i) (a64rg +a64-sp+) (ins-arg0 i))))
+                        ;; sub rd, xzr, rm: not through a64-addsub-reg,
+                        ;; which takes register 31 as sp
+                        (aw e (logior (ash (a64-sf cls) 31) (ash #b1001011 24) (ash (a64-hw (ins-arg0 i)) 16)
+                                      (ash 31 5) (a64-hw (ins-to i))))))
       ((member op '(:add :sub)) (aenc-addsub e i (if (eq op :sub) 1 0)))
       ((eq op :and) (aenc-logic e i #b00))
       ((eq op :or)  (aenc-logic e i #b01))

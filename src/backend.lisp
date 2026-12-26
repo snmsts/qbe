@@ -98,7 +98,12 @@ on a target with banks (target.lisp), by its mask."
         (t (cls-bank (tmp-cls (aref (fn-tmp fn) tid))))))
 
 (defun cls-bank (k)
-  (if (and (eq k :o) (tg-banks)) 2 (cls-base k)))
+  (if (and (cls-boxed-p k) (tg-banks)) 2 (cls-base k)))
+
+(defun cls-boxed-p (k)
+  "Not upstream (qbcl (ロ)): does class K hold what the collector may look at, a
+Lisp object or a tagged immediate (gcroots.lisp)?"
+  (or (eq k :o) (eq k :i)))
 
 (defun be-bset (r b nlv fn)
   "live.c bset: record use of operand R in block B, bumping the nlive[] count

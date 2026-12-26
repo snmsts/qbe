@@ -196,7 +196,7 @@ unboxed call's MASK reads.  At least one; an unboxed return's mask has none."
 (defun sa-check-object (v what)
   "V goes to a place the collector reads as an object (an argument, a returned
 value): a temp of class `o`, or a constant that is a tagged immediate."
-  (cond ((tmp-p v) (unless (eq (tmp-cls v) :o) (sa-unsupported (format nil "~a of class ~(~a~): it must be an object" what (tmp-cls v)))))
+  (cond ((tmp-p v) (unless (cls-boxed-p (tmp-cls v)) (sa-unsupported (format nil "~a of class ~(~a~): it must be an object" what (tmp-cls v)))))
         ((and (con-p v) (eq (con-kind v) :bits) (/= 3 (logand (con-value v) 3))))
         (t (sa-unsupported (format nil "~a ~a" what v)))))
 
@@ -244,11 +244,11 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
 
 (defun sa-value-class (v &optional (word :l))
   "The class of an unboxed value V: a temp's, WORD for a constant."
-  (if (tmp-p v) (tmp-cls v) word))
+  (cond ((not (tmp-p v)) word) ((cls-boxed-p (tmp-cls v)) :o) (t (tmp-cls v))))
 (defun sa-emit-kind (cls r v what)
   "R = V, an argument or result of class CLS."
   (when (eq cls :o) (sa-check-object v what))
-  (when (and (eq cls :l) (tmp-p v) (not (eq (tmp-cls v) :l)))
+  (when (and (eq cls :l) (tmp-p v) (not (member (tmp-cls v) '(:l :i))))
     (sa-unsupported (format nil "~a of class ~(~a~): it must be a word" what (tmp-cls v))))
   (emit :copy cls (a64rg r) v nil))
 
@@ -259,7 +259,7 @@ value in the first register of its class, `lispsetval N, %v` in the N-th."
   (let* ((j (blk-jmp-type b)) (v (blk-jmp-arg b))
          (moves (append (case j
                           (:ret0 '())
-                          (:retl (let ((c (sa-value-class v (if (eq (fn-retclass fn) :o) :o :l)))) (list (list c 0 v))))
+                          (:retl (let ((c (sa-value-class v (if (cls-boxed-p (fn-retclass fn)) :o :l)))) (list (list c 0 v))))
                           (:retd (list (list :d 0 v))) (:rets (list (list :s 0 v)))
                           (t (sa-unsupported (format nil "Lisp unboxed return ~a" j))))
                         (loop for (n . v) in setvals collect (list (sa-value-class v) n v))))
@@ -546,6 +546,11 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   (lisp-conv-check fn)
   (unless (lisp-fn-p fn) (sa-unsupported (format nil "function of the C convention: ~a" (fn-name fn))))
   (when (or (fn-lispframek fn) (fn-argholds fn)) (sa-unsupported "framearea / holdargs function"))
+  ;; the convention passes a tagged immediate as any object
+  (dolist (b (fn-blocks fn))
+    (dolist (i (blk-ins b))
+      (when (and (eq (ins-cls i) :i) (member (ins-op i) '(:par :arg :call :lispval :lispfixval)))
+        (setf (ins-cls i) :o))))
   (let* ((*sa-fn* fn) (il (make-array 1 :initial-element '())) (start (fn-start fn)) (pars '()) (rest '()) (argcs '()) (mores '()))
     (lisp-argcheck-entry fn)
     (dolist (i (blk-ins start))

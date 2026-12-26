@@ -187,7 +187,7 @@
 
 (defun clsmerge2 (a b)
   "*k |= pm.cls with Kw|Kl==Kl, Ks|Kd==Kd (rega.c pmrec asserts same KBASE)."
-  (let ((rank (lambda (k) (ecase k (:w 0) (:l 1) (:o 1.5) (:s 2) (:d 3) (:v 4)))))   ; :v: qbcl #41
+  (let ((rank (lambda (k) (ecase k (:w 0) (:l 1) (:i 1.4) (:o 1.5) (:s 2) (:d 3) (:v 4)))))   ; :v: qbcl #41
     (if (> (funcall rank b) (funcall rank a)) b a)))
 
 (defun ra-pmgen ()

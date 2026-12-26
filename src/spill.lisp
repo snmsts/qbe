@@ -145,7 +145,7 @@ spill the rest (spill.c limit)."
   "Emit a store of temp R to slot S (spill.c store; no-op if S=-1)."
   (when (/= s -1)
     (emit (ecase (tmp-cls (sp-tmp (ref-tid r)))
-            (:w :storew) ((:l :o) :storel) (:s :stores) (:d :stored) (:v :storev))   ; :v: qbcl #41
+            (:w :storew) ((:l :o :i) :storel) (:s :stores) (:d :stored) (:v :storev))   ; :v: qbcl #41
           :w nil r (make-slot-ref s))))
 
 (defun sp-regcpy (i) (and (eq (ins-op i) :copy) (reg-p (ins-arg0 i))))
