@@ -846,7 +846,10 @@ never below an argument not moved yet.  x23, x22 and x10-x13 stay."
       ,@(if (fn-lispmore fn)
             (sa-more-prologue fn)
             `((:addi ,+sa-csp+ ,+sa-cfp+ ,(sa-control-bytes fn))))
-      ,@(when (plusp raw) `((:subi ,+a64-sp+ ,+a64-sp+ ,raw))))))
+      ;; frame word 2, nfp-save: where a debugger reads the raw slots from (stock
+      ;; stores it before each call)
+      ,@(when (plusp raw) `((:subi ,+a64-sp+ ,+a64-sp+ ,raw)
+                            (:addi ,+sa-tmp+ ,+a64-sp+ 0) (:str ,+sa-tmp+ ,+sa-cfp+ 16))))))
 
 (defun sa-load-callee (con mask)
   "lr = the callee (mask bit 9)."
