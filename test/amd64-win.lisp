@@ -557,6 +557,86 @@ float id(float x) { return x; }
 int main(void) { printf(\"%f %f\\n\", pick(2.0f, 1), pick(2.0f, 0)); return 0; }
 ")))
 
+;;; Win64 makes xmm6-xmm15 callee-save; QBE's register model (winabi.c) does not, and takes xmm15
+;;; as its scratch. A caller in C saw them changed. Two functions that touch them: $acc keeps ten
+;;; floats in registers through a loop (xmm6 and up), $pick goes through xmm15. A helper in
+;;; assembly fills xmm6-xmm15 with 6.0 .. 15.0, calls one of them and writes back what is left
+;;; there. Each also encoded against `as` of the text path.
+(defparameter *acc*
+  (with-output-to-string (s)
+    (format s "export function s $acc(s %x, w %n) {~%@start~%	jmp @loop~%@loop~%	%i =w phi @start 0, @loop %i1~%")
+    (dotimes (k 10) (format s "	%a~d =s phi @start s_0, @loop %b~d~%" k k))
+    (dotimes (k 10) (format s "	%t~d =s mul %x, s_~d~%	%b~d =s add %a~d, %t~d~%" k (1+ k) k k k))
+    (format s "	%i1 =w add %i, 1~%	%c =w csltw %i1, %n~%	jnz %c, @loop, @end~%@end~%	%s0 =s copy %b0~%")
+    (loop for k from 1 below 10 do (format s "	%s~d =s add %s~d, %b~d~%" k (1- k) k))
+    (format s "	ret %s9~%}~%"))
+  "Ten floats that live through a loop together: more than xmm0-xmm5 hold.")
+
+
+(defparameter *xmm-keeper* "#include <stdio.h>
+float acc(float, int); float pick(float, int);
+float id(float x) { return x; }
+float tag[10] = {6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+/* keep(f, x, n, out): xmm6-15 <- tag, f(x, n), out <- xmm6-15; its own caller's are kept. */
+float keep(float (*)(float, int), float, int, float *);
+__asm__(\".text\\n.globl keep\\nkeep:\\n\"
+        \"  pushq %rbx\\n  subq $208, %rsp\\n  movq %r9, %rbx\\n\"
+        \"  movups %xmm6, 32(%rsp)\\n  movups %xmm7, 48(%rsp)\\n  movups %xmm8, 64(%rsp)\\n\"
+        \"  movups %xmm9, 80(%rsp)\\n  movups %xmm10, 96(%rsp)\\n  movups %xmm11, 112(%rsp)\\n\"
+        \"  movups %xmm12, 128(%rsp)\\n  movups %xmm13, 144(%rsp)\\n  movups %xmm14, 160(%rsp)\\n\"
+        \"  movups %xmm15, 176(%rsp)\\n  leaq tag(%rip), %rax\\n\"
+        \"  movss 0(%rax), %xmm6\\n  movss 4(%rax), %xmm7\\n  movss 8(%rax), %xmm8\\n\"
+        \"  movss 12(%rax), %xmm9\\n  movss 16(%rax), %xmm10\\n  movss 20(%rax), %xmm11\\n\"
+        \"  movss 24(%rax), %xmm12\\n  movss 28(%rax), %xmm13\\n  movss 32(%rax), %xmm14\\n\"
+        \"  movss 36(%rax), %xmm15\\n\"
+        \"  movq %rcx, %rax\\n  movaps %xmm1, %xmm0\\n  movl %r8d, %edx\\n  callq *%rax\\n\"
+        \"  movss %xmm6, 0(%rbx)\\n  movss %xmm7, 4(%rbx)\\n  movss %xmm8, 8(%rbx)\\n\"
+        \"  movss %xmm9, 12(%rbx)\\n  movss %xmm10, 16(%rbx)\\n  movss %xmm11, 20(%rbx)\\n\"
+        \"  movss %xmm12, 24(%rbx)\\n  movss %xmm13, 28(%rbx)\\n  movss %xmm14, 32(%rbx)\\n\"
+        \"  movss %xmm15, 36(%rbx)\\n\"
+        \"  movups 32(%rsp), %xmm6\\n  movups 48(%rsp), %xmm7\\n  movups 64(%rsp), %xmm8\\n\"
+        \"  movups 80(%rsp), %xmm9\\n  movups 96(%rsp), %xmm10\\n  movups 112(%rsp), %xmm11\\n\"
+        \"  movups 128(%rsp), %xmm12\\n  movups 144(%rsp), %xmm13\\n  movups 160(%rsp), %xmm14\\n\"
+        \"  movups 176(%rsp), %xmm15\\n  addq $208, %rsp\\n  popq %rbx\\n  ret\\n\");
+static void show(const char *name, float r, const float *out) {
+  int k, kept = 0;
+  for (k = 0; k < 10; k++) if (out[k] == tag[k]) kept++;
+  printf(\"%s %g kept %d;\", name, r, kept);
+}
+int main(void) {
+  float out[10];
+  float r = keep(acc, 1.0f, 2, out); show(\"acc\", r, out);
+  r = keep(pick, 2.0f, 1, out); show(\"pick\", r, out);
+  printf(\"\\n\");
+  return 0;
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip* 3) (format t "~&  skip xmm6-xmm15 kept (no x86_64 Windows cc)~%"))
+  (t
+   (let ((asm (win-asm *acc*)))
+     (if (search ", %xmm6
+" asm)
+         (ok "win: $acc keeps floats in xmm6 and up (so the test below means something)")
+         (bad "win: $acc keeps floats in xmm6 and up (so the test below means something)" "~a" asm)))
+   (handler-case
+       (multiple-value-bind (codes fixups) (encode-all *acc* qbe:*amd64-win-target*)
+         (let* ((enc (copy-seq (first codes)))
+                (as (text-bytes (win-asm *acc*)))
+                (as (subseq as 0 (min (length as) (length enc)))))
+           ;; the constants it reads: `as` writes their place in .rodata where enc-fn leaves a fixup
+           (dolist (f fixups)
+             (loop for p from (getf f :offset) repeat 4 when (< p (length as)) do (setf (aref enc p) 0 (aref as p) 0)))
+         (if (equalp enc as)
+             (ok "win: enc-fn saves xmm6 and up = as")
+             (bad "win: enc-fn saves xmm6 and up = as" "enc ~x~%   as ~x" (coerce enc 'list) (coerce as 'list)))))
+     (error (e) (bad "win: enc-fn saves xmm6 and up = as" "~a" e)))
+   (check "xmm6-xmm15 kept for a caller in C (Win64 callee-save)"
+          (concatenate 'string *acc* *const-to-slot*)
+          "acc 110 kept 10;pick 2.15 kept 10;"
+          :driver *xmm-keeper*)))
+
 ;;; A loop header: the SysV emitter pads it to 16 (.p2align 4), amd64_winabi_emitfn does not, and
 ;;; enc-fn padded it on every target. Encoded against `as` of the text path.
 (cond

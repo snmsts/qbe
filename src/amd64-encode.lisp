@@ -589,6 +589,8 @@ first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
     (make-item :kind :bytes :bytes (copy-seq (enc-buf e))
                :fix (nreverse (enc-fixups e)))))
 
+(defun enc-rbpm (o) (make-mem :base (rg +rbp+) :offset (make-con :kind :bits :value o)))
+
 ;;; epilogue (mirrors be-emit-epilogue): pop callee-saves, leave/add, ret.
 (defun enc-epilogue (e es)
   (let ((fn (es-fn es)))
@@ -600,6 +602,8 @@ first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
           for rc = (aref rclob k)
           when (logbitp rc (fn-reg fn))
             do (enc-pop e (hwid rc)))
+    (loop for x in (es-xsave es) for j from 0                  ; movups o(%rbp), %xmmN
+          do (enc-rm-mem e (- x +xmm0+) (enc-rbpm (be-xsave-offset es j)) 0 '(#x0f #x10)))
     (cond ((= (es-fp es) +rbp+) (e8 e #xc9))                       ; leave
           ((> (es-fsz es) 0) (alu-imm-hw e 0 (es-fsz es) (hwid +rsp+) 1)))  ; addq $fsz,%rsp
     (e8 e #xc3)))                                                  ; ret
@@ -694,6 +698,8 @@ first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
     (when (> (es-fsz es) 0)
       (alu-imm-hw e 5 (es-fsz es) (hwid +rsp+) 1))        ; subq $fsz, %rsp
     (when (fn-vararg fn) (enc-vararg-save e))             ; spill arg regs (va_start)
+    (loop for x in (es-xsave es) for j from 0                  ; movups %xmmN, o(%rbp)
+          do (enc-rm-mem e (- x +xmm0+) (enc-rbpm (be-xsave-offset es j)) 0 '(#x0f #x11)))
     (loop for rc across (tg-rclob)                         ; callee-save pushes (the target's set)
           when (logbitp rc (fn-reg fn))
             do (enc-push e (hwid rc)) (incf (es-nclob es)))))
@@ -705,7 +711,8 @@ first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
          (es (make-es :fn fn :leaf leaf))
          (items '()) (lbl nil))
     ;; a non-leaf, vararg, or dynalloc function needs the rbp frame (be-emit-fn)
-    (setf (es-fp es) (if (and leaf (not (fn-vararg fn)) (not (fn-dynalloc fn))) +rsp+ +rbp+))
+    (setf (es-fp es) (if (and leaf (not (fn-vararg fn)) (not (fn-dynalloc fn)) (not (be-win-xsave fn)))
+                         +rsp+ +rbp+))
     (be-framesz es)                                       ; -> es-fsz (reuse emit.c logic)
     (push (chunk-item es (lambda (e) (enc-prologue e es))) items)
     ;; body, layout order.  A block gets a label when the prior block didn't fall
