@@ -147,7 +147,7 @@ QBE_GCROOTS_DERIVED (\"a\" or \"c\"), default :c.")
 (defun gcr-o-result-ok-p (i)
   "May I produce an `o`?  (Its arguments are checked separately.)"
   (let ((op (ins-op i)))
-    (or (member op '(:copy :load :mkobj :call :par :arg :sel1 :lispval :lispfixval))
+    (or (member op '(:copy :load :mkobj :call :par :arg :sel1 :lispval :lispfixval :asmval))
         (let ((d (target-op op)))
           (and d (let ((r (target-op-result d))) (if (listp r) (some #'cls-boxed-p r) (cls-boxed-p r))))))))
 

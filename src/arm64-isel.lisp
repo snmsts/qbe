@@ -193,7 +193,7 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
          (n (ins-arg1 i)))
     (unless (and r (tmp-p (ins-arg0 i)) (eq (ins-to op) (ins-arg0 i)) (con-p n) (eql (con-value n) 1))
       (error "qbe: asmval not of the one second result of the op right before it"))
-    (emit :copy :l (ins-to i) (a64rg r) nil)
+    (emit :copy (ins-cls i) (ins-to i) (a64rg r) nil)
     (multiple-value-bind (ic nx) (a64-take-xargs vec (1- k))
       (let ((*a64-second-result-copied* t)) (a64-sel ic fn))
       (+ 2 nx))))
