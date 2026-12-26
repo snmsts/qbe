@@ -461,6 +461,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   (let ((op (ins-op i)) (cls (ins-cls i)))
     (cond
       ((member op '(:nop :keepalive)))
+      ((eq op :blkaddr) (sa-encode (sa-blkaddr i (ae-fn (aenc-es e))) e)) ; not upstream
       ((eq op :copy) (aenc-copy e i))
       ((and (member cls '(:s :d)) (member op '(:add :sub :mul :div)))
        (aenc-fbin e i op))
@@ -507,6 +508,13 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   (let ((to (ins-to i)) (a0 (ins-arg0 i)) (cls (ins-cls i)))
     (cond
       ((and to a0 (ref= to a0)))
+      ((slot-ref-p to)                                        ; copy into a slot -> store
+       (let ((src (if (reg-p a0) a0
+                      (let ((r (if (member cls '(:s :d)) *a64-v31-reg* (a64rg (a64-scratch)))))
+                        (aenc-copy e (make-ins :op :copy :cls cls :to r :arg0 a0)) r))))
+         (aenc-ins e (make-ins :op (aref #(:storew :storel :stores :stored) (cls-code cls))
+                               :cls :w :arg0 src :arg1 to))))
+      ((slot-ref-p a0) (aenc-ins e (make-ins :op :load :cls cls :to to :arg0 a0)))
       ((member cls '(:s :d))                                  ; fp copy: fmov Vd,Vn
        (if (reg-p a0) (a64-fmov-reg e to a0 cls)
            (error "arm64 enc: fp copy of non-reg (fp const pool later tranche)")))
@@ -624,7 +632,9 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   (case (blk-jmp-type b)
     (:hlt (aw e (logior #xd4200000 (ash 1000 5))) t)       ; brk #1000
     (:ret0 (if (lisp-fn-p fn) (sa-encode (sa-epilogue b fn) e) (aenc-epilogue e frame fn)) t)
-    (:jmp (cond ((not (eq (blk-s1 b) (blk-link b)))
+    (:nlxret (sa-encode (sa-nlxret) e) t) ; not upstream, as :nlx and :argcheck
+    ((:jmp :nlx :argcheck)              ; :nlx, :argcheck: s2 is reached otherwise
+          (cond ((not (eq (blk-s1 b) (blk-link b)))
                  (push (make-abr :pos (ahere e) :kind :b :target (blk-id (blk-s1 b))) *abrs*)
                  (a64-b e) t)
                 (t nil)))
@@ -661,6 +671,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
                            (ash (aref (aenc-buf e) (+ pos 3)) 24)))
              (patched (ecase (abr-kind br)
                         (:b (aenc-b-imm26 word disp))
+                        (:adr (logior word (ash (logand disp 3) 29) (ash (logand (ash disp -2) #x7ffff) 5)))
                         (:bcond (aenc-bcond-imm19 word disp)))))
         (dotimes (k 4) (setf (aref (aenc-buf e) (+ pos k)) (ldb (byte 8 (* 8 k)) patched)))))
     (values (coerce (aenc-buf e) '(simple-array (unsigned-byte 8) (*)))

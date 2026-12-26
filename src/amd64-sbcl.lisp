@@ -860,8 +860,9 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
 ;;; in `nlxreturn`, a bare `ret` back into the unwinder.  rsp must then be
 ;;; where it was on entry, which it is unless L itself moved it (salloc).
 
-(defun lisp-nlx-entries (fn)
-  "abi1 for amd64_sbcl: check every jump-in entry and open it with the clobber.
+(defun lisp-nlx-entries (fn &optional (mask (lisp-mask :nvals 1)) (entry-regs *lisp-nlx-entry-regs*) (reg #'rg))
+  "abi1 for amd64_sbcl (and, with a MASK, registers and their table of its
+own, arm64_sbcl): check every jump-in entry and open it with the clobber.
 `nlxstart`/`nlxcount` at the head of the entry become copies out of the
 registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
   (dolist (b (fn-blocks fn))
@@ -885,15 +886,14 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
           (setf (blk-ins l)
                 (list* (make-ins :op :call :cls :l :to nil :arg0 nil
                                           :arg1 (make-call-ref
-                                                 (logior (lisp-mask :nvals 1)
-                                                         (ash 1 +lisp-nlx-bit+))))
+                                                 (logior mask (ash 1 +lisp-nlx-bit+))))
                        (append
                         (or (loop for r in readers
                                   collect (make-ins :op :copy :cls :l :to (ins-to r)
-                                           :arg0 (rg (nth (position (ins-op r) *lisp-nlx-entry-ops*)
-                                                          *lisp-nlx-entry-regs*))))
+                                           :arg0 (funcall reg (nth (position (ins-op r) *lisp-nlx-entry-ops*)
+                                                                   entry-regs))))
                             (list (make-ins :op :copy :cls :l :to nil
-                                                      :arg0 (rg (first *lisp-nlx-entry-regs*)))))
+                                                      :arg0 (funcall reg (first entry-regs)))))
                         ins))))))))
 
 ;;; ------------------------------------- the entry's argument-count check (qbcl #11)

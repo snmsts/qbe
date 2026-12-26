@@ -272,6 +272,7 @@ register TID (or return t when TID<0 = 'no scratch available')."
   (let ((op (ins-op i)) (s (ae-stream e)))
     (case op
       ((:nop :keepalive))
+      (:blkaddr (sa-text (sa-blkaddr i (ae-fn e)) e))    ; not upstream (arm64-sbcl.lisp)
       (:dbgloc)                                          ; debug info: skipped
       (:copy (a64-emit-copyins i e))
       (:addr
@@ -466,7 +467,9 @@ spill slots, and locals."
                (sa-text (sa-epilogue b (ae-fn e)) e)
                (a64-emit-epilogue e))
      t)
-    (:jmp (cond ((not (eq (blk-s1 b) (blk-link b)))
+    (:nlxret (sa-text (sa-nlxret) e) t) ; not upstream, as :nlx and :argcheck
+    ((:jmp :nlx :argcheck)              ; :nlx, :argcheck: s2 is reached otherwise
+          (cond ((not (eq (blk-s1 b) (blk-link b)))
                  (ae-out e "~Cb~C~a~%" #\Tab #\Tab
                          (a64-block-label e (+ *a64-id0* (blk-id (blk-s1 b))))) t)
                 (t nil)))

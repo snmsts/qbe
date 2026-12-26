@@ -223,7 +223,7 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
 (defun a64-seljmp (b fn)
   "arm64/isel.c seljmp: lower B's conditional jump (fold a feeding compare)."
   (let ((jt (blk-jmp-type b)))
-    (unless (member jt '(:ret0 :jmp :hlt))
+    (unless (member jt '(:ret0 :jmp :hlt :nlx :argcheck :nlxret))
       (let* ((r (blk-jmp-arg b)) (vec (coerce (blk-ins b) 'vector))
              (ir nil) (use -1))
         (setf (blk-jmp-arg b) nil)

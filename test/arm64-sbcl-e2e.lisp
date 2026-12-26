@@ -16,6 +16,12 @@
   (asdf:load-system "qbe-cl" :verbose nil))
 (in-package #:qbe)
 
+;;; what an `argcheck`'s @bad runs here: returns 1000 + the count from the frame
+;;; as the caller left it
+(define-target-op :testbad :il-name "testbad" :targets () :result nil :args () :effect :writes-state)
+(define-sa-op :testbad `((:addi ,(sx 10) ,+sa-nargs+ 1000) (:mov ,+sa-csp+ ,+sa-cfp+) (:cmpi0 ,+sa-null+)
+                         (:ldp ,+sa-cfp+ ,+sa-lr+ ,+sa-cfp+) (:ret)))
+
 (defparameter *module* "
 export lisp function o $id(o %a) {
 @s
@@ -168,6 +174,269 @@ export lisp function o $mvcall(o %f, o %x) {
   %z =o mkobj %s
   ret %z
 }
+export lisp function o $more0() {
+@s
+  %ctx =l moreargs 0
+  %argc =l lispargc
+  %g =o call lisp $scan(o 2)
+  %n2 =l sub %argc, 0
+  %any =w csgtl %n2, 0
+  jnz %any, @pre, @end
+@pre
+@loop
+  %i =l phi @pre 0, @loop %i1
+  %t =l phi @pre 0, @loop %t1
+  %w8 =l mul %i, 4
+  %p =l add %ctx, %w8
+  %v =o load %p
+  %b =l objbits %v
+  %t10 =l mul %t, 10
+  %t1 =l add %t10, %b
+  %i1 =l add %i, 2
+  %c =w csltl %i1, %n2
+  jnz %c, @loop, @end
+@end
+  %r =l phi @s 0, @loop %t1
+  %x0 =l copy %r
+  %z =o mkobj %x0
+  ret %z
+}
+export lisp function o $more1(o %a0) {
+@s
+  %ctx =l moreargs 1
+  %argc =l lispargc
+  %g =o call lisp $scan(o 2)
+  %n2 =l sub %argc, 2
+  %any =w csgtl %n2, 0
+  jnz %any, @pre, @end
+@pre
+@loop
+  %i =l phi @pre 0, @loop %i1
+  %t =l phi @pre 0, @loop %t1
+  %w8 =l mul %i, 4
+  %p =l add %ctx, %w8
+  %v =o load %p
+  %b =l objbits %v
+  %t10 =l mul %t, 10
+  %t1 =l add %t10, %b
+  %i1 =l add %i, 2
+  %c =w csltl %i1, %n2
+  jnz %c, @loop, @end
+@end
+  %r =l phi @s 0, @loop %t1
+  %b0 =l objbits %a0
+  %k0 =l mul %b0, 1000000000
+  %x1 =l add %r, %k0
+  %z =o mkobj %x1
+  ret %z
+}
+export lisp function o $more3(o %a0, o %a1, o %a2) {
+@s
+  %ctx =l moreargs 3
+  %argc =l lispargc
+  %g =o call lisp $scan(o 2)
+  %n2 =l sub %argc, 6
+  %any =w csgtl %n2, 0
+  jnz %any, @pre, @end
+@pre
+@loop
+  %i =l phi @pre 0, @loop %i1
+  %t =l phi @pre 0, @loop %t1
+  %w8 =l mul %i, 4
+  %p =l add %ctx, %w8
+  %v =o load %p
+  %b =l objbits %v
+  %t10 =l mul %t, 10
+  %t1 =l add %t10, %b
+  %i1 =l add %i, 2
+  %c =w csltl %i1, %n2
+  jnz %c, @loop, @end
+@end
+  %r =l phi @s 0, @loop %t1
+  %b0 =l objbits %a0
+  %k0 =l mul %b0, 1000000000
+  %x1 =l add %r, %k0
+  %b1 =l objbits %a1
+  %k1 =l mul %b1, 1000000000
+  %x2 =l add %x1, %k1
+  %b2 =l objbits %a2
+  %k2 =l mul %b2, 1000000000
+  %x3 =l add %x2, %k2
+  %z =o mkobj %x3
+  ret %z
+}
+export lisp function o $more5(o %a0, o %a1, o %a2, o %a3, o %a4) {
+@s
+  %ctx =l moreargs 5
+  %argc =l lispargc
+  %g =o call lisp $scan(o 2)
+  %n2 =l sub %argc, 10
+  %any =w csgtl %n2, 0
+  jnz %any, @pre, @end
+@pre
+@loop
+  %i =l phi @pre 0, @loop %i1
+  %t =l phi @pre 0, @loop %t1
+  %w8 =l mul %i, 4
+  %p =l add %ctx, %w8
+  %v =o load %p
+  %b =l objbits %v
+  %t10 =l mul %t, 10
+  %t1 =l add %t10, %b
+  %i1 =l add %i, 2
+  %c =w csltl %i1, %n2
+  jnz %c, @loop, @end
+@end
+  %r =l phi @s 0, @loop %t1
+  %b0 =l objbits %a0
+  %k0 =l mul %b0, 1000000000
+  %x1 =l add %r, %k0
+  %b1 =l objbits %a1
+  %k1 =l mul %b1, 1000000000
+  %x2 =l add %x1, %k1
+  %b2 =l objbits %a2
+  %k2 =l mul %b2, 1000000000
+  %x3 =l add %x2, %k2
+  %b3 =l objbits %a3
+  %k3 =l mul %b3, 1000000000
+  %x4 =l add %x3, %k3
+  %b4 =l objbits %a4
+  %k4 =l mul %b4, 1000000000
+  %x5 =l add %x4, %k4
+  %z =o mkobj %x5
+  ret %z
+}
+export lisp function o $ck22() {
+@s
+  %x =o nil
+  argcheck 2, 2, @bad, @ok
+@ok
+  %g =o call lisp $scan(o 2)
+  ret %g
+@bad
+  testbad
+  hlt
+}
+export lisp function o $ck0() {
+@s
+  %x =o nil
+  argcheck 0, 0, @bad, @ok
+@ok
+  %g =o call lisp $scan(o 2)
+  ret %g
+@bad
+  testbad
+  hlt
+}
+export lisp function o $ck13() {
+@s
+  %x =o nil
+  argcheck 1, 3, @bad, @ok
+@ok
+  %g =o call lisp $scan(o 2)
+  ret %g
+@bad
+  testbad
+  hlt
+}
+export lisp function o $ck02() {
+@s
+  %x =o nil
+  argcheck 0, 2, @bad, @ok
+@ok
+  %g =o call lisp $scan(o 2)
+  ret %g
+@bad
+  testbad
+  hlt
+}
+export lisp function o $ck1() {
+@s
+  %x =o nil
+  argcheck 1, @bad, @ok
+@ok
+  %g =o call lisp $scan(o 2)
+  ret %g
+@bad
+  testbad
+  hlt
+}
+export lisp function o $ck3() {
+@s
+  %x =o nil
+  argcheck 3, @bad, @ok
+@ok
+  %g =o call lisp $scan(o 2)
+  ret %g
+@bad
+  testbad
+  hlt
+}
+# a jump-in entry: `throwit` unwinds to it with one value
+export lisp function o $catch(o %x) {
+@s
+  %blk =l alloc16 32
+  %csp =l getsp
+  %fp =l getfp
+  storel %fp, %blk
+  %nsp =l getnsp
+  %p16 =l add %blk, 16
+  storel %nsp, %p16
+  %w =l objbits %x
+  %f =d sltof %w
+  %pc =l blkaddr @entry
+  %p8 =l add %blk, 8
+  storel %pc, %p8
+  %bo =o mkobj %blk
+  %r =o call lisp $throwit(o %bo, o %x)
+  ret %r
+@entry
+  %st =l nlxstart
+  %n =l nlxcount
+  %v =o load %st
+  setsp %csp
+  %g =o call lisp $scan(o 2)
+  %a =l objbits %v
+  %b =l objbits %x
+  %fi =l dtosi %f
+  %m =l mul %n, 1000
+  %s1 =l add %a, %b
+  %s2 =l add %s1, %m
+  %s3 =l add %s2, %fi
+  %z =o mkobj %s3
+  ret %z
+}
+# a cleanup: `callclean` calls into it and goes on
+export lisp function o $protect(o %x) {
+@s
+  %blk =l alloc16 32
+  %fp =l getfp
+  storel %fp, %blk
+  %nsp =l getnsp
+  %p16 =l add %blk, 16
+  storel %nsp, %p16
+  %p24 =l add %blk, 24
+  storel 2, %p24
+  %pc =l blkaddr @cleanup
+  %p8 =l add %blk, 8
+  storel %pc, %p8
+  %bo =o mkobj %blk
+  %r =o call lisp $callclean(o %bo)
+  %v =l load %p24
+  %a =l objbits %r
+  %s =l add %v, %a
+  %z =o mkobj %s
+  ret %z
+@cleanup
+  %k =l getsp
+  %g =o call lisp $scan(o 40)
+  %b =l objbits %x
+  %c =l objbits %g
+  %t =l add %b, %c
+  storel %t, %p24
+  setsp %k
+  nlxreturn
+}
 export lisp function o $recv0() {
 @s
   %r =o call lisp $ret0()
@@ -283,6 +552,49 @@ five: str x30,[x29,#8]
   mov x29,x9
   ret
 /* the collector's look at the control stack; then every register is ruined */
+/* unwind to the block x10 with one value, x11 + 2 */
+.globl throwit
+throwit: str x30,[x29,#8]
+  add x27,x29,#64
+  add x11,x11,#2
+  str x11,[x29,#40]
+  add x19,x29,#40
+  mov x23,#2
+  mov x9,x10
+  bl ruin
+  ldp x29,x30,[x9]
+  ldr x1,[x9,#16]
+  mov sp,x1
+  mov x1,x3
+  blr x30
+  brk #1
+/* every register but those SBCL's unwind passes on */
+ruin: mov x0,#0x5a5a000000000000
+  .irp r,1,2,3,4,5,6,7,8,14,15,16,17,18,20,22,25,10,11,12,13
+  mov x\\r,x0
+  .endr
+  .irp r,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+  fmov d\\r,x0
+  .endr
+  ret
+/* call the cleanup of the block x10 as unwind does, then return 6 */
+.globl callclean
+callclean: str x30,[x29,#8]
+  add x27,x29,#64
+  str x29,[x29,#32]
+  adr x0,1f
+  str x0,[x27,#-8]
+  str xzr,[x29,#40]
+  mov x9,x10
+  bl ruin
+  ldp x29,x30,[x9]
+  blr x30
+1: ldr x29,[x27,#-32]
+  mov x10,#6
+  mov x27,x29
+  cmp x26,#0
+  ldp x29,x30,[x29]
+  ret
 /* count * 1000 + the sum of the arguments, from the registers and the frame */
 .globl sumall
 sumall: str x30,[x29,#8]
@@ -341,7 +653,7 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], three[], one[], five[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
 static u run(const char *n, void *f, u e, u nargs, u a, u b, u c, u d, u x) {
@@ -368,6 +680,17 @@ int main(void) {
   run(\"recv1\", recv1, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv1\", o[0], 1004);
   run(\"recv5\", recv5, 0, 1, 2, 0, 0, 0, 0); CHECK(\"recv5\", o[0], 10008);
   run(\"recv0\", recv0, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv0\", o[0] & 15, 7);
+  run(\"catch\", catch, 0, 1, 20, 0, 0, 0, 0); CHECK(\"catch\", o[0], 22 + 20 + 2000 + 20);
+  run(\"protect\", protect, 0, 1, 20, 0, 0, 0, 0); CHECK(\"protect\", o[0], 66);
+  { void *f[] = {more0, more1, more3, more5}; int fixed[] = {0, 1, 3, 5};
+    void *ck[] = {ck22, ck0, ck13, ck02, ck1, ck3}; int lo[] = {2, 0, 1, 0, 1, 3}, hi[] = {2, 0, 3, 2, 99, 99};
+    u args[12]; for (int i = 0; i < 12; i++) args[i] = 2 * (i % 4 + 1);
+    for (int k = 0; k < 4; k++) for (int n = fixed[k]; n <= 12; n++) {
+      u w = 0; for (int i = fixed[k]; i < n; i++) w = 10 * w + args[i];
+      for (int i = 0; i < fixed[k]; i++) w += args[i] * 1000000000UL;
+      call_lisp(f[k], 0, args, n, stack, o); CHECK(\"more\", o[0], w); CHECK(\"more csp\", o[6], (u)(stack + 4)); CHECK(\"more\", o[8], 0); CHECK(\"more\", rawseen, 0); }
+    for (int k = 0; k < 6; k++) for (int n = 0; n <= 6; n++) {
+      call_lisp(ck[k], 0, args, n, stack, o); CHECK(\"argcheck\", o[0], n < lo[k] || n > hi[k] ? 1000 + 2 * n : 2); CHECK(\"argcheck\", o[6], (u)(stack + 4)); } }
   { static u g[2] __attribute__((aligned(16))); u G = (u)g + 3;
     g[0] = (u)five;
     run(\"mvlast5\", mvlast, 0, 2, G, 2, 0, 0, 0); CHECK(\"mvlast5\", o[0], 10010);

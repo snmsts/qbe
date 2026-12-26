@@ -70,7 +70,7 @@
 ;;; blkaddr target, and blkaddr exists only in `lisp` functions, so the
 ;;; terminator is amd64_sbcl's alone.
 (define-target-jump :nlxret
-  :il-name "nlxreturn" :targets ("amd64_sbcl")
+  :il-name "nlxreturn" :targets ("amd64_sbcl" "arm64_sbcl") ; (:emit, :bytes: amd64's; arm64's is sa-nlxret)
   :emit "ret"
   :bytes #(#xc3))
 
