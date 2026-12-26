@@ -119,7 +119,8 @@
   isel          ; NIL (operands in registers, as any instruction), or
                 ; (lambda (ins fn)), as the declaration's
   emit          ; format string for the family's emitf, or (lambda (ins emitter))
-  encode)       ; (lambda (enc ins))
+  encode        ; (lambda (enc ins))
+  second-result) ; the declaration's, on this machine
 
 (defun target-op (op)
   "The declaration of OP if it is a declared target op, else NIL.  It is on the
@@ -260,13 +261,14 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :impls (let ((old (target-op op))) (and old (target-op-impls old)))))
   op)
 
-(defun register-target-impl (op family &key targets isel emit encode)
+(defun register-target-impl (op family &key targets isel emit encode second-result)
   "Give the declared op OP its machine code on FAMILY.  See define-target-impl."
   (let ((d (or (target-op op) (error "qbe: target impl of ~s, which is not declared" op))))
     (unless (and targets emit encode)
       (error "qbe: target impl of ~s on ~s needs :targets, :emit and :encode" op family))
     (setf (target-op-impls d)
-          (acons family (make-target-impl :targets targets :isel isel :emit emit :encode encode)
+          (acons family (make-target-impl :targets targets :isel isel :emit emit :encode encode
+                                             :second-result second-result)
                  (remove family (target-op-impls d) :key #'car))))
   op)
 

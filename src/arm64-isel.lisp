@@ -182,6 +182,22 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
           (setf (ins-xargs ic) (loop for j from (- k nx) below k collect (ins-arg0 (aref vec j))))
           (values ic nx)))))
 
+;;; Not upstream (qbcl #41): `%w =l asmval %v, 1` right after the target op that
+;;; defines %v, whose machine code leaves a second result in a register
+;;; (target-impl :second-result; amd64-isel's sel-asmval).
+(defvar *a64-second-result-copied* nil "While such an op is selected: the copy out is there.")
+(defun a64-sel-asmval (fn vec k)
+  "Select VEC[K], an asmval, and its op before it.  Returns how many instructions that was."
+  (let* ((i (aref vec k)) (op (and (> k 0) (aref vec (1- k))))
+         (impl (and op (target-op-impl (ins-op op) :arm64))) (r (and impl (target-impl-second-result impl)))
+         (n (ins-arg1 i)))
+    (unless (and r (tmp-p (ins-arg0 i)) (eq (ins-to op) (ins-arg0 i)) (con-p n) (eql (con-value n) 1))
+      (error "qbe: asmval not of the one second result of the op right before it"))
+    (emit :copy :l (ins-to i) (a64rg r) nil)
+    (multiple-value-bind (ic nx) (a64-take-xargs vec (1- k))
+      (let ((*a64-second-result-copied* t)) (a64-sel ic fn))
+      (+ 2 nx))))
+
 (defun a64-sel (i fn)
   "arm64/isel.c sel: lower one instruction I (already popped from the block)."
   (let ((op (ins-op i)))
@@ -223,12 +239,72 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
                (ins-arg1 i0) (a64-fixarg (ins-arg1 i0) (argcls op (ins-cls i) 1) nil fn)))))))
 
 ;;; ------------------------------------------------------------------ seljmp
+;;; Not upstream (qbcl #41): a jump on the overflow, the carry or the borrow of
+;;; the add / sub / neg before it (amd64-isel's OVERFLOW-TESTS) reads that
+;;; instruction's own flags, as SBCL's does: adds / subs, then b.vs, b.cs
+;;; (carry) or b.cc (borrow).  A trap handler reads the flags from the context.
+;;; Nothing register allocation puts between them touches the flags.  A product's
+;;; overflow stays a compare of its high word (as SBCL's here).
+(define-target-op :addsf :il-name "addsf" :targets () :result :l :args (:l :l))
+(define-target-op :subsf :il-name "subsf" :targets () :result :l :args (:l :l))
+(define-target-op :negsf :il-name "negsf" :targets () :result :l :args (:l))
+(defun a64-sel-flags (i fn)
+  "Select the adds / subs I: a constant second operand in it, if it fits (the
+other one of the two for a negative constant: the same flags)."
+  (let ((ic (copy-ins i)))
+    (when (and (eq (ins-op ic) :addsf) (con-p (ins-arg0 ic))) (rotatef (ins-arg0 ic) (ins-arg1 ic)))
+    (let ((c (ins-arg1 ic)))
+      (multiple-value-bind (enum n) (if (and (con-p c) (eq (con-kind c) :bits)) (a64-imm c :l) +a64-iother+)
+        (cond ((member enum (list +a64-iplo12+ +a64-iphi12+)) (setf (ins-arg1 ic) (getcon n fn)))
+              ((member enum (list +a64-inlo12+ +a64-inhi12+))
+               (setf (ins-op ic) (if (eq (ins-op ic) :addsf) :subsf :addsf) (ins-arg1 ic) (getcon n fn)))
+              (t (setf c nil)))
+        (emiti ic)
+        (setf (ins-arg0 ic) (a64-fixarg (ins-arg0 ic) :l nil fn))
+        (unless c (setf (ins-arg1 ic) (a64-fixarg (ins-arg1 ic) :l nil fn)))))))
+(flet ((impl (op text setsub)
+         (register-target-impl
+          op :arm64 :targets '("arm64" "arm64_apple" "arm64_win" "arm64_sbcl") :isel #'a64-sel-flags
+          :emit text
+          :encode (lambda (e i)
+                    (let ((to (ins-to i)) (x (ins-arg0 i)) (y (ins-arg1 i)))
+                      (cond ((not (con-p y))
+                             (aw e (logior (if setsub #xeb000000 #xab000000) (ash (a64-hw y) 16) (ash (a64-hw x) 5) (a64-hw to))))
+                            ((< (con-value y) 4096) (a64-addsub-imm e (if setsub 1 0) :l to x (con-value y) 1))
+                            (t (a64-addsub-imm e (if setsub 1 0) :l to x (ash (con-value y) -12) 1 1))))))))
+  (impl :addsf "adds %=, %0, %1" nil)
+  (impl :subsf "subs %=, %0, %1" t))
+(define-target-impl :negsf :arm64
+  :targets ("arm64" "arm64_apple" "arm64_win" "arm64_sbcl")
+  :emit "negs %=, %0"
+  :encode (lambda (e i) (aw e (logior #xeb0003e0 (ash (a64-hw (ins-arg0 i)) 16) (a64-hw (ins-to i))))))
+
+(defun a64-overflow-jump (b r fn)
+  "B's jnz on R as a jump on the flags of the instruction R tests, if it is one."
+  (let* ((ins (remove-if (lambda (i) (member (ins-op i) '(:mkobj :copy :nop :keepalive))) (blk-ins b)))
+         (tests (overflow-tests ins r
+                                (lambda (x &aux (d (and (tmp-p x) (find x (blk-ins b) :key #'ins-to))))
+                                  (if (and d (member (ins-op d) '(:mkobj :copy)) (tmp-p (ins-arg0 d))) (ins-arg0 d) x))))
+         (iop (car tests)) (io (cdr tests)))
+    (when (and tests (not (eq (ins-op iop) :mul)))
+      (let ((jf (aref *jf-jumps-vec* (cond ((eq (ins-op io) :csltl) 17) ((eq (ins-op iop) :add) 6) (t 9)))))
+        ;; the tests go: isel removes no dead code here
+        (loop for i in (rest (member iop ins))
+              do (chuse (ins-arg0 i) -1) (chuse (ins-arg1 i) -1)
+                 (setf (ins-op i) :nop (ins-cls i) :w (ins-to i) nil (ins-arg0 i) nil (ins-arg1 i) nil))
+        (if (eq (ins-op iop) :neg)
+            (setf (ins-op iop) :negsf)
+            (setf (ins-op iop) (if (eq (ins-op iop) :add) :addsf :subsf)))
+        (chuse (ins-to iop) 1)
+        (setf (blk-jmp-arg b) (ins-to iop) (blk-jmp-type b) jf)))))
+
 (defun a64-seljmp (b fn)
   "arm64/isel.c seljmp: lower B's conditional jump (fold a feeding compare)."
   (let ((jt (blk-jmp-type b)))
     (unless (member jt '(:ret0 :jmp :hlt :nlx :argcheck :nlxret))
       (let* ((r (blk-jmp-arg b)) (vec (coerce (blk-ins b) 'vector))
              (ir nil) (use -1))
+        (when (a64-overflow-jump b r fn) (return-from a64-seljmp)) ; not upstream
         (setf (blk-jmp-arg b) nil)
         (loop for k from (1- (length vec)) downto 0
               for i = (aref vec k)
@@ -282,7 +358,9 @@ into stack slots (NAlign == 3, so slot units are 4 bytes)."
       (a64-seljmp b fn)
       (let ((vec (coerce (blk-ins b) 'vector)))
         (loop with k = (1- (length vec)) while (>= k 0)
-              do (multiple-value-bind (i nx) (a64-take-xargs vec k)
-                   (a64-sel i fn)
-                   (decf k (1+ nx)))))
+              do (if (eq (ins-op (aref vec k)) :asmval)
+                     (decf k (a64-sel-asmval fn vec k))
+                     (multiple-value-bind (i nx) (a64-take-xargs vec k)
+                       (a64-sel i fn)
+                       (decf k (1+ nx))))))
       (setf (blk-ins b) *emitted*))))

@@ -880,14 +880,16 @@ was spilled over every call and loaded again at every use.")
 (the shapes above), (IOP . IO): that op and the csltl / cnel / cultl, else NIL."
   (overflow-tests (blk-ins b) r))
 
-(defun overflow-tests (ins r)
+(defun overflow-tests (ins r &optional (word #'identity))
   "OVERFLOW-JUMP-TESTS on the instruction list INS (its last ones) and R, the
 test's result: (IOP . IO), else NIL.  Not upstream (qbcl #41): selsel reads
-a sel0's condition with it too."
+a sel0's condition with it too.  WORD: from an operand of a test to the one
+whose word it is (arm64: from a mkobj of the sum to the sum)."
   (progn
     (flet ((args-are (i p q)
-             (or (and (same-ref-p (ins-arg0 i) p) (same-ref-p (ins-arg1 i) q))
-                 (and (same-ref-p (ins-arg0 i) q) (same-ref-p (ins-arg1 i) p))))
+             (flet ((is (a p) (or (same-ref-p a p) (same-ref-p (funcall word a) p))))
+               (or (and (is (ins-arg0 i) p) (is (ins-arg1 i) q))
+                   (and (is (ins-arg0 i) q) (is (ins-arg1 i) p)))))
            (one-use-p (x) (and (tmp-p x) (= 1 (tmp-nuse x))))
            (sign-test-p (io v)          ; io: r =w csltl v, 0
              (and (eq (ins-to io) r) (eq (ins-op io) :csltl) (eq (ins-cls io) :w)

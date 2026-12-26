@@ -40,9 +40,9 @@
       (ok "the words live there are on the number stack"
           (let ((e (third (second live)))) (and (equal (sort (mapcar #'first e) #'string<) '("keep" "raw")) (every (lambda (x) (frame-p (second x) 31)) e)))))
     (let ((homes (second (report :arg-homes))))
-      (ok "the arguments' homes, moved: objects in the control frame, the count not"
+      (ok "the arguments' homes, moved: objects, and the count, a fixnum, in the control frame"
           (and (equal (mapcar #'first homes) '(0 1 2 :count)) (every #'third homes)
-               (loop for (k loc) in homes always (frame-p loc (if (eq k :count) 31 29)))
+               (loop for (nil loc) in homes always (frame-p loc 29))
                (= 4 (length (remove-duplicates (mapcar (lambda (h) (cddr (second h))) homes) :test #'equal)))))))
   (let* ((text (with-output-to-string (s) (a64-be-emit-fn fn s))) (con (search "#10" text)))
     (format t "~:[FAIL~;ok  ~] dbgkeep's constant is loaded~%" con)

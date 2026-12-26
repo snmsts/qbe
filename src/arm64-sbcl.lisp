@@ -128,13 +128,13 @@
 
 ;;; Where a fixed-args call's arguments and an unboxed call's results are:
 ;;; FIXED-CALL-ARG-LOCATION (generic/utils.lisp), counted by kind: objects in
-;;; r0.. (*descriptor-args*), raw words in nl0..nl8, floats in v0...  r7 is
-;;; the 8th object register, and this back end's scratch: refused, with those
-;;; past it (no function of SBCL's has so many).
+;;; r0..r6, r8..r10 (*descriptor-args*, but for r7, this back end's scratch), raw
+;;; words in nl0..nl8, floats in v0...  Those past the registers, which SBCL
+;;; puts on the stack, are refused (no function of SBCL's has so many).
 (defun sa-fixed-reg (cls n)
   (flet ((need (max what) (unless (< -1 n max) (sa-unsupported (format nil "fixed-call ~a ~d" what n)))))
     (ecase cls
-      (:o (need 7 "object") (sx (+ 10 n)))
+      (:o (need 10 "object") (sx (+ (if (< n 7) 10 11) n)))
       (:l (need 9 "word") (sx n))
       ((:s :d) (need 16 "float") (+ +a64-v0+ n)))))
 (defun sa-fixed-regs (classes)
