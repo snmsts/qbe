@@ -61,9 +61,16 @@
 
 ;;; Add/sub (immediate): sf|op|S|100010|sh|imm12|Rn|Rd
 (defun a64-addsub-imm (e op cls rd rn imm12 &optional (setflags 0) (sh 0))
+  (unless (<= 0 imm12 #xfff) (error "arm64 enc: an add/sub immediate ~d" imm12))
   (aw e (logior (ash (a64-sf cls) 31) (ash op 30) (ash setflags 29)
-                (ash #b100010 23) (ash sh 22) (ash (logand imm12 #xfff) 10)
+                (ash #b100010 23) (ash sh 22) (ash imm12 10)
                 (ash (a64-hw rn) 5) (a64-hw rd))))
+
+(defun a64-addsub-con (e op cls rd rn n &optional (setflags 0))
+  "The same for the constant N, 12 bits or 12 bits shifted by 12 (a64-imm)."
+  (if (or (< n 4096) (/= 0 (logand n #xfff)))
+      (a64-addsub-imm e op cls rd rn n setflags)
+      (a64-addsub-imm e op cls rd rn (ash n -12) setflags 1)))
 
 ;;; Logical (shifted register): sf|opc(2)|01010|shift(2)|N|Rm|imm6|Rn|Rd
 (defun a64-logic-reg (e opc cls rd rn rm)
@@ -308,7 +315,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 (defun aenc-acmp (e i op)   ; op 0 = cmp(subs), used with acmn -> op differs
   (let ((cls (ins-cls i)) (a0 (ins-arg0 i)) (a1 (ins-arg1 i)))
     (if (con-p a1)
-        (a64-addsub-imm e op cls (a64rg +a64-sp+) a0 (con-rawbits a1) 1)   ; subs xzr,a0,#imm
+        (a64-addsub-con e op cls (a64rg +a64-sp+) a0 (con-rawbits a1) 1)   ; subs xzr,a0,#imm
         (a64-addsub-reg e op cls (a64rg +a64-sp+) a0 a1 1))))
 
 ;;; cset Rd, cond  == CSINC Rd, XZR, XZR, invert(cond)
@@ -577,8 +584,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 (defun aenc-addsub (e i op)
   (let ((to (ins-to i)) (a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (ins-cls i)))
     (if (con-p a1)
-        (let ((n (con-rawbits a1)))     ; not upstream: the shifted form (sa-sel-imm)
-          (if (< n 4096) (a64-addsub-imm e op cls to a0 n) (a64-addsub-imm e op cls to a0 (ash n -12) 0 1)))
+        (a64-addsub-con e op cls to a0 (con-rawbits a1)) ; the shifted form is not upstream (sa-sel-imm)
         (a64-addsub-reg e op cls to a0 a1))))
 
 (defun aenc-logic (e i opc)
