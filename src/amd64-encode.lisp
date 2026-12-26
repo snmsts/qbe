@@ -205,6 +205,9 @@
          (enc-rm-mem e (rhw to) a0 0 (list #x0f #x10) :prefix pfx))
         ((and (mem-operand-p to) (reg-p a0))                       ; store
          (enc-rm-mem e (rhw a0) to 0 (list #x0f #x11) :prefix pfx))
+        ((and (mem-operand-p to) (or (mem-operand-p a0) (con-p a0)))  ; mem<-mem/const: via xmm15,
+         (let ((x15 (rg (+ +xmm0+ 15))))                              ; as the text path does
+           (enc-fcopy e x15 a0 cls) (enc-fcopy e to x15 cls)))
         (t (error "enc: TODO fcopy ~s <- ~s" to a0))))))
 
 (defun enc-fbin (e i op commutative)

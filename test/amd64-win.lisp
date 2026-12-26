@@ -517,6 +517,46 @@ int main(void) {
 }
 ")))
 
+;;; A float that waits in a stack slot and gets a constant on one path (a phi of 0.15 and %x, live
+;;; across a call): the copy of the constant into the slot is mem <- mem, which x86 has no move
+;;; for. The text path goes through xmm15; enc-fcopy had no case for it and stopped with
+;;; "enc: TODO fcopy". Encoded against `as` of the text path, then the text path run.
+(defparameter *const-to-slot* "
+export function s $pick(s %x, w %c) {
+@start
+	jnz %c, @a, @b
+@a
+	jmp @m
+@b
+	jmp @m
+@m
+	%q =s phi @a s_0.15, @b %x
+	%r =s call $id(s %x)
+	%s =s add %r, %q
+	ret %s
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip* 2) (format t "~&  skip float constant into a slot (no x86_64 Windows cc)~%"))
+  (t
+   (handler-case
+       (let* ((enc (first (encode-all *const-to-slot* qbe:*amd64-win-target*)))
+              (as (text-bytes (win-asm *const-to-slot*)))
+              (as (subseq as 0 (min (length as) (length enc)))))
+         (if (equalp enc as)
+             (ok "win: enc-fn copies a float constant into a slot = as")
+             (bad "win: enc-fn copies a float constant into a slot = as" "enc ~x~%   as ~x"
+                  (coerce enc 'list) (coerce as 'list))))
+     (error (e) (bad "win: enc-fn copies a float constant into a slot = as" "~a" e)))
+   (check "a float constant into a slot (phi of 0.15 and %x across a call)" *const-to-slot*
+          "2.150000 4.000000"
+          :driver "#include <stdio.h>
+float pick(float, int);
+float id(float x) { return x; }
+int main(void) { printf(\"%f %f\\n\", pick(2.0f, 1), pick(2.0f, 0)); return 0; }
+")))
+
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
