@@ -913,6 +913,22 @@ result and first operand of the instruction."
   :encode (lambda (e i) (sa-encode (sa-morectx i (ae-fn (aenc-es e))) e)))
 (defun sa-morectx (i fn) `((:addi ,(reg-id (ins-to i)) ,+sa-cfp+ ,(sa-control-bytes fn))))
 
+;;; `%p =l oalloc N`, in the start block, N a constant: N bytes of the control
+;;; frame, word-aligned, for what the collector must see: a catch block (its
+;;; tag), an object of dynamic extent.  Every word there must be an object or
+;;; look like a fixnum; before the first store a word is what an earlier frame
+;;; left, which the collector accepts, as in SBCL's own frames.  Becomes object
+;;; slots in isel (sa-assign-oallocs), as `alloc` does raw ones.
+(define-target-op :oalloc
+  :il-name "oalloc" :targets () :result :l :args (:l) :effect :reads-state)
+(define-sa-op :oalloc (sa-unsupported "oalloc outside the start block, or without a constant size"))
+(defun sa-assign-oallocs (fn)
+  (dolist (i (blk-ins (fn-start fn)))
+    (when (and (eq (ins-op i) :oalloc) (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
+      (setf (tmp-slot (ins-to i)) (+ +oslot0+ (fn-oslot fn)))
+      (incf (fn-oslot fn) (* 2 (ceiling (con-value (ins-arg0 i)) 8)))
+      (setf (ins-op i) :nop (ins-to i) nil (ins-arg0 i) nil (ins-arg1 i) nil (ins-cls i) :w))))
+
 (defun sa-blkaddr (i fn)
   "`%pc =l blkaddr @L`, the instruction I of FN: the address of the jump-in entry L."
   (let ((b (find-if (lambda (b) (and (eq (blk-jmp-type b) :nlx) (member i (blk-ins b)))) (fn-blocks fn))))

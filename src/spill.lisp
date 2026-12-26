@@ -192,7 +192,7 @@ loopy as BV) or bring only V's still-unspilled temps."
   "Spill code insertion (requires spill costs, rpo, liveness).  Rewrites blocks
 in place and replaces in/out with register-resident sets (spill.c spill)."
   (let* ((*sp-fn* fn) (nt (fn-ntmp fn))
-         (*sp-mask* (coerce (loop repeat (tg-nbanks) collect (bs-make nt)) 'vector)) (*sp-oslot* 0)
+         (*sp-mask* (coerce (loop repeat (tg-nbanks) collect (bs-make nt)) 'vector)) (*sp-oslot* (fn-oslot fn))
          (*sp-locs* (fn-slot fn)) (*sp-slot4* 0) (*sp-slot8* 0) (*sp-fst* nil)
          (u (bs-make nt)) (v (bs-make nt)) (w (bs-make nt)))
     ;; class masks: reg gp/fp by id range, user temps by KBASE(cls)

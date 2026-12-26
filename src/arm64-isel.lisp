@@ -268,6 +268,7 @@ into stack slots (NAlign == 3, so slot units are 4 bytes)."
   "arm64/isel.c arm64_isel: instruction selection.  Rewrites FN."
   (check-abs-cons fn)                   ; `abs $x` is not taken here (target.lisp)
   (a64-assign-fast-allocs fn)
+  (sa-assign-oallocs fn)                ; not upstream (arm64-sbcl.lisp)
   (dolist (b (fn-blocks fn))
     (let ((*emitted* nil))
       ;; fix phi arguments flowing out of B into successor phis
