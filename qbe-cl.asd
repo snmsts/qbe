@@ -46,6 +46,7 @@
                              (:file "arm64-emit")
                              (:file "arm64-encode")
                              (:file "arm64-targ")
+                             (:file "arm64-ops")
                              (:file "rv64-abi")
                              (:file "rv64-isel")
                              (:file "rv64-emit")

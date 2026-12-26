@@ -267,7 +267,10 @@ register TID (or return t when TID<0 = 'no scratch available')."
       (:salloc
        (a64-emitf "sub sp, sp, %0" i e)
        (when (ins-to i) (a64-emitf "mov %=, sp" i e)))
-      (t (a64-emitins-table i e)))))
+      (t (let ((impl (target-op-impl op :arm64))) ; declared (target-ops.lisp)
+           (cond ((null impl) (a64-emitins-table i e))
+                 ((stringp (target-impl-emit impl)) (a64-emitf (target-impl-emit impl) i e))
+                 (t (funcall (target-impl-emit impl) i e))))))))
 
 (defun a64-emitins-table (i e)
   "The default emitins path (arm64/emit.c `default:`): fix far load/store slots,

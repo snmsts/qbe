@@ -495,6 +495,8 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
       ((eq op :acmn) (aenc-acmp e i 0))                       ; cmn -> adds
       ((position op *flag-ops*)
        (aenc-cset e i (a64-cc-code (aref *a64-omap-flags* (position op *flag-ops*)))))
+      ((target-op-impl op :arm64)                             ; declared (target-ops.lisp)
+       (funcall (target-impl-encode (target-op-impl op :arm64)) e i))
       (t (error "arm64 enc: TODO op ~s (cls ~s)" op cls)))))
 
 (defun aenc-copy (e i)

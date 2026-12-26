@@ -148,6 +148,39 @@ at class K.  Returns t if the operands were swapped (caller adjusts the code)."
   '((:alloc4 . 4) (:alloc8 . 8) (:alloc16 . 16))
   "arm64/isel.c fast-alloc slot loop: alloc op -> its byte alignment n.")
 
+(defun a64-sel-in-regs (i fn)
+  "Not upstream (qbcl #41): emit I with every operand in a register, its xargs
+(target-ops.lisp, a list op's values past the second) included."
+  (let ((op (ins-op i)) (ic (copy-ins i)))
+    (emiti ic)
+    (setf (ins-arg0 ic) (a64-fixarg (ins-arg0 ic) (argcls op (ins-cls i) 0) nil fn)
+          (ins-arg1 ic) (a64-fixarg (ins-arg1 ic) (argcls op (ins-cls i) 1) nil fn)
+          (ins-xargs ic) (mapcar (lambda (r) (a64-fixarg r :l nil fn)) (ins-xargs ic)))
+    ic))
+
+(defun a64-sel-in-regs-but (i fn keep1)
+  "Not upstream (qbcl #41): as a64-sel-in-regs, but with KEEP1 the second
+operand (a constant the instruction holds) stays as it is."
+  (let* ((a1 (ins-arg1 i)) (ic (copy-ins i)))
+    (when keep1 (setf (ins-arg1 ic) nil))
+    (setf ic (a64-sel-in-regs ic fn))
+    (when keep1 (setf (ins-arg1 ic) a1))
+    ic))
+
+(defun a64-take-xargs (vec k)
+  "Not upstream (qbcl #41): the instruction VEC[K] and how many `xarg`s right
+before it are its own; a copy that holds them if there are any (amd64-isel)."
+  (let* ((i (aref vec k)) (nx (target-op-nxargs (ins-op i))))
+    (if (zerop nx)
+        (values i 0)
+        (let ((ic (copy-ins i)))
+          (unless (and (>= (- k nx) 0)
+                       (loop for j from (- k nx) below k always (eq (ins-op (aref vec j)) :xarg)))
+            (error "qbe: ~a: its ~d values past the second are not right before it"
+                   (op-name (ins-op i)) nx))
+          (setf (ins-xargs ic) (loop for j from (- k nx) below k collect (ins-arg0 (aref vec j))))
+          (values ic nx)))))
+
 (defun a64-sel (i fn)
   "arm64/isel.c sel: lower one instruction I (already popped from the block)."
   (let ((op (ins-op i)))
@@ -167,6 +200,14 @@ at class K.  Returns t if the operands were swapped (caller adjusts the code)."
              (setf (ins-op i0) (aref *flag-ops* (aref *cmpop-swap* cc)))))))
       ((and (eq op :call) (a64-callable (ins-arg0 i) fn))
        (emiti i))
+      ;; not upstream (qbcl #41): a declared target op (target-ops.lisp)
+      ((target-op op)
+       (let ((impl (or (target-op-impl op :arm64)
+                       (error "arm64 isel: `~a` has no arm64 code" (target-op-il-name (target-op op))))))
+         (if (target-impl-isel impl)
+             (funcall (target-impl-isel impl) i fn)
+             (a64-sel-in-regs i fn))))
+      ((eq op :xarg) (error "qbe: an xarg not followed by the list op it belongs to"))
       ((not (eq op :nop))
        (emiti i)
        (let ((i0 (car *emitted*)))
@@ -230,6 +271,8 @@ into stack slots (NAlign == 3, so slot units are 4 bytes)."
               (setf (cdr cell) (a64-fixarg (cdr cell) (phi-cls p) t fn))))))
       (a64-seljmp b fn)
       (let ((vec (coerce (blk-ins b) 'vector)))
-        (loop for k from (1- (length vec)) downto 0
-              do (a64-sel (aref vec k) fn)))
+        (loop with k = (1- (length vec)) while (>= k 0)
+              do (multiple-value-bind (i nx) (a64-take-xargs vec k)
+                   (a64-sel i fn)
+                   (decf k (1+ nx)))))
       (setf (blk-ins b) *emitted*))))

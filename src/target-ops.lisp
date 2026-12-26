@@ -105,12 +105,36 @@
   second-result ; not upstream (qbcl #37): a register the machine instruction
                 ; leaves a second result in (cmpxchg16b: RDX), read with
                 ; `%w =l asmval %v, 1` right after the op (sel-asmval)
+  impls         ; not upstream (qbcl #41, P7): alist (family . target-impl),
+                ; the op's machine code on further machines (define-target-impl).
+                ; The slots above from FIXED-REGS to ENCODE are amd64's.
   )
+
+;;; Not upstream (qbcl #41, P7): what an op is (names, classes, effect, debug
+;;; marks) holds on every machine; how it is selected and written does not.
+;;; `define-target-op` gives both for amd64, `define-target-impl` the second
+;;; for another machine family, and the targets of that family that take it.
+(defstruct target-impl
+  targets       ; target names that accept the op, besides the declaration's
+  isel          ; NIL (operands in registers, as any instruction), or
+                ; (lambda (ins fn)), as the declaration's
+  emit          ; format string for the family's emitf, or (lambda (ins emitter))
+  encode)       ; (lambda (enc ins))
 
 (defun target-op (op)
   "The declaration of OP if it is a declared target op, else NIL.  It is on the
 keyword's property list: every pass asks for every instruction."
   (and (keywordp op) (get op 'target-op)))
+
+(defun target-op-impl (op family)
+  "The TARGET-IMPL of the declared op OP on the machine FAMILY (:arm64), or NIL."
+  (let ((d (target-op op)))
+    (and d (cdr (assoc family (target-op-impls d))))))
+
+(defun target-op-all-targets (d)
+  "Every target name that accepts the declared op D."
+  (append (target-op-targets d)
+          (loop for (nil . impl) in (target-op-impls d) append (target-impl-targets impl))))
 
 (defun blk-boundary-p (b)
   "Not upstream (qbcl #11 S5): does block B hold a :boundary target op, the
@@ -230,8 +254,29 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                         :boundary (and boundary t) :gap gap
                         :range-end (and range-end t)
                         :second-result second-result
-                        :saves-live (and saves-live t)))
+                        :saves-live (and saves-live t)
+                        ;; a declaration read again keeps the other machines' code
+                        :impls (let ((old (target-op op))) (and old (target-op-impls old)))))
   op)
+
+(defun register-target-impl (op family &key targets isel emit encode)
+  "Give the declared op OP its machine code on FAMILY.  See define-target-impl."
+  (let ((d (or (target-op op) (error "qbe: target impl of ~s, which is not declared" op))))
+    (unless (and targets emit encode)
+      (error "qbe: target impl of ~s on ~s needs :targets, :emit and :encode" op family))
+    (setf (target-op-impls d)
+          (acons family (make-target-impl :targets targets :isel isel :emit emit :encode encode)
+                 (remove family (target-op-impls d) :key #'car))))
+  op)
+
+(defmacro define-target-impl (op family &body options)
+  "The machine code of the declared target op OP on the machine FAMILY
+(:arm64).  OPTIONS: :targets (\"arm64\" ...), data; :isel, :emit and :encode,
+code, as define-target-op's."
+  `(register-target-impl ,op ,family
+                         ,@(loop for (k v) on options by #'cddr
+                                 collect k
+                                 collect (if (eq k :targets) `',v v))))
 
 (defmacro define-target-op (op &body options)
   "Declare a target op.  OPTIONS: :il-name \"getfp\", :targets (\"amd64_sbcl\"),
@@ -348,7 +393,7 @@ register)."
   (let ((d (target-op op)))
     (or (null d)
         (and (boundp '*target*)
-             (member (target-name *target*) (target-op-targets d) :test #'string=)))))
+             (member (target-name *target*) (target-op-all-targets d) :test #'string=)))))
 
 ;;; ------------------------------------------------------------- refusals
 ;;; The abi1 of every register target calls lisp-conv-check first (amd64-abi,
@@ -385,7 +430,7 @@ emitter and encoder do not implement gaps (target-segment-gaps); an
       (dolist (i (blk-ins b))
         (unless (target-op-allowed-p (ins-op i))
           (let ((d (target-op (ins-op i))))
-            (refuse (target-op-il-name d) (target-op-targets d))))
+            (refuse (target-op-il-name d) (target-op-all-targets d))))
         ;; not upstream (qbcl #11 S5): a gap before a layout segment is
         ;; implemented by the amd64 emitter and encoder only
         (when (and (ins-gap-op i) (not (target-segment-gaps *target*)))

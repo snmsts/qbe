@@ -233,7 +233,7 @@ form (`function $f() {`, the parameter as `par`, `ret0`)."
                 ("getfp" "export function l $f() {~%@s~%	%r =l getfp~%	ret %r~%}~%" sysv sbcl)
                 ("setsp" "export function $f(l %x) {~%@s~%	setsp %x~%	ret~%}~%" arm64 sbcl)
                 ("nlxreturn" "export lisp function $f() {~%@s~%	nlxreturn~%}~%" sysv sbcl)
-                ("umulh" "export function l $f(l %a, l %b) {~%@s~%	%r =l umulh %a, %b~%	ret %r~%}~%" arm64 sysv)
+                ("udiv2" "export function l $f(l %a, l %b) {~%@s~%	%r =l udiv2 (0, %a, %b)~%	ret %r~%}~%" arm64 sysv)
                 ("smulh" "export function l $f(l %a, l %b) {~%@s~%	%r =l smulh %a, %b~%	ret %r~%}~%" rv64 sbcl)))
   (destructuring-bind (name fmt refused accepted) case
     (let ((text (format nil fmt)))
