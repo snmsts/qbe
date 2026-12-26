@@ -617,6 +617,10 @@ function again, or emitting its text after, sees what isel and rega made."
                       (enc-rm-mem e dst src 0 (list #x0f #x10) :prefix (fpfx cls)))
                      ((eq cls :v)                                     ; movupd (qbcl #41)
                       (enc-rm-mem e dst src 0 (list #x0f #x10) :prefix #x66))
+                     ;; an integer class into an xmm register: sysv.c selret's
+                     ;; loadl of a returned structure's SSE eightbyte
+                     ((and (eq cls :l) (xmm-ref-p (ins-to i)))        ; movq m64, %xmm
+                      (enc-rm-mem e dst src 0 '(#x0f #x7e) :prefix #xf3))
                      (t (enc-rm-mem e dst src (wbit cls) '(#x8b)))))   ; mov%k
       (:loaduw (enc-rm-mem e dst src 0 '(#x8b)))                       ; movl (zero-ext)
       (:loadsw (if (kwide cls) (enc-rm-mem e dst src 1 '(#x63))        ; movslq

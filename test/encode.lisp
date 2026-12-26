@@ -181,6 +181,15 @@
           ;; aggregates + blit already lower to slot/mem load/stores (mem operands)
           "structarg" "type :pt = { w, w }
 export function w $sa(:pt %p) { @s %a =w loadw %p ret %a }"
+          ;; returned eightbytes of class SSE: a loadl into xmm (qbcl #41 P6e)
+          "retdl" "type :dl = { d, l }
+export function :dl $retdl(l %p) { @s ret %p }"
+          "retld" "type :ld = { l, d }
+export function :ld $retld(l %p) { @s ret %p }"
+          "retdd" "type :dd = { d, d }
+export function :dd $retdd(l %p) { @s ret %p }"
+          "calldl" "type :dl = { d, l }
+export function l $calldl(l %p) { @s %q =:dl call $retdl(:dl %p) %r =l loadl %q ret %r }"
           "blit16" "export function $cp(l %d, l %s) { @s blit %s, %d, 16 ret }"
           ;; store immediate to memory (movl $imm, mem  -> C7 /0)
           "stimm"  "export function w $stimm(l %p) { @s storew 7, %p storel 9, %p ret 0 }"
