@@ -673,6 +673,8 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 (defun aenc-b-imm26 (word disp)   ; b / bl: imm26 = disp/4
   (logior (logand word #xfc000000) (logand (ash disp -2) #x3ffffff)))
 (defun aenc-bcond-imm19 (word disp) ; b.cond: imm19 in [23:5]
+  ;; not upstream: a function (with its gaps) can be longer than the field reaches
+  (unless (typep disp '(signed-byte 21)) (error "arm64 enc: a conditional branch over ~d bytes" disp))
   (logior (logand word #xff00001f) (ash (logand (ash disp -2) #x7ffff) 5)))
 
 (defun aenc-plan-term (e b fn frame)
@@ -682,18 +684,18 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
     (:ret0 (if (lisp-fn-p fn) (sa-encode (sa-epilogue b fn) e) (aenc-epilogue e frame fn)) t)
     (:nlxret (sa-encode (sa-nlxret) e) t) ; not upstream, as :nlx and :argcheck
     ((:jmp :nlx :argcheck)              ; :nlx, :argcheck: s2 is reached otherwise
-          (cond ((not (eq (blk-s1 b) (blk-link b)))
+          (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
                  (push (make-abr :pos (ahere e) :kind :b :target (blk-id (blk-s1 b))) *abrs*)
                  (a64-b e) t)
                 (t nil)))
     (t (let ((cc (a64-jmp-code (blk-jmp-type b))) (n 1) s1 s2)
          (when (< cc 0) (error "arm64 enc: unhandled jump ~s" (blk-jmp-type b)))
-         (if (eq (blk-link b) (blk-s2 b))
+         (if (eq (blk-fallthrough b) (blk-s2 b))
              (setf s1 (blk-s2 b) s2 (blk-s1 b) n 0)
              (setf s1 (blk-s1 b) s2 (blk-s2 b) n 1))
          (push (make-abr :pos (ahere e) :kind :bcond :target (blk-id s2)) *abrs*)
          (a64-bcond e (a64-cc-code (aref (aref *a64-jf-cc* cc) n)))
-         (cond ((not (eq s1 (blk-link b)))
+         (cond ((not (eq s1 (blk-fallthrough b)))
                 (push (make-abr :pos (ahere e) :kind :b :target (blk-id s1)) *abrs*)
                 (a64-b e) t)
                (t nil))))))
@@ -706,6 +708,12 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
     (a64-framelayout ae)
     (aenc-prologue e (ae-frame ae) fn)
     (loop for b = (fn-start fn) then (blk-link b) while b do
+      ;; not upstream (qbcl #11 S5): the gap a layout segment asks for
+      ;; (blk-segment-gap), as amd64-encode.lisp's
+      (let ((gap (a64-segment-gap b)))
+        (when (plusp gap)
+          (push (list :offset (ahere e) :symbol nil :kind :segment-gap :addend gap) (aenc-fixups e))
+          (loop repeat (/ gap 4) do (aw e #xd503201f))))
       (setf (gethash (blk-id b) labels) (ahere e))
       (dolist (i (blk-ins b)) (aenc-ins e i))
       (aenc-plan-term e b fn (ae-frame ae)))

@@ -87,7 +87,7 @@
   (segment-gaps nil)   ; not upstream (qbcl #11 S5): do this target's emitter
                        ; and encoder leave the gap a :gap target op asks for
                        ; before its layout segment (target-ops.lisp,
-                       ; blk-segment-gap)?  amd64 only; the others refuse such
+                       ; blk-segment-gap)?  amd64 and arm64_sbcl; the others refuse such
                        ; an op (target-op-check)
   (arg-check nil)      ; not upstream (qbcl #11, debug-info-study 17.6 option
                        ; 1): does this target check a `lisp` function's

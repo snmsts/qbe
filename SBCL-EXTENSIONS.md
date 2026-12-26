@@ -116,7 +116,7 @@ would first be lowered:
 |---|---|---|
 | `lisp function`, `call lisp`, Lisp-only ops | `lisp-conv-check` (not `amd64_sbcl`) | abi1 of amd64_sysv/apple, amd64_win, arm64*, rv64; `wa-emit-module` (wasm) |
 | a declared target op / jump on another target | `target-op-check` (its `:targets`) | the same places |
-| a target op with a `:gap` (E7) | `target-op-check` (`target-segment-gaps` nil) | the same places but the amd64 targets' abi1 |
+| a target op with a `:gap` (E7) | `target-op-check` (`target-segment-gaps` nil) | the same places but the abi1 of the amd64 targets and `arm64_sbcl` |
 | `argcheck` (A11) | `target-op-check` (`target-arg-check` nil) | the same places as `lisp function` |
 | `holdargs` (A12) | `target-op-check` (`target-arg-holds` nil) | the same places as `lisp function` |
 | `abs $name` | `check-abs-cons` (`target-abs-cons` nil) | isel of amd64 (non-sbcl), arm64, rv64; wasm |
@@ -130,8 +130,8 @@ first, under `*wasm-target*`, a record that holds only the name `wasm64`
 and stopped on the rest with internal names). `test/sbcl-refusals.lisp` checks
 that every target but `amd64_sbcl` refuses each form of `lisp function` and
 `call lisp`, each Lisp-only op and each op declared for `amd64_sbcl` only, with
-these messages; that every target but the amd64 ones refuses a `:gap` op
-declared for all of them; and that every target but `amd64_sbcl` refuses
+these messages; that every target but the amd64 ones (and
+`arm64_sbcl`, not in that test) refuses a `:gap` op declared for all of them; and that every target but `amd64_sbcl` refuses
 `argcheck` and `holdargs`.
 
 ## 2. Catalogue
@@ -728,7 +728,7 @@ free right before the segment the op starts: the segment's code is encoded
 N bytes further on, as if other code stood there, so jumps into and out of
 the segment span the gap (and are relaxed with it), and the block before the
 segment never falls through into it (a `jmp` is written instead). The gap is
-one-byte NOPs, reported as a `:segment-gap` pseudo-fixup (offset of its first
+one-byte NOPs (on `arm64_sbcl` `nop`s, N being a multiple of 4), reported as a `:segment-gap` pseudo-fixup (offset of its first
 byte, addend N). What goes into the gap is the client's business. N = 0
 encodes exactly as the op without `:gap` (no report, the fall-through kept).
 Why: SBCL puts the code of all the functions of a code object first and one

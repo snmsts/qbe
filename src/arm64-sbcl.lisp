@@ -1053,7 +1053,7 @@ result and first operand of the instruction."
           (target-abi1 tg) #'arm64-sbcl-abi
           (target-arg-holds tg) #'sa-arg-passing-location
           (target-retregs tg) #'sa-retregs (target-argregs tg) #'sa-argregs
-          (target-lisp-conv tg) t (target-arg-check tg) t
+          (target-lisp-conv tg) t (target-arg-check tg) t (target-segment-gaps tg) t
           (target-banks tg) (vector (logandc2 gp *sa-boxed*) fp *sa-boxed*)
           (target-raw-scratch tg) +sa-tmp+ (target-boxed-scratch tg) +sa-r7+
           (target-store-tmp tg) -1)

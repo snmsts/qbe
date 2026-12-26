@@ -433,7 +433,7 @@ emitter and encoder do not implement gaps (target-segment-gaps); an
           (let ((d (target-op (ins-op i))))
             (refuse (target-op-il-name d) (target-op-all-targets d))))
         ;; not upstream (qbcl #11 S5): a gap before a layout segment is
-        ;; implemented by the amd64 emitter and encoder only
+        ;; implemented by the amd64 and arm64 emitters and encoders only
         (when (and (ins-gap-op i) (not (target-segment-gaps *target*)))
           (error "qbe: `~a` leaves a gap before its layout segment, which target ~a does not implement (~a)"
                  (target-op-il-name (ins-gap-op i)) (target-name *target*) (fn-name fn))))

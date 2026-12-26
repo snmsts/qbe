@@ -474,6 +474,13 @@ spill slots, and locals."
 
 (defun a64-block-label (e id) (format nil "~a~d" (tg-asloc) id))
 
+;;; Not upstream (qbcl #11 S5): the gap a layout segment asks for
+;;; (target-ops.lisp, blk-segment-gap), here whole instructions.
+(defun a64-segment-gap (b)
+  (let ((gap (blk-segment-gap b)))
+    (unless (zerop (mod gap 4)) (error "qbe: a gap of ~d bytes, not whole instructions" gap))
+    gap))
+
 (defun a64-emit-jmp (b e lbl)
   "Emit B's terminator; return the next-block lbl flag (arm64/emit.c switch)."
   (case (blk-jmp-type b)
@@ -484,18 +491,18 @@ spill slots, and locals."
      t)
     (:nlxret (sa-text (sa-nlxret) e) t) ; not upstream, as :nlx and :argcheck
     ((:jmp :nlx :argcheck)              ; :nlx, :argcheck: s2 is reached otherwise
-          (cond ((not (eq (blk-s1 b) (blk-link b)))
+          (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
                  (ae-out e "~Cb~C~a~%" (tab-char) (tab-char)
                          (a64-block-label e (+ *a64-id0* (blk-id (blk-s1 b))))) t)
                 (t nil)))
     (t (let ((cc (a64-jmp-code (blk-jmp-type b))) (n 1))
          (when (or (< cc 0) (> cc 17)) (error "arm64 emit: unhandled jump ~s" (blk-jmp-type b)))
-         (if (eq (blk-link b) (blk-s2 b))
+         (if (eq (blk-fallthrough b) (blk-s2 b))
              (progn (rotatef (blk-s1 b) (blk-s2 b)) (setf n 0))
              (setf n 1))
          (ae-out e "~Cb~a~C~a~%" (tab-char) (aref (aref *a64-jf-cc* cc) n) (tab-char)
                  (a64-block-label e (+ *a64-id0* (blk-id (blk-s2 b)))))
-         (cond ((not (eq (blk-s1 b) (blk-link b)))
+         (cond ((not (eq (blk-s1 b) (blk-fallthrough b)))
                 (ae-out e "~Cb~C~a~%" (tab-char) (tab-char)
                         (a64-block-label e (+ *a64-id0* (blk-id (blk-s1 b))))) t)
                (t nil))))))
@@ -520,6 +527,8 @@ spill slots, and locals."
     (a64-emit-prologue e)
     (let ((lbl nil))
       (loop for b = (fn-start fn) then (blk-link b) while b do
+        (let ((gap (a64-segment-gap b)))  ; not upstream
+          (when (plusp gap) (ae-out e ".rept ~d~%~Cnop~%.endr~%" (/ gap 4) (tab-char))))
         (when (or lbl (> (length (blk-preds b)) 1))
           (ae-out e "~a~d:~%" (tg-asloc) (+ *a64-id0* (blk-id b))))
         (dolist (i (blk-ins b)) (a64-emitins i e))

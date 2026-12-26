@@ -1057,6 +1057,19 @@ int main(void) {
 (defun have (prog) (zerop (nth-value 2 (uiop:run-program (list "sh" "-c" (format nil "command -v ~a" prog)) :ignore-error-status t))))
 (defun put (path text)
   (with-open-file (o path :direction :output :if-exists :supersede) (write-string text o)))
+(defvar *test-gap* 0)
+(defparameter *gap-il* "lisp function o $f(o %a, o %g) {
+@s
+  %x =l objbits %a
+  %c =w ceql %x, 0
+  jnz %c, @e, @m
+@m
+  storel 7, %x
+  jmp @e
+@e
+  testgap
+  ret %a
+}")
 (defun read-octets (path)
   (with-open-file (s path :element-type '(unsigned-byte 8))
     (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8)))) (read-sequence v s) v)))
@@ -1091,6 +1104,33 @@ int main(void) {
                       (if (and (>= (length as) (length mine)) (equalp mine (subseq as 0 (length mine))))
                           (incf pass) (push (fn-name fn) bad))))
                 (error (c) (push (format nil "~a: ~a" (fn-name fn) c) bad))))
+            ;; a gap before a layout segment (qbcl #11 S5): @m falls through
+            ;; into the segment @e without it, @s branches there
+            (register-target-op :test-gap :il-name "testgap" :targets '() :result nil :args '()
+              :effect :writes-state :boundary t :gap (lambda (i) (declare (ignore i)) *test-gap*)
+              :emit (lambda (i e) (declare (ignore i e))) :encode (lambda (e i) (declare (ignore e i))))
+            (register-target-impl :test-gap :arm64 :targets '("arm64_sbcl")
+              :emit (lambda (i e) (declare (ignore i e))) :encode (lambda (e i) (declare (ignore e i))))
+            (flet ((gapped (n)
+                     (let ((*test-gap* n) (fn (first (module-funcs (parse-string *gap-il*)))))
+                       (a64-backend-pipeline fn)
+                       (multiple-value-bind (code syms fixups) (aenc-fn fn)
+                         (declare (ignore syms))
+                         (put (file "f.s") (with-output-to-string (s) (a64-be-emit-fn fn s)))
+                         (uiop:run-program (list "aarch64-linux-gnu-as" (file "f.s") "-o" (file "f.o")) :error-output t)
+                         (uiop:run-program (list "aarch64-linux-gnu-objcopy" "--only-section=.text" "-O" "binary" (file "f.o") (file "f.bin")))
+                         (check (format nil "gap ~d: encoder vs as" n)
+                                (equalp code (subseq (read-octets (file "f.bin")) 0 (length code))))
+                         (values code (find :segment-gap fixups :key (lambda (f) (getf f :kind))))))))
+              (multiple-value-bind (c0 r0) (gapped 0)
+                (multiple-value-bind (c r) (gapped 200)
+                  (check "a gap of 0 is not reported" (null r0))
+                  (check "the gap is reported" (and r (= (getf r :addend) 200)))
+                  (when r
+                    (let ((at (getf r :offset)))
+                      ;; the code before it is the control's plus a `b` over it
+                      (check "the block before the gap jumps" (= (length c) (+ (length c0) 4 200)))
+                      (check "the segment's code is the control's" (equalp (subseq c (+ at 200)) (subseq c0 (- at 4)))))))))
             (format t "~&encoder vs as: ~d byte-exact~@[, differ: ~{~a~^, ~}~]~%" pass bad)
             (check "encoder" (null bad)))))
     (loop for (what text) in
