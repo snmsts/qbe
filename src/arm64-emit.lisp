@@ -8,6 +8,10 @@
 
 (in-package #:qbe)
 
+(declaim (special *arm64-apple-target*))    ; arm64-targ.lisp
+(defvar *a64-refptrs* nil
+  "Extern symbols this module reached through a COFF `.refptr` indirection.")
+
 ;;; ------------------------------------------------------------ register names
 ;;; arm64/emit.c rname: register id + class -> assembler name.  V31 is a scratch
 ;;; fp register used by the store-of-immediate fixup (isel never allocates it).
@@ -645,9 +649,6 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
 the linker can dedupe fixed-width constants); everything read-only goes to
 `.rdata` and .p2align does the rest.  Kept as a 3-vector so the emitter indexes
 it exactly like the mach-o one.")
-
-(defvar *a64-refptrs* nil
-  "Extern symbols this module reached through a COFF `.refptr` indirection.")
 
 (defun a64-emit-refptrs (stream)
   "Define the `.refptr.<sym>` COMDATs that a64-loadaddr's COFF template reads.

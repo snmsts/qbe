@@ -7,12 +7,6 @@
 
 (in-package #:qbe)
 
-;;; ------------------------------------------------------- register-model ids
-;;; arm64/all.h enum Arm64Reg (RXX=0): R0=1..R15=16, IP0=17, IP1=18, R18=19,
-;;; R19=20..R28=29, FP=30, LR=31, SP=32, V0=33..V30=63.
-(defconstant +a64-ip0+ 17) (defconstant +a64-ip1+ 18) (defconstant +a64-r18+ 19)
-(defconstant +a64-fp+ 30) (defconstant +a64-lr+ 31)
-
 ;;; arm64/targ.c RGLOB = BIT(FP) | BIT(SP) | BIT(IP1) | BIT(R18)
 (defparameter *arm64-rglob*
   (logior (ash 1 +a64-fp+) (ash 1 +a64-sp+) (ash 1 +a64-ip1+) (ash 1 +a64-r18+)))

@@ -88,6 +88,10 @@
 (defconstant +a64-r0+ 1) (defconstant +a64-r8+ 9) (defconstant +a64-r9+ 10)
 (defconstant +a64-sp+ 32) (defconstant +a64-v0+ 33)
 (defconstant +a64-ngpr+ 32) (defconstant +a64-nfpr+ 31)  ; R0..SP (32), V0..V30 (31)
+;;; arm64/all.h enum Arm64Reg (RXX=0): R0=1..R15=16, IP0=17, IP1=18, R18=19,
+;;; R19=20..R28=29, FP=30, LR=31, SP=32, V0=33..V30=63.
+(defconstant +a64-ip0+ 17) (defconstant +a64-ip1+ 18) (defconstant +a64-r18+ 19)
+(defconstant +a64-fp+ 30) (defconstant +a64-lr+ 31)
 
 (defparameter *a64-reg-spec*
   (append (loop for i from 0 to 30 collect (cons (+ +a64-r0+ i)  ; R0..R28,FP,LR

@@ -64,6 +64,12 @@
 (defconstant +sa-fun-lowtag+ 11) (defconstant +sa-fun-entry+ -3 "closure-fun-slot, from the tagged pointer.")
 (defconstant +sa-frame-words+ 4 "Words of a control frame before stack argument 4.")
 
+;;; What an unwinder passes to a jump-in entry, in the order of the readers
+;;; `nlxstart`, `nlxcount`.  SBCL's unwind and throw (assem-rtns.lisp) leave
+;;; the values' start in x19 (r9), a boxed register, and the count in x23; the
+;;; pseudo-call's one instruction moves the start to x25, a raw one.
+(defparameter *sa-nlx-entry-regs* (list +sa-ocfp+ +sa-nargs+))
+
 (defparameter *sa-rglob*
   (reduce (lambda (m r) (logior m (ash 1 r)))
           (list +sa-tmp+ +sa-r7+ +sa-thread+ +sa-nfp+ +sa-null+ +sa-csp+ +sa-cardtable+ +sa-cfp+ +a64-sp+)
@@ -168,11 +174,6 @@ unboxed call's MASK reads.  At least one; an unboxed return's mask has none."
         (when (sa-mv-p mask) (push +sa-ocfp+ regs))
         (values regs (length regs) 0)))))
 
-;;; What an unwinder passes to a jump-in entry, in the order of the readers
-;;; `nlxstart`, `nlxcount`.  SBCL's unwind and throw (assem-rtns.lisp) leave
-;;; the values' start in x19 (r9), a boxed register, and the count in x23; the
-;;; pseudo-call's one instruction moves the start to x25, a raw one.
-(defparameter *sa-nlx-entry-regs* (list +sa-ocfp+ +sa-nargs+))
 (defconstant +sa-nlx-start+ (sx 19))
 
 (defun sa-argregs (mask)
