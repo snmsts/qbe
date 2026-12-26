@@ -543,6 +543,91 @@ export lisp function o $fxenv(o %f, o %a) {
   %r =o call lisp fixed %c(env %f, o %a, d %d, l 1, o 2, s s_1)
   ret %r
 }
+# near data: loads from a symbol
+section \".text\" data $near = align 8 { l 40, w -6, w 7, d d_2.5, s s_1.5, w 0, l $asub, l $aroutine }
+export lisp function o $lits() {
+@s
+  %a =o load $near
+  %nb8 =l add $near, 8
+  %b =l loadsw %nb8
+  %nc12 =l add $near, 12
+  %c =l loaduw %nc12
+  %nd16 =l add $near, 16
+  %d =d loadd %nd16
+  %ne24 =l add $near, 24
+  %e =s loads %ne24
+  %nf12 =l add $near, 12
+  %f =l loadub %nf12
+  %p =l add $near, 12
+  %g =l loadsh %p
+  %al =l objbits %a
+  %d4 =d mul %d, d_4
+  %e2 =s mul %e, s_4
+  %di =l dtosi %d4
+  %ei =l stosi %e2
+  %s1 =l add %al, %b
+  %s2 =l add %s1, %c
+  %s3 =l add %s2, %di
+  %s4 =l add %s3, %ei
+  %s5 =l add %s4, %f
+  %s6 =l add %s5, %g
+  %m =l mul %s6, 2
+  %r =o mkobj %m
+  ret %r
+}
+# returns through a routine, or its code in place
+export lisp function o $retmv(o %f) {
+@s
+  %c =l lispentry %f, 5
+  %v =o call lisp %c(env %f)
+  %st =l lispmvstart %v
+  %n =l lispcount %v
+  lispsetreg 2, %st
+  lispsetreg 24, %n
+  lispretasm $__qbe_retmv
+  ret
+}
+export lisp function o $tcv(o %f, o %g) {
+@s
+  %c =l lispentry %f, 5
+  %v =o call lisp %c(env %f)
+  %st =l lispmvstart %v
+  lispsetreg 3, %st
+  lispsetreg 23, %g
+  lispretasm $__qbe_tcv
+  ret
+}
+export lisp function o $retasm(o %a) {
+@s
+  %w =l objbits %a
+  %w3 =l mul %w, 3
+  lispsetreg 24, %w3
+  lispsetreg 20, %a
+  lispretasm $near3
+  ret
+}
+# a function or something else in the call's env; a word at NIL + n
+export lisp function o $desig(o %f, o %a) {
+@s
+  %c =l lispentry %f, $near2
+  %r =o call lisp %c(env %f, o %a)
+  %x =l objbits %r
+  %y =l add %x, 2
+  %z =o mkobj %y
+  %d =l lispentry %f, $near2
+  %t =o call lisp tail %d(env %f, o %z)
+  ret %t
+}
+section \".text\" data $near2 = align 8 { l $asub }
+section \".text\" data $near3 = align 8 { l $aroutine }
+export lisp function o $stat(o %a) {
+@s
+  %c =l lispstatic 9
+  %r =o call lisp %c(o %a)
+  %d =l lispstatic 9
+  %q =o call lisp tail %d(o %r)
+  ret %q
+}
 export lisp function o $recv0() {
 @s
   %r =o call lisp $ret0()
@@ -630,7 +715,39 @@ call_lisp:
   mov x0,x1
   ret
 .balign 16
-nilobj: .quad 0,0
+nilobj: .quad 0,0,one
+/* the values 2, 4, 6, ..: one, two, three, four of them */
+.macro retn n
+  str x30,[x29,#8]
+  mov x25,x29
+  add x27,x25,#8*\\n
+  mov x10,#2
+  mov x11,#4
+  mov x12,#6
+  mov x13,#8
+  .if \\n < 4
+  mov x13,x26
+  .endif
+  .if \\n < 3
+  mov x12,x26
+  .endif
+  mov x23,#2*\\n
+  cmp xzr,xzr
+  ldp x29,x30,[x29]
+  ret
+.endm
+.globl ret2v
+ret2v: retn 2
+.globl ret3v
+ret3v: retn 3
+.globl ret4v
+ret4v: retn 4
+.globl one1
+one1: mov x10,#2
+  b one
+.globl five2
+five2: mov x10,#2
+  b five
 /* one value, garbage elsewhere */
 .globl one
 one: str x30,[x29,#8]
@@ -658,6 +775,21 @@ five: str x30,[x29,#8]
   mov x29,x9
   ret
 /* the collector's look at the control stack; then every register is ruined */
+/* what the cell of `desig` names: the callee when x22 is no function */
+.globl asub
+asub: str x30,[x29,#8]
+  add x10,x10,#100
+  mov x27,x29
+  cmp x26,#0
+  ldp x29,x30,[x29]
+  ret
+/* jumped to with x23 and x19: returns their sum */
+.globl aroutine
+aroutine: add x10,x23,x19
+  mov x27,x29
+  cmp x26,#0
+  ldp x29,x30,[x29]
+  ret
 /* unwind to the block x10 with one value, x11 + 2 */
 .globl throwit
 throwit: str x30,[x29,#8]
@@ -759,7 +891,7 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
 static u run(const char *n, void *f, u e, u nargs, u a, u b, u c, u d, u x) {
@@ -790,6 +922,21 @@ int main(void) {
   run(\"fxtail\", fxtail, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxtail\", o[0], 4 + 60 + 600 + 6000 + 600000);
   run(\"ubcall\", ubcall, 0, 1, 6, 0, 0, 0, 0); CHECK(\"ubcall\", o[0], 9 + 180 + 1200 + 6000 + 120000 + 10000000);
   fobj[1] = (u)fxin; run(\"fxenv\", fxenv, 0, 2, F, 6, 0, 0, 0); CHECK(\"fxenv\", o[0], 6 + 20 + 100 + 6000 + 100000); fobj[1] = 4242;
+  run(\"lits\", lits, 0, 0, 0, 0, 0, 0, 0); CHECK(\"lits\", o[0], 2 * (40 - 6 + 7 + 10 + 6 + 7 + 7));
+  run(\"retasm\", retasm, 0, 1, 20, 0, 0, 0, 0); CHECK(\"retasm\", o[0], 80);
+  run(\"stat\", stat, 0, 1, 20, 0, 0, 0, 0); CHECK(\"stat\", o[0], 20);
+  run(\"desig\", desig, 0, 2, 0x1001, 20, 0, 0, 0); CHECK(\"desig\", o[0], 222);
+  { static u fn[2] __attribute__((aligned(16))); fn[1] = (u)id; run(\"desig fn\", desig, 0, 2, (u)fn + 11, 20, 0, 0, 0); CHECK(\"desig fn\", o[0], 22);
+    void *vf[] = {ret0, one1, ret2v, ret3v, ret4v, five2}; int vn[] = {0, 1, 2, 3, 4, 5};
+    fn[1] = (u)more0; u S = (u)fn + 11;
+    for (int k = 0; k < 6; k++) { fobj[1] = (u)vf[k]; u m = call_lisp(retmv, 0, &F, 1, stack, o), w = 0;
+      CHECK(\"retmv\", m, vn[k] != 1); if (vn[k] != 1) CHECK(\"retmv n\", o[4], 2 * vn[k]);
+      for (int i = 0; i < 4; i++) if (i < vn[k]) CHECK(\"retmv v\", o[i], 2 * (i + 1)); else if (vn[k] != 1) CHECK(\"retmv nil\", o[i] & 15, 7);
+      if (vn[k] == 5) CHECK(\"retmv 5\", stack[8], 10);
+      CHECK(\"retmv csp\", o[6], (u)(stack + 4)); CHECK(\"retmv\", o[8], 0); CHECK(\"retmv\", rawseen, 0);
+      for (int i = 0; i < vn[k]; i++) w = 10 * w + 2 * (i + 1);
+      run(\"tcv\", tcv, 0, 2, F, S, 0, 0, 0); CHECK(\"tcv\", o[0], w); }
+    fobj[1] = 4242; }
   run(\"catch\", catch, 0, 1, 20, 0, 0, 0, 0); CHECK(\"catch\", o[0], 22 + 20 + 2000 + 20);
   run(\"protect\", protect, 0, 1, 20, 0, 0, 0, 0); CHECK(\"protect\", o[0], 66);
   { void *f[] = {more0, more1, more3, more5}; int fixed[] = {0, 1, 3, 5};

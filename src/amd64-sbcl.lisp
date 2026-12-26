@@ -544,7 +544,19 @@ RSI/RDX / RCX / RBX (*lisp-mv-regs*).  A lispval of an unboxed call (made
                    (aref *lisp-arg-regs* n)))))
         nil))
 
-(defun lisp-prepare-block (vec lispfn)
+(defun lisp-setreg-p (r) (and (<= 1 r 16) (/= r +rsp+) (/= r +rbp+) (not (logbitp r *sbcl-rglob*))))
+(defun lisp-retasm-arg (c)
+  "What `lispretasm C` jumps to: an integer, or `abs $name` (the routine's cell
+is known only at load time, qbcl fasl step 3), a displacement from NIL.  Not
+upstream (qbcl #41, decision 295): `lispretasm $__qbe_retmv` is SBCL's
+return-multiple done here, inline (*retmv-bytes*), no routine."
+  (cond ((and (con-p c) (eq (con-kind c) :addr) (inline-terminator (con-symname c)))
+         (first (inline-terminator (con-symname c))))
+        ((abscon-p c) c)
+        ((and (con-p c) (eq (con-kind c) :bits)) (con-value c))
+        (t (lisp-unsupported "lispretasm without a constant displacement"))))
+
+(defun lisp-prepare-block (vec lispfn &optional (setreg-p #'lisp-setreg-p) (retasm-arg #'lisp-retasm-arg))
   "Before abi1 walks a block: move each `lispval`/`lispcount`/`lispmvstart` to
 just after the call whose result it names (it depends only on that call, so
 moving it earlier is safe, and its registers are only valid right there), and
@@ -566,22 +578,10 @@ Returns (values vec setvals setcount setregs retasm); setvals is
         (:lispsetcount (setf setcount (ins-arg0 i)))
         (:lispsetreg
          (let ((r (and (con-p (ins-arg0 i)) (con-value (ins-arg0 i)))))
-           (unless (and (integerp r) (<= 1 r 16) (/= r +rsp+) (/= r +rbp+)
-                        (not (logbitp r *sbcl-rglob*)))
+           (unless (and (integerp r) (funcall setreg-p r))
              (lisp-unsupported (format nil "lispsetreg register ~s" r)))
            (push (cons r (ins-arg1 i)) setregs)))
-        (:lispretasm
-         ;; an integer, or `abs $name`: the routine's cell is known only at
-         ;; load time (qbcl fasl step 3).  Not upstream (qbcl #41, decision
-         ;; 295): `lispretasm $__qbe_retmv` is SBCL's return-multiple done
-         ;; here, inline (*retmv-bytes*), no routine
-         (cond ((and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :addr)
-                     (inline-terminator (con-symname (ins-arg0 i))))
-                (setf retasm (first (inline-terminator (con-symname (ins-arg0 i))))))
-               ((or (and (con-p (ins-arg0 i)) (eq (con-kind (ins-arg0 i)) :bits))
-                    (abscon-p (ins-arg0 i)))
-                (setf retasm (if (abscon-p (ins-arg0 i)) (ins-arg0 i) (con-value (ins-arg0 i)))))
-               (t (lisp-unsupported "lispretasm without a constant displacement"))))
+        (:lispretasm (setf retasm (funcall retasm-arg (ins-arg0 i))))
         (t (push i out))))
     (when (and (not lispfn) (or setvals setcount setregs retasm))
       (lisp-unsupported "lispsetval/lispsetcount/lispsetreg/lispretasm outside a lisp function"))

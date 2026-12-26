@@ -325,6 +325,8 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
        (unless (zerop (con-off c)) (error "arm64 enc: GOT addr addend unsupported"))
        (a64-reloc e sym :gotpage21)    (a64-adrp e rd)
        (a64-reloc e sym :gotpageoff12) (a64-ldst-uimm e 3 #b01 rd rd 0))
+      ((lisp-target-p)                  ; not upstream: near (arm64-sbcl.lisp)
+       (a64-reloc e sym :adr21 (con-off c)) (aw e (logior #x10000000 (a64-hw rd))))
       (t
        ;; SGlo: the byte oracle (`as`) folds the addend into @page/@pageoff; solder
        ;; folds it into S+A before the page split, so carry it on both fixups.
@@ -461,6 +463,10 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   (let ((op (ins-op i)) (cls (ins-cls i)))
     (cond
       ((member op '(:nop :keepalive)))
+      ((sa-literal-load-p i)                                  ; not upstream
+       (let ((c (ins-arg0 i)))
+         (a64-reloc e (a64-symname c) :lit19 (con-off c))
+         (aw e (logior (sa-literal-load i) (a64-hw (ins-to i))))))
       ((eq op :blkaddr) (sa-encode (sa-blkaddr i (ae-fn (aenc-es e))) e)) ; not upstream
       ((eq op :copy) (aenc-copy e i))
       ((and (member cls '(:s :d)) (member op '(:add :sub :mul :div)))

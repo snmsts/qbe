@@ -214,9 +214,11 @@ ordinary slots, sp; arm64-sbcl.lisp)."
                     (:coff "~Cadrp~CR, .refptr.S~%~Cldr~CR, [R, #:lo12:.refptr.S]~%")
                     (:elf "~Cadrp~CR, :got:S~%~Cldr~CR, [R, #:got_lo12:S]~%")))
                  (t                              ; SGlo: plain global
-                  (if (tg-apple)
-                      "~Cadrp~CR, S@pageO~%~Cadd~CR, R, S@pageoffO~%"
-                      "~Cadrp~CR, SO~%~Cadd~CR, R, #:lo12:SO~%"))))
+                  (cond
+                    ((lisp-target-p) "~Cadr~CR, SO~%") ; not upstream: near
+                    ((tg-apple)
+                      "~Cadrp~CR, S@pageO~%~Cadd~CR, R, S@pageoffO~%")
+                    (t "~Cadrp~CR, SO~%~Cadd~CR, R, #:lo12:SO~%")))))
          (l (con-symname c))
          (pfx (if (and (> (length l) 0) (char= (char l 0) #\")) "" (target-assym *target*)))
          (out (ae-stream e)) (i 0) (m (length tmpl)))
@@ -269,6 +271,11 @@ register TID (or return t when TID<0 = 'no scratch available')."
 ;;; ------------------------------------------------------------------ emitins
 (defun a64-emitins (i e)
   "arm64/emit.c emitins: emit one instruction, handling the special cases."
+  (when (sa-literal-load-p i)           ; not upstream (arm64-sbcl.lisp)
+    (multiple-value-bind (word name k) (sa-literal-load i)
+      (declare (ignore word))
+      (return-from a64-emitins
+        (ae-out e "~C~a~C~a, ~a~%" #\Tab name #\Tab (a64-rname (reg-id (ins-to i)) k) (sa-symbol (ins-arg0 i))))))
   (let ((op (ins-op i)) (s (ae-stream e)))
     (case op
       ((:nop :keepalive))

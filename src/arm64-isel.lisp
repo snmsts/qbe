@@ -102,8 +102,9 @@ n is the (possibly negated) magnitude."
                (cc (make-con :kind :addr
                              :symname (format nil "\"~afp~d\"" (tg-asloc) n)
                              :symtype nil :off 0)))
-          (emit :load k r1 r2 nil)
-          (emit :copy :l r2 (newcon cc fn) nil)
+          (cond ((lisp-target-p) (emit :load k r1 (newcon cc fn) nil)) ; not upstream: near
+                (t (emit :load k r1 r2 nil)
+                   (emit :copy :l r2 (newcon cc fn) nil)))
           r1))))
     ((and (tmp-p r) (/= (tmp-slot r) -1))
      (let ((r1 (newtmp "isel" :l fn)))
@@ -198,6 +199,7 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
          (let ((i0 (car *emitted*)))
            (when (a64-selcmp (ins-arg0 i) (ins-arg1 i) ck fn)
              (setf (ins-op i0) (aref *flag-ops* (aref *cmpop-swap* cc)))))))
+      ((sa-literal-load-p i) (emiti i)) ; not upstream (arm64-sbcl.lisp)
       ((sa-call-p i) (emiti i))         ; not upstream: its callee is no operand
       ((and (eq op :call) (a64-callable (ins-arg0 i) fn))
        (emiti i))
