@@ -219,6 +219,18 @@
 (defun nlx-targets (fn)
   (loop for b in (fn-blocks fn) when (eq (blk-jmp-type b) :nlx) collect (blk-s2 b)))
 
+(defun test-imm-class (i)
+  "How narrow the test I with a constant can be (amd64_sbcl only, qbcl #41):
+:b for 0..127, :w for a non-negative 32-bit one, whose flags are those of the
+wide test; else I's own class.  SBCL writes its tag tests so (test dl, 15)."
+  (let ((c (if (con-p (ins-arg0 i)) (ins-arg0 i) (ins-arg1 i))))
+    (if (and (string= (target-name *target*) "amd64_sbcl")
+             (con-p c) (eq (con-kind c) :bits) (integerp (con-value c)))
+        (cond ((<= 0 (con-value c) 127) :b)
+              ((<= 0 (con-value c) #x7fffffff) :w)
+              (t (ins-cls i)))
+        (ins-cls i))))
+
 (defun be-emitcopy (to arg0 cls e)
   (be-emitins (make-ins :op :copy :cls cls :to to :arg0 arg0 :arg1 nil) e))
 
@@ -250,6 +262,9 @@
        (when (ins-to i) (be-emitcopy (ins-to i) (rg +rsp+) :l e)))
       ((and (eq op :addr) (be-emit-addr-op i e)))   ; NIL => fall to the table
       ((eq op :swap) (be-emit-swap i e))
+      ((and (eq op :xtest) (not (eq (test-imm-class i) (ins-cls i))))
+       (when (con-p (ins-arg1 i)) (rotatef (ins-arg0 i) (ins-arg1 i)))
+       (be-emitf (if (eq (test-imm-class i) :b) "testb %B0, %B1" "testl %W0, %W1") i e))
       ((and (member op '(:swtof :sltof :exts :truncd)) (member (ins-cls i) '(:s :d)))
        (be-emit-fconv i e))
       ((find op *xsel-ops*) (be-emit-xsel i e))

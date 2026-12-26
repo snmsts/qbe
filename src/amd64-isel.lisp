@@ -485,7 +485,8 @@ was spilled over every call and loaded again at every use.")
         ;; not upstream (qbcl #11): a base that is `getfp`'s result is RBP
         ;; itself, so [RBP+off] without the copy (the getfp then unused);
         ;; `thread`'s and `nil`'s likewise (qbcl #41)
-        (let ((g (global-reg-of b))) (when g (setf (mem-base a) g))))
+        (let ((g (global-reg-of b))) (when g (setf (mem-base a) g)))
+        (let ((g (global-reg-of (mem-index a)))) (when g (setf (mem-index a) g))))
       t)))
 
 (defun seladdr (r fn)
@@ -967,6 +968,38 @@ a sel0's condition with it too."
                         (and (same-ref-p lo x) (eq hi res)))
                     (cons iop io))))))))))
 
+(defun tag-test-by-lea (b r fn)
+  "Not upstream (qbcl #41): R, the block's jnz argument, is ceq / cne t, K with
+t = and x, M, both in B and used by nothing else, M low bits (2^n-1 < 128) and
+0 < K <= M: test x-K instead, which has the bits M clear exactly when x's are
+K.  Then the add is a lea and the and a test (AND-TESTED-AGAINST-ZERO), SBCL's
+own lowtag test (%TEST-LOWTAG, LOWTAG-TEST: lea, test, jcc) in place of mov,
+and, cmp."
+  (flet ((bits (c) (and (con-p c) (eq (con-kind c) :bits) (integerp (con-value c)) (con-value c)))
+         (def (r) (find r (blk-ins b) :key #'ins-to :test #'eq)))
+    (let ((c (and (string= (target-name *target*) "amd64_sbcl")
+                  (tmp-p r) (= 1 (tmp-nuse r)) (def r))))
+      (multiple-value-bind (cc kc) (if c (iscmp (ins-op c)) nil)
+        (when (and cc (member cc '(0 1)) (member kc '(:w :l)))
+          (when (con-p (ins-arg0 c)) (rotatef (ins-arg0 c) (ins-arg1 c)))
+          (let* ((tv (ins-arg0 c)) (k (bits (ins-arg1 c)))
+                 (a (and k (tmp-p tv) (= 1 (tmp-nuse tv)) (def tv))))
+            (when (and a (eq (ins-op a) :and) (eq (ins-cls a) kc))
+              (when (con-p (ins-arg0 a)) (rotatef (ins-arg0 a) (ins-arg1 a)))
+              (let ((x (ins-arg0 a)) (m (bits (ins-arg1 a))))
+                (when (and m (< 0 k (1+ m) 129) (zerop (logand m (1+ m))) (tmp-p x)
+                           (not (global-reg-of x)))
+                  (let ((u (newtmp "isel" kc fn)))
+                    (setf (tmp-nuse u) 0)
+                    (chuse u 1)
+                    (setf (ins-arg0 a) u
+                          (ins-arg1 c) (getcon 0 fn)
+                          (blk-ins b)
+                          (loop for i in (blk-ins b)
+                                when (eq i a)
+                                  collect (make-ins :op :add :cls kc :to u :arg0 x :arg1 (getcon (- k) fn))
+                                collect i))))))))))))
+
 (defun and-tested-against-zero (b fi tm)
   "If FI (the jnz's flag setter, its result TM used only by the jump) is an
 integer ceq / cne of an `and`'s result and 0, that result used only by FI and
@@ -1322,6 +1355,7 @@ alive past a load, the object could not give its register to the result."
               (when pair (setf (cdr pair) (fixarg (cdr pair) :copy (phi-cls p) fn))))))
         (sink-sel-compares b)
         (anumber *num* b)
+        (when (eq (blk-jmp-type b) :jnz) (tag-test-by-lea b (blk-jmp-arg b) fn))
         (seljmp b fn)
         (let* ((vec (coerce (blk-ins b) 'vector)) (k (1- (length vec))))
           (loop while (>= k 0) do

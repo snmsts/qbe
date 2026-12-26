@@ -695,8 +695,20 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
     (maybe-rex e w 0 0 (ash dr -3))
     (cond ((zerop dr) (e8 e #xa9) (enc-abs32 e imm))                    ; test %rAX, imm32
           (t (e8 e #xf7) (e8 e (modrm 3 0 dr)) (enc-abs32 e imm)))))    ; test /0
+(defun enc-test-byte (e imm dst)
+  "test imm8, DST (A8 ib, F6 /0 ib), DST a register or memory."
+  (if (reg-p dst)
+      (let ((dr (rhw dst)))
+        (cond ((zerop dr) (e8 e #xa8))
+              (t (if (<= 4 dr 7) (e8 e #x40) (maybe-rex e 0 0 0 (ash dr -3))) ; spl/bpl/sil/dil
+                 (e8 e #xf6) (e8 e (modrm 3 0 dr)))))
+      (enc-rm-mem e 0 dst 0 '(#xf6) :tail 1))
+  (e8 e imm))
 (defun enc-test (e i)
-  (let ((a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (ins-cls i)))
+  (let ((a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (test-imm-class i)))
+    (when (eq cls :b)
+      (when (con-p a1) (rotatef a0 a1))
+      (return-from enc-test (enc-test-byte e (con-rawbits a0) a1)))
     (cond
       ((and (reg-p a0) (reg-p a1))         (rr e #x85 a0 a1 cls))
       ((and (con-bits-p a1) (reg-p a0))    (enc-test-imm e (con-rawbits a1) a0 cls))
