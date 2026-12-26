@@ -44,7 +44,7 @@
 ;;;; This slice: fixed arguments, up to 4 return values, tail calls, receiving
 ;;;; an unknown number of values and passing them on (`call lisp pushed`),
 ;;;; the argument-count check, `&more`, non-local exits, and fixed-args / unboxed
-;;;; calls, functions and returns, `lispretasm`.  The rest is refused.  Values on the control
+;;;; calls, functions and returns, `lispretasm`, C calls.  The rest is refused.  Values on the control
 ;;;; stack go up, value i at start + 8i (amd64_sbcl's go down), and `getsp` /
 ;;;; `setsp` are csp.
 
@@ -95,6 +95,7 @@
 ;;;              registers are named: x0-x22 in bits 16-38, v0-v15 in 40-55
 ;;;   bits 4-6 = 6  (return) `lispretasm`: a jump to the routine in the cell of the
 ;;;              call-ref's con, or its inline code; registers named, x23 is bit 39
+;;;   bits 4-6 = 5  (call) a C call: registers named, results as bits 56-61
 ;;;   bit 15     (call, return) unboxed: SBCL's KNOWN-RETURN.  A call reads bits
 ;;;              0-2 object, 56-58 raw and 59-61 float result registers after it
 (defun sa-mask (&key (nvals 1) count (nreg 0) frame tail via-env mv pushed env)
@@ -110,7 +111,8 @@
 (defun sa-mv-p (mask) (logbitp 10 mask))
 (defun sa-pushed-p (mask) (logbitp 11 mask))
 (defun sa-env-p (mask) (logbitp 12 mask))
-(defun sa-named-p (mask) (member (sa-nreg mask) '(6 7)))
+(defun sa-named-p (mask) (member (sa-nreg mask) '(5 6 7)))
+(defun sa-c-call-p (mask) (= 5 (sa-nreg mask)))
 (defun sa-retasm-p (mask) (= 6 (sa-nreg mask)))
 (defun sa-unboxed-p (mask) (logbitp 15 mask))
 (defconstant +sa-unboxed+ (ash 1 15))
@@ -155,7 +157,7 @@ unboxed call's MASK reads.  At least one; an unboxed return's mask has none."
   (cond
     ((sa-tail-p mask) (sa-argregs mask))
     ((or (sa-retasm-p mask) (sa-unboxed-return-p mask)) (sa-named-regs mask))
-    ((sa-unboxed-p mask)
+    ((or (sa-unboxed-p mask) (sa-c-call-p mask))
      (multiple-value-bind (no nl nf) (sa-unboxed-results mask)
        (values (append (loop for k below no collect (sa-fixed-reg :o k)) (loop for k below nl collect (sa-fixed-reg :l k))
                        (loop for k below nf collect (sa-fixed-reg :d k)))
@@ -481,6 +483,26 @@ stored, x25 = %nf; without, the call instruction does it all at csp."
           (sa-emit-stack-args vals nf)
           (emit :sacsp :l nf (getcon (* 8 n) *sa-fn*) nil)))))))
 
+(defun sa-sel-c-call (fn args call il)
+  "A call of the C convention: AAPCS64 as arm64-abi lowers it, then its mask
+turned into this file's.  Its stack arguments go to the bottom of the frame
+(fn-outarea), so sp stays.  The callee: `$cell`, whose word is the function's
+address (SBCL's linkage entry), or a word."
+  (dolist (i args)
+    (when (and (tmp-p (ins-arg0 i)) (eq (tmp-cls (ins-arg0 i)) :o)) (sa-unsupported "an object as a C call's argument")))
+  (when (and (ins-to call) (eq (ins-cls call) :o)) (sa-unsupported "a C call that returns an object"))
+  (let ((before *emitted*) (callee (ins-arg0 call)))
+    (when (and (con-p callee) (not (and (eq (con-kind callee) :addr) (zerop (con-off callee)))))
+      (sa-unsupported "a C call of a constant address"))
+    (a64-selcall fn args call il)
+    (let* ((i (loop for (i . more) on *emitted* until (eq more before) when (eq (ins-op i) :call) return i))
+           (cty (call-ref-val (ins-arg1 i))))
+      (multiple-value-bind (rr ng nf) (arm64-retregs cty)
+        (declare (ignore rr))
+        (setf (ins-cls i) :l (ins-ctx i) (ins-ctx call)
+              (ins-arg1 i) (make-call-ref (logior (sa-mask :nvals 0) (ash ng 56) (ash nf 59)
+                                                  (logxor (ash 2 4) (sa-name-regs (arm64-argregs cty))))))))))
+
 (defun sa-sel-tail (b args call vec)
   "Lower `call lisp tail` + ret: stack arguments go to this function's own
 incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
@@ -524,7 +546,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   (lisp-conv-check fn)
   (unless (lisp-fn-p fn) (sa-unsupported (format nil "function of the C convention: ~a" (fn-name fn))))
   (when (or (fn-lispframek fn) (fn-argholds fn)) (sa-unsupported "framearea / holdargs function"))
-  (let* ((*sa-fn* fn) (start (fn-start fn)) (pars '()) (rest '()) (argcs '()) (mores '()))
+  (let* ((*sa-fn* fn) (il (make-array 1 :initial-element '())) (start (fn-start fn)) (pars '()) (rest '()) (argcs '()) (mores '()))
     (lisp-argcheck-entry fn)
     (dolist (i (blk-ins start))
       (cond ((eq (ins-op i) :lispargc) (push i argcs))
@@ -555,7 +577,10 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                     do (decf k)
                        (let ((i (aref vec k)))
                          (case (ins-op i)
-                           (:call (sa-sel-call (args-before) i vec reads) (setf reads '()))
+                           (:call (if (member (ins-arg1 i) *lisp-call-marks*)
+                                      (sa-sel-call (args-before) i vec reads)
+                                      (sa-sel-c-call fn (args-before) i il))
+                            (setf reads '()))
                            ((:lispval :lispfixval :lispcount :lispmvstart) (sa-sel-read i) (push i reads))
                            ((:alloc4 :alloc8 :alloc16 :salloc :vastart :vaarg :lispargc :moreargs)
                             (if (and (eq b start) (member (ins-op i) '(:alloc4 :alloc8 :alloc16)) (con-p (ins-arg0 i)))
@@ -563,6 +588,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                                 (sa-unsupported (format nil "~(~a~) here" (ins-op i)))))
                            (t (push i *emitted*)))))))
           (setf (blk-ins b) *emitted*))))
+    (setf (blk-ins start) (append (reverse (aref il 0)) (blk-ins start))) ; C calls' structs
     (lisp-nlx-entries fn (sa-mask :nvals 0) *sa-nlx-entry-regs* #'a64rg)))
 
 ;;; ------------------------------------------------------------- a small assembler
@@ -576,6 +602,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
 ;;;   (:subsi d n imm) (:add-lsl2 d n m)  (:ldr-pre t n off) (:str-pre t n off)
 ;;;   (:ldr-post t n imm)  (:and15 d n)  (:lit t con), the word at a symbol
 ;;;   (:bcc cc l) (:cbz n l) (:skip l) (:label l)   jumps within the list
+;;;   (:adr-label d l)
 ;;;   (:bcc-blk cc blk)  (:adr-blk d blk)           ... to a block of the function
 (defun sa-size (insn)
   (case (first insn)
@@ -591,7 +618,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
           for off = (lambda (l) (- (cdr (assoc l labels)) pos))
           unless (eq (first i) :label)
             collect (case (first i)
-                      ((:bcc :cbz) (list (first i) (second i) (funcall off (third i))))
+                      ((:bcc :cbz :adr-label) (list (first i) (second i) (funcall off (third i))))
                       (:skip (list :skip (funcall off (second i))))
                       (t i))
           do (incf pos (sa-size i)))))
@@ -623,6 +650,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                (:lsri (out "lsr" "~a, ~a, #~d" (r a) (r b) c))
                (:bcc (ae-out e "~Cb.~a~C.~@d~%" #\Tab a #\Tab b))
                (:skip (out "b" ".~@d" a))
+               (:adr-label (out "adr" "~a, .~@d" (r a) b))
                (:cbz (out "cbz" "~a, .~@d" (r a) b))
                (:subsi (out "subs" "~a, ~a, #~d" (r a) (rs b) c))
                (:add-lsl2 (out "add" "~a, ~a, ~a, lsl #2" (r a) (r b) (r c)))
@@ -663,6 +691,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                (:sub (aw e (logior #xcb000000 (ash (hw c) 16) (ash (hw b) 5) (hw a))))
                (:lsri (aw e (logior #xd340fc00 (ash c 16) (ash (hw b) 5) (hw a))))
                (:bcc (aw e (aenc-bcond-imm19 (logior #x54000000 (a64-cc-code a)) b)))
+               (:adr-label (aw e (logior #x10000000 (ash (ldb (byte 19 0) (ash b -2)) 5) (hw a))))
                (:cbz (aw e (aenc-bcond-imm19 (logior #xb4000000 (hw a)) b)))
                (:subsi (unless (<= 0 c 4095) (sa-unsupported (format nil "a compare with ~d" c)))
                 (aw e (logior #xf1000000 (ash c 10) (ash (hw b) 5) (hw a))))
@@ -690,7 +719,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                (:b (a64-reloc e (a64-symname a) :branch26 b) (a64-b e))))))
 
 ;;; ----------------------------------------------------------- frames
-(defun sa-raw-bytes (fn) (logandc2 (+ (* 4 (fn-slot fn)) 15) 15))
+(defun sa-raw-bytes (fn) (+ (fn-outarea fn) (logandc2 (+ (* 4 (fn-slot fn)) 15) 15)))
 (defun sa-control-bytes (fn)
   (+ (* 8 (+ +sa-frame-words+ (fn-lispstk fn))) (* 4 (fn-oslot fn))))
 
@@ -699,7 +728,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   (let ((s (slot-ref-n r)))
     (cond ((>= s +oslot0+) (values +sa-cfp+ (+ (* 8 (+ +sa-frame-words+ (fn-lispstk fn))) (* 4 (- s +oslot0+)))))
           ((< s 0) (values +sa-cfp+ (* 8 (+ +sa-frame-words+ (floor (- (- s) 4) 2)))))
-          (t (values +a64-sp+ (* 4 s))))))
+          (t (values +a64-sp+ (+ (fn-outarea fn) (* 4 s)))))))
 
 (defun sa-argcheck (ck bad)
   "SBCL's VERIFY-ARG-COUNT for CK = (MIN . MAX), before csp moves: jump to BAD
@@ -780,12 +809,33 @@ never below an argument not moved yet.  x23, x22 and x10-x13 stay."
   (and (eq (ins-op i) :call) (call-ref-p (ins-arg1 i)) (lisp-target-p)
        (lisp-mask-p (call-ref-val (ins-arg1 i)))))
 
+(defparameter *sa-thread-cfp* 264
+  "Byte offset in the thread of control-frame-pointer; control-stack-pointer is
+the next word.  A target description item (SBCL's thread slots).")
+(defun sa-c-call (i)
+  "SBCL's EMIT-C-CALL (arm64/c-call.lisp): a frame with cfp and an address in
+this code object at csp, its extent in the thread for the collector, then the
+function through x19 (undefined-alien-tramp reads it).  After it no boxed
+register may hold what the collector has not seen: all zeroed (stock leaves
+r9, r10 and lexenv, its temporaries here), then the thread's word."
+  (let ((callee (ins-arg0 i)) (fun (sx 19)) (ret +sa-r7+))
+    `((:addi ,+sa-tmp+ ,+sa-csp+ 16) (:adr-label ,ret return)
+      (:stp ,+sa-cfp+ ,ret ,+sa-csp+ 0)
+      (:stp ,+sa-csp+ ,+sa-tmp+ ,+sa-thread+ ,*sa-thread-cfp*)
+      ,(if (con-p callee) `(:lit ,fun ,callee) `(:mov ,fun ,(reg-id callee)))
+      (:blr ,fun)
+      ,@(loop for r from (sx 0) to (sx 30)
+              when (and (logbitp r *sa-boxed*) (/= r +sa-null+)) collect `(:movi ,r 0))
+      (:str ,+a64-sp+ ,+sa-thread+ ,(+ 8 *sa-thread-cfp*))
+      (:label return))))
+
 (defun sa-call (i)
   "The instructions of the lowered Lisp call I, up to and with the defaults of
 the values it reads (SBCL's default-unknown-values)."
   (let* ((mask (call-ref-val (ins-arg1 i))) (at-ocfp (or (sa-frame-p mask) (sa-pushed-p mask))))
     (when (lisp-mask-nlx-p mask)
       (return-from sa-call `((:mov ,+sa-ocfp+ ,+sa-nlx-start+))))
+    (when (sa-c-call-p mask) (return-from sa-call (sa-c-call i)))
     `(,@(cond ((sa-pushed-p mask)       ; SBCL's variable calls (define-full-call)
                (destructuring-bind (r0 r1 r2 r3) (coerce *sa-arg-regs* 'list)
                  `((:sub ,+sa-nargs+ ,+sa-csp+ ,+sa-ocfp+) (:lsri ,+sa-nargs+ ,+sa-nargs+ 2)

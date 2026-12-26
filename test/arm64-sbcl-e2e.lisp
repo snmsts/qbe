@@ -575,6 +575,45 @@ export lisp function o $lits() {
   %r =o mkobj %m
   ret %r
 }
+# C calls: values live across, stack arguments, a function in a register
+section \".text\" data $cfuncs = align 8 { l $cf10, l $cfd, l $cfs }
+section \".text\" data $ccell = align 8 { l $cf10 }
+type :pair = { l, l }
+export lisp function o $ccall(o %a, o %b) {
+@s
+  %w =l objbits %a
+  %d =d sltof %w
+  %r =l call $ccell(l %w, w 2, l 3, l 4, l 5, l 6, l 7, l 8, l 9, w 10)
+  %n8 =l add $cfuncs, 8
+  %f =l load %n8
+  %e =d call %f(d %d, l %w, d d_0.5)
+  call %f(d %d, l %w, d d_0.5)
+  %n16 =l add $cfuncs, 16
+  %h =l load %n16
+  %p =l alloc8 16
+  storel %w, %p
+  %p8 =l add %p, 8
+  storel 5, %p8
+  %q =:pair call %h(:pair %p, l %w)
+  %q1 =l load %q
+  %q8 =l add %q, 8
+  %q2 =l load %q8
+  %g =o call lisp $scan(o 2)
+  %ei =l dtosi %e
+  %di =l dtosi %d
+  %al =l objbits %a
+  %bl =l objbits %b
+  %s1 =l add %r, %ei
+  %s2 =l add %s1, %di
+  %s3 =l add %s2, %al
+  %s4 =l add %s3, %bl
+  %m1 =l mul %q1, 1000
+  %m2 =l mul %q2, 100000
+  %s5 =l add %s4, %m1
+  %s6 =l add %s5, %m2
+  %z =o mkobj %s6
+  ret %z
+}
 # returns through a routine, or its code in place
 export lisp function o $retmv(o %f) {
 @s
@@ -683,7 +722,8 @@ call_lisp:
   add x27,x6,x3,lsl #3
 3: adr x26,nilobj
   add x26,x26,#7
-  mov x21,#0x2100
+  ldr x21,=ccthread
+  ldr x21,[x21]
   mov x28,#0x2800
   mov x25,x6
   mov x4,sp
@@ -891,9 +931,20 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ccall[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
+extern u nilobj[]; u ccalls;
+/* in C: the thread's words (x21 = 0x2100 is no pointer, so the test gives one: see ccthread) */
+static u thr[64]; 
+static void incall(void) { ccalls++; u csp = thr[34], cfp = thr[33]; checks++;
+  if (csp != cfp + 16 || cfp < (u)stack || cfp >= (u)(stack + 4096) || *(u*)cfp < (u)stack || *(u*)cfp >= cfp || (*(u*)(cfp + 8) & 3)) { fails++; printf(\"FAIL c frame %lx %lx\\n\", csp, cfp); }
+  __asm__ volatile(\"mov x9,%0; mov x10,%0; mov x11,%0; mov x12,%0; mov x13,%0; mov x14,%0; mov x15,%0; mov x16,%0; mov x17,%0; mov x18,%0\" :: \"r\"(0x5a5a000000000001UL) : \"x9\",\"x10\",\"x11\",\"x12\",\"x13\",\"x14\",\"x15\",\"x16\",\"x17\",\"x18\"); }
+u cf10(u a, int b, u c, u d, u e, u f, u g, u h, u i, int j) { incall(); return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j; }
+double cfd(double x, u n, double y) { incall(); return x * n + 2 * y; }
+struct pair { u a, b; };
+struct pair cfs(struct pair p, u n) { incall(); struct pair r = {p.a + n, p.b + 1}; return r; }
+u *ccthread = thr;
 static u run(const char *n, void *f, u e, u nargs, u a, u b, u c, u d, u x) {
   u args[8] = {a, b, c, d, x};
   u multi = call_lisp(f, e, args, nargs, stack, o);
@@ -937,6 +988,8 @@ int main(void) {
       for (int i = 0; i < vn[k]; i++) w = 10 * w + 2 * (i + 1);
       run(\"tcv\", tcv, 0, 2, F, S, 0, 0, 0); CHECK(\"tcv\", o[0], w); }
     fobj[1] = 4242; }
+  run(\"ccall\", ccall, 0, 2, 20, 6, 0, 0, 0); CHECK(\"ccall\", o[0], (20 + 4 + 9 + 16 + 25 + 36 + 49 + 64 + 81 + 100) + 401 + 20 + 20 + 6 + 40000 + 600000);
+  CHECK(\"ccall\", ccalls, 4); CHECK(\"ccall\", thr[34], 0); CHECK(\"ccall\", *(u*)thr[33] - (u)stack < 4096, 1);
   run(\"catch\", catch, 0, 1, 20, 0, 0, 0, 0); CHECK(\"catch\", o[0], 22 + 20 + 2000 + 20);
   run(\"protect\", protect, 0, 1, 20, 0, 0, 0, 0); CHECK(\"protect\", o[0], 66);
   { void *f[] = {more0, more1, more3, more5}; int fixed[] = {0, 1, 3, 5};

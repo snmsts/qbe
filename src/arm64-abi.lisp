@@ -379,6 +379,8 @@ are pushed onto ILP (a list cell in a 1-vector), hoisted into the start block."
             (setf stk (a64-align stk (a64class-align c)))
             (incf stk (a64class-size c)))))
       (setf stk (a64-align stk 16))
+      (when (lisp-target-p)             ; not upstream: arm64-sbcl.lisp, sa-sel-c-call
+        (setf (fn-outarea fn) (max stk (fn-outarea fn)) stk 0))
       (let ((rstk (getcon stk fn)))
         (when (/= stk 0) (emit :add :l (a64rg +a64-sp+) (a64rg +a64-sp+) rstk))
         ;; return handling

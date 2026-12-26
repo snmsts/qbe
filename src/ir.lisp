@@ -86,6 +86,9 @@
   ;; then sets it to the vector of each parameter's register
   ;; (lisp-arg-passing-location reads it for `holdargs`)
   (lispfixed nil)
+  ;; arm64_sbcl (qbcl #41): bytes at the bottom of the number-stack frame for
+  ;; C calls' stack arguments; sp does not move within a function
+  (outarea 0)
   ;; not upstream (qbcl #11, docs/debug-info-study.md 17.6 option 1): (MIN
   ;; . MAX) when the start block ends in `argcheck MIN, MAX, @bad, @ok` (MAX
   ;; NIL: no upper bound): the incoming argument count is checked on entry,
