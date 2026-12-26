@@ -440,9 +440,14 @@ around itself.  Never changes the allocation."
                         (emit :copy (tmp-cls (ra-tmp tt)) (tid-ref rt *ra-fn*) (tid-ref rf *ra-fn*) nil)
                         (incf *ra-stmov*)
                         (setf (aref (rmap-ww cur) rf) 0)
-                        (dolist (pair allocd)
-                          (when (ref= (cdr pair) (tid-ref rt *ra-fn*))
-                            (ra-set-operand (car pair) (tid-ref rf *ra-fn*)))))))))))
+                        ;; Not in rega.c: a target op of several instructions
+                        ;; may write its result before it reads this operand
+                        ;; (a load-exclusive, qbcl #41 P7f), so it reads the
+                        ;; copy, in RT, and not RF, the result's register.
+                        (unless (target-op (ins-op i))
+                          (dolist (pair allocd)
+                            (when (ref= (cdr pair) (tid-ref rt *ra-fn*))
+                              (ra-set-operand (car pair) (tid-ref rf *ra-fn*))))))))))))
           )))
     *emitted*))
 
