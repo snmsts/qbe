@@ -551,6 +551,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   (let ((to (ins-to i)) (a0 (ins-arg0 i)) (cls (ins-cls i)))
     (cond
       ((and to a0 (ref= to a0)))
+      ((null to))                       ; not upstream: only keeps A0's register
       ((slot-ref-p to)                                        ; copy into a slot -> store
        (let ((src (if (reg-p a0) a0
                       (let ((r (if (member cls '(:s :d)) *a64-v31-reg* (a64rg (a64-scratch)))))

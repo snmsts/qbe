@@ -343,6 +343,7 @@ then look the op up in omap."
   (let ((to (ins-to i)) (a0 (ins-arg0 i)))
     (cond
       ((and to a0 (ref= to a0)))                         ; nop copy
+      ((null to))                       ; not upstream: only keeps A0's register (arm64_sbcl isel)
       ((slot-ref-p to)                                   ; copy into a slot -> store
        (let ((r to))
          (unless (reg-p a0)
