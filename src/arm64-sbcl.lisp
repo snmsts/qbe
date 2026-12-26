@@ -204,6 +204,16 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
   "Incoming stack argument 4+J: word 4+J of the control frame."
   (make-slot-ref (- (+ 4 (* 2 j)))))
 
+(defun sa-check-argholds (fn n)
+  (when (and (fn-argholds fn) (> (car (fn-argholds fn)) n))
+    (sa-unsupported (format nil "holdargs ~d of a function with ~d parameters" (car (fn-argholds fn)) n))))
+(defun sa-arg-passing-location (fn key)
+  "Where parameter KEY, or the :count, arrives (target.lisp arg-holds)."
+  (cond ((vectorp (fn-lispfixed fn)) (a64rg (aref (fn-lispfixed fn) key)))
+        ((eq key :count) (a64rg +sa-nargs+))
+        ((< key +sa-nregargs+) (a64rg (aref *sa-arg-regs* key)))
+        (t (sa-stack-arg-slot (- key +sa-nregargs+)))))
+
 (defun sa-sel-par-fixed (fn pars argcs mores)
   "The parameters of a `lisp fixed function`: by kind (sa-fixed-reg), no count."
   (when (or argcs mores) (sa-unsupported "lispargc / moreargs in a lisp fixed function"))
@@ -212,6 +222,8 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
       (sa-unsupported (format nil "lisp fixed function parameter ~a ~a" (ins-op i) (ins-cls i)))))
   (let ((regs (sa-fixed-regs (mapcar #'ins-cls pars))))
     (loop for i in pars for r in regs do (emit :copy (ins-cls i) (ins-to i) (a64rg r) nil))
+    (sa-check-argholds fn (length regs))
+    (when (cdr (fn-argholds fn)) (sa-unsupported "holdargs count in a lisp fixed function"))
     (setf (fn-lispstk fn) 0 (fn-lispmore fn) nil (fn-lispfixed fn) (coerce regs 'vector)
           (fn-reg fn) (reduce (lambda (m r) (logior m (ash 1 r))) regs :initial-value 0))))
 
@@ -237,9 +249,11 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
         (t (sa-unsupported (format nil "parameter op ~a" (ins-op i))))))
     (when env (emit :copy :o env (a64rg +sa-lexenv+) nil))
     (dolist (i argcs) (emit :copy :l (ins-to i) (a64rg +sa-nargs+) nil))
+    (sa-check-argholds fn (+ nreg nstk))
     (setf (fn-lispstk fn) (if nmore (max nstk (- nmore +sa-nregargs+)) nstk)
           (fn-lispmore fn) nmore
-          (fn-reg fn) (let ((m (logior (if env (ash 1 +sa-lexenv+) 0) (if argcs (ash 1 +sa-nargs+) 0))))
+          (fn-reg fn) (let ((m (logior (if env (ash 1 +sa-lexenv+) 0)
+                                       (if (or argcs (cdr (fn-argholds fn))) (ash 1 +sa-nargs+) 0))))
                         (dotimes (j nreg m) (setf m (logior m (ash 1 (aref *sa-arg-regs* j)))))))))
 
 (defun sa-value-class (v &optional (word :l))
@@ -545,7 +559,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   "abi1 of arm64_sbcl: SBCL's convention, for `lisp` functions only."
   (lisp-conv-check fn)
   (unless (lisp-fn-p fn) (sa-unsupported (format nil "function of the C convention: ~a" (fn-name fn))))
-  (when (or (fn-lispframek fn) (fn-argholds fn)) (sa-unsupported "framearea / holdargs function"))
+  (when (fn-lispframek fn) (sa-unsupported "framearea function"))
   ;; the convention passes a tagged immediate as any object
   (dolist (b (fn-blocks fn))
     (dolist (i (blk-ins b))
@@ -609,9 +623,10 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
 ;;;   (:bcc cc l) (:cbz n l) (:skip l) (:label l)   jumps within the list
 ;;;   (:adr-label d l)
 ;;;   (:bcc-blk cc blk)  (:adr-blk d blk)           ... to a block of the function
+;;;   (:note f)   no code: the encoder calls F with itself, to report the place
 (defun sa-size (insn)
   (case (first insn)
-    (:label 0)
+    ((:label :note) 0)
     ((:addi :subi) (* 4 (length (sa-imm-parts (fourth insn)))))
     (t 4)))
 (defun sa-resolve (insns)
@@ -648,6 +663,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                      "~a, [~a, #~d]" (r a) (rs b) c))
                ((:ldr-post :str-post) (out (if (eq op :ldr-post) "ldr" "str") "~a, [~a], #~d" (r a) (rs b) c))
                (:and15 (out "and" "~a, ~a, #15" (r a) (r b)))
+               (:note)
                (:lit (out "ldr" "~a, ~a" (r a) (sa-symbol b)))
                (:ldp (out "ldp" "~a, ~a, [~a]" (r a) (r b) (rs c)))
                (:stp (out "stp" "~a, ~a, [~a, #~d]" (r a) (r b) (rs c) d))
@@ -687,6 +703,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
     (loop for (op a b c d) in (sa-resolve insns)
           do (ecase op
                (:ldr (mem t a b c)) (:str (mem nil a b c))
+               (:note (funcall a e))
                (:and15 (aw e (logior #x92400c00 (ash (hw b) 5) (hw a))))
                (:lit (a64-reloc e (a64-symname b) :lit19 (con-off b)) (aw e (logior #x58000000 (hw a))))
                (:ldr-post (aw e (logior #xf8400400 (ash (logand c #x1ff) 12) (ash (hw b) 5) (hw a))))
@@ -722,6 +739,35 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                (:ret (a64-ret e))
                (:bl (a64-reloc e (a64-symname a) :branch26) (a64-bl e))
                (:b (a64-reloc e (a64-symname a) :branch26 b) (a64-b e))))))
+
+;;; ------------------------------------------- what a debugger is told
+;;; The reports of amd64-encode.lisp (enc-note-dbg, enc-note-arg-homes,
+;;; enc-note-dbg-slot): the same kinds and addends.  A location here is
+;;;   (:gpr cls n)  xN     (:fpr cls n)  vN
+;;;   (:frame cls disp n)  the word at xN + DISP: x29, the control frame, or
+;;;                        31, the number stack pointer
+(defun sa-note (e kind addend)
+  (push (list :offset (ahere e) :symbol nil :kind kind :addend addend) (aenc-fixups e)))
+(defun sa-location (e ref cls)
+  (if (slot-ref-p ref)
+      (multiple-value-bind (base off) (sa-slot ref (ae-fn (aenc-es e)))
+        (list :frame cls off (a64-hw (a64rg base))))
+      (list (if (>= (reg-id ref) +a64-v0+) :fpr :gpr) cls (a64-hw ref))))
+(defun sa-note-dbg (e i kind)
+  (when (and (eq kind :before) (let ((d (target-op (ins-op i)))) (and d (eq (target-op-ctx d) :after))))
+    ;; SBCL's arm64 notes no location at these calls, and their registers stay
+    (sa-unsupported (format nil "ctx on ~(~a~)" (ins-op i))))
+  (multiple-value-bind (what addend)
+      (dbg-report (ae-fn (aenc-es e)) i kind (lambda (loc cls) (sa-location e loc cls)))
+    (when what (sa-note e what addend))))
+(defun sa-note-return (e i)
+  "The place the marked call I returns to."
+  (when (ins-ctx i)
+    (sa-note e :call-return (ins-ctx i))
+    (sa-note-dbg e i :after)))
+(defun sa-note-arg-homes (e)
+  (sa-note e :arg-homes (loop for (k home moved) in (getf (fn-argholds-plan (ae-fn (aenc-es e))) :homes)
+                              collect (list k (sa-location e home :l) moved))))
 
 ;;; ----------------------------------------------------------- frames
 (defun sa-raw-bytes (fn) (+ (fn-outarea fn) (logandc2 (+ (* 4 (fn-slot fn)) 15) 15)))
@@ -773,6 +819,8 @@ never below an argument not moved yet.  x23, x22 and x10-x13 stay."
 (defun sa-prologue (fn)
   (let ((raw (sa-raw-bytes fn)))
     `((:str ,+sa-lr+ ,+sa-cfp+ 8)       ; a tail call enters after this one
+      (:note ,(lambda (e) (sa-note e :frame-ready nil)))
+      ,@(when (fn-argcheck fn) `((:note ,(lambda (e) (sa-note e :arg-check (fn-argcheck fn))))))
       ,@(when (fn-argcheck fn) (sa-argcheck (fn-argcheck fn) (lisp-argcheck-target fn)))
       ,@(if (fn-lispmore fn)
             (sa-more-prologue fn)
@@ -832,7 +880,8 @@ r9, r10 and lexenv, its temporaries here), then the thread's word."
       ,@(loop for r from (sx 0) to (sx 30)
               when (and (logbitp r *sa-boxed*) (/= r +sa-null+)) collect `(:movi ,r 0))
       (:str ,+a64-sp+ ,+sa-thread+ ,(+ 8 *sa-thread-cfp*))
-      (:label return))))
+      ;; the frame names this place as where the function returns to
+      (:label return) (:note ,(lambda (e) (sa-note-return e i))))))
 
 (defun sa-call (i)
   "The instructions of the lowered Lisp call I, up to and with the defaults of
@@ -851,6 +900,7 @@ the values it reads (SBCL's default-unknown-values)."
       ,@(when (sa-via-env-p mask) (sa-load-callee (ins-arg0 i) mask))
       (:mov ,+sa-cfp+ ,(if at-ocfp +sa-ocfp+ +sa-csp+))
       ,(if (sa-via-env-p mask) `(:blr ,+sa-lr+) `(:bl ,(ins-arg0 i)))
+      (:note ,(lambda (e) (sa-note-return e i)))
       ,@(when (sa-mv-p mask)            ; receive-unknown-values
           (destructuring-bind (r0 r1 r2 r3) (coerce *sa-arg-regs* 'list)
             `((:bcc "eq" multiple)
@@ -950,6 +1000,26 @@ result and first operand of the instruction."
   :emit (lambda (i e) (sa-text `((:mov ,+sa-csp+ ,(reg-id (ins-arg0 i)))) e))
   :encode (lambda (e i) (sa-encode `((:mov ,+sa-csp+ ,(reg-id (ins-arg0 i)))) e)))
 
+;;; dbgkeep, dbgslot: amd64-sbcl-ops.lisp
+(define-target-impl :dbgkeep :arm64
+  :targets ("arm64_sbcl")
+  :isel (lambda (i fn)
+          (let ((ic (copy-ins i)))
+            (setf (ins-op ic) :copy)
+            (emiti ic)                  ; first: what loads a constant goes before it
+            (setf (ins-arg0 ic) (a64-fixarg (ins-arg0 i) (ins-cls i) nil fn))))
+  :emit (lambda (i e) (declare (ignore e)) (error "qbe: ~a past isel" i))
+  :encode (lambda (e i) (declare (ignore e)) (error "qbe: ~a past isel" i)))
+(define-target-impl :dbgslot :arm64
+  :targets ("arm64_sbcl")
+  :isel (lambda (i fn)
+          (declare (ignore fn))
+          (emiti (make-ins :op :dbgslot :cls :w :to nil :arg0 (make-slot-ref (dbg-slot-of (ins-arg0 i)))
+                           :arg1 (progn (dbg-slot-key (ins-arg1 i)) (ins-arg1 i)))))
+  :emit (lambda (i e) (declare (ignore i e)))
+  :encode (lambda (e i)
+            (sa-note e :debug-slot (list (dbg-slot-key (ins-arg1 i)) (sa-location e (ins-arg0 i) :l)))))
+
 ;;; `%nf =l sacsp N`: take N bytes of control stack as a callee's frame: %nf is
 ;;; its address, our cfp in its word 0.  Made by the abi only.
 (define-target-op :sacsp
@@ -973,6 +1043,7 @@ result and first operand of the instruction."
           (target-rsave-mask tg) (reduce (lambda (m r) (logior m (ash 1 r))) *sa-rsave* :initial-value 0)
           (target-rclob tg) #()
           (target-abi1 tg) #'arm64-sbcl-abi
+          (target-arg-holds tg) #'sa-arg-passing-location
           (target-retregs tg) #'sa-retregs (target-argregs tg) #'sa-argregs
           (target-lisp-conv tg) t (target-arg-check tg) t
           (target-banks tg) (vector (logandc2 gp *sa-boxed*) fp *sa-boxed*)

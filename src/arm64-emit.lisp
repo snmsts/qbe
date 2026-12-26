@@ -285,7 +285,7 @@ register TID (or return t when TID<0 = 'no scratch available')."
         (ae-out e "~C~a~C~a, ~a~%" (tab-char) name (tab-char) (a64-rname (reg-id (ins-to i)) k) (sa-symbol (ins-arg0 i))))))
   (let ((op (ins-op i)) (s (ae-stream e)))
     (case op
-      ((:nop :keepalive))
+      ((:nop :keepalive :hold :holdready))
       (:blkaddr (sa-text (sa-blkaddr i (ae-fn e)) e))    ; not upstream (arm64-sbcl.lisp)
       (:dbgloc)                                          ; debug info: skipped
       (:copy (a64-emit-copyins i e))
@@ -557,11 +557,14 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
   (funcall (target-abi1 *target*) fn) (simpl fn) (fill-cfg fn) (fill-use fn)
   (arm64-isel fn)
   (materialize-regs fn)
-  (fill-cfg fn) (be-fill-live fn) (fill-loop fn) (fill-cost fn)
+  (fill-cfg fn)
+  (argholds-plan fn)                    ; not upstream (qbcl #11): `holdargs`
+  (be-fill-live fn) (fill-loop fn) (fill-cost fn)
   (dbg-final-live fn) ; not upstream (qbcl #11 S3)
   (spill fn)
   (when (tg-banks) (gcr-check-spill fn)) ; not upstream (qbcl #41, P7)
   (rega fn)
+  (argholds-check fn)                   ; not upstream
   (when (tg-banks) (gcr-lower-banks fn))
   (fill-cfg fn) (simpljmp fn) (fill-cfg fn))
 

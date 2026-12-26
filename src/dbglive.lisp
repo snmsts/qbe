@@ -304,6 +304,21 @@ live there."
   "Was P's mark on exactly one instruction at every step?"
   (and p (= 1 (dbg-point-nsnap p) (dbg-point-nfinal p) (dbg-point-nrega p))))
 
+(defun dbg-report (fn i kind location)
+  "What an encoder reports of FN's instruction I as a debug point of KIND
+(amd64-encode.lisp enc-note-dbg): (values pseudo-fixup-kind addend), or NIL.
+LOCATION writes a location, a function of (ref class)."
+  (let ((p (and (fn-dbg fn) (ins-ctx i) (gethash (dbg-key i) (fn-dbg fn)))))
+    (when (and p (eq (dbg-point-kind p) kind) (dbg-point-reportable-p p))
+      (let ((key (dbg-key i))
+            (entries (loop for (tm r loc) in (dbg-point-locs p)
+                           collect (list (tmp-name tm) (funcall location loc (tmp-cls r))))))
+        (if (dbg-point-start p)
+            (values :debug-start
+                    (list (cdr key) entries
+                          (loop for (tm reason) in (dbg-point-skipped p) collect (list (tmp-name tm) reason))))
+            (values :debug-live (list (car key) (cdr key) entries)))))))
+
 ;;;; Slot reports (qbcl #11, docs/debug-info-study.md 31: SBCL's closure-save).
 ;;;; Some debug values do not belong to a temp but to a stack slot the IL
 ;;;; manages itself: an `alloc` in the start block whose address it stores

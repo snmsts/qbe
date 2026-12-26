@@ -75,6 +75,7 @@ case "$OS" in
     run arm64-banks
     run arm64-sbcl-e2e
     run arm64-sbcl-imm
+    run arm64-sbcl-reports
     run source-strings
     run amd64-lea
     run amd64-fcmp-signal

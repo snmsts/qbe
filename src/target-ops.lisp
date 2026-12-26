@@ -441,12 +441,12 @@ emitter and encoder do not implement gaps (target-segment-gaps); an
         (let ((d (target-jump (blk-jmp-type b))))
           (refuse (target-jump-il-name d) (target-jump-targets d))))
       ;; not upstream (qbcl #11, debug-info-study 17.6 option 1): the
-      ;; argument-count check on entry is implemented by amd64_sbcl only
+      ;; argument-count check on entry is implemented by the SBCL targets only
       (when (and (eq (blk-jmp-type b) :argcheck) (not (target-arg-check *target*)))
         (error "qbe: `argcheck` checks the argument count before the frame is set up, which target ~a does not implement (~a)"
                (target-name *target*) (fn-name fn))))
     ;; not upstream (qbcl #11, debug-info-study 20.5 option 3): the held
-    ;; argument homes are implemented by amd64_sbcl only (backend.lisp)
+    ;; argument homes are implemented by the SBCL targets only (backend.lisp)
     (when (and (fn-argholds fn) (not (target-arg-holds *target*)))
       (error "qbe: `holdargs` keeps each argument in one home through the entry's range, which target ~a does not implement (~a)"
              (target-name *target*) (fn-name fn)))))

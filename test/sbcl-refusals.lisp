@@ -115,7 +115,7 @@
         (let ((msg (emit-error text (cdr tg)))
               (want (format nil "`~a` is not available on target ~a (only amd64_sbcl~:[~;, arm64_sbcl~]) (f)" name (car tg)
                             ;; those arm64_sbcl has too (arm64-sbcl.lisp)
-                            (member name '("thread" "nil" "getfp" "getsp" "setsp" "nlxreturn") :test #'string=))))
+                            (member name '("thread" "nil" "getfp" "getsp" "setsp" "nlxreturn" "dbgkeep" "dbgslot") :test #'string=))))
           (note (and msg (search want msg))
                 (format nil "~a on ~a: ~:[compiled~;~:*refused, but not clearly: ~a~]" name (car tg) msg))))
       (format t "~&  ~a~%" name))))

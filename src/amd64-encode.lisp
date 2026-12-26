@@ -355,21 +355,9 @@ or NIL if C names something else."
 ;;; to the function's end; the second list has the temps live there that are
 ;;; not, with dbglive.lisp's reason.
 (defun enc-note-dbg (e i kind)
-  (let* ((fn (es-fn (enc-es e)))
-         (p (and (fn-dbg fn) (ins-ctx i) (gethash (dbg-key i) (fn-dbg fn)))))
-    (when (and p (eq (dbg-point-kind p) kind) (dbg-point-reportable-p p))
-      (let ((key (dbg-key i))
-            (entries (loop for (tm r loc) in (dbg-point-locs p)
-                           collect (list (tmp-name tm)
-                                         (ctx-operand loc (tmp-cls r) (enc-es e))))))
-        (push (if (dbg-point-start p)
-                  (list :offset (here e) :symbol nil :kind :debug-start
-                        :addend (list (cdr key) entries
-                                      (loop for (tm reason) in (dbg-point-skipped p)
-                                            collect (list (tmp-name tm) reason))))
-                  (list :offset (here e) :symbol nil :kind :debug-live
-                        :addend (list (car key) (cdr key) entries)))
-              (enc-fixups e))))))
+  (multiple-value-bind (what addend)
+      (dbg-report (es-fn (enc-es e)) i kind (lambda (loc cls) (ctx-operand loc cls (enc-es e))))
+    (when what (enc-note-fixup e (here e) nil what addend))))
 
 ;;; Not upstream (qbcl #11, backend.lisp argholds-plan): at `holdready`, where
 ;;; every held value is in its home,

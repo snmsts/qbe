@@ -292,8 +292,12 @@ is a register, every caller-save register for a call, both of a swap's."
       (dolist (a (list (ins-arg0 i) (ins-arg1 i))) (when (reg-p a) (pushnew (reg-id a) w))))
     w))
 
-(defun argholds-new-slot (fn)
-  "A fresh 8-byte stack slot (an even slot number, as spill's) of FN's own."
+(defun argholds-new-slot (fn loc)
+  "A fresh 8-byte stack slot (an even slot number, as spill's) of FN's own, for
+what is in the register LOC: with banks, an object's register gives an object slot."
+  (when (and (tg-banks) (logbitp (reg-id loc) (aref (tg-banks) 2)))
+    (incf (fn-oslot fn) 2)
+    (return-from argholds-new-slot (+ +oslot0+ (- (fn-oslot fn) 2))))
   (let ((s (fn-slot fn)))
     (when (oddp s) (incf s))
     (setf (fn-slot fn) (+ s 2))
@@ -322,7 +326,7 @@ successor -- in fn-argholds-plan.  Nothing for a function without
           (dolist (k (append (loop for j below (car h) collect j) (and (cdr h) (list :count))))
             (let ((loc (funcall (target-arg-holds *target*) fn k)))
               (cond ((and (reg-p loc) (member (reg-id loc) written))
-                     (let ((s (make-slot-ref (argholds-new-slot fn))))
+                     (let ((s (make-slot-ref (argholds-new-slot fn loc))))
                        (push (make-ins :op :storel :cls :w :arg0 loc :arg1 s) stores)
                        (push (list k s t) homes)))
                     (t (when (reg-p loc) (setf held (logior held (ash 1 (reg-id loc)))))

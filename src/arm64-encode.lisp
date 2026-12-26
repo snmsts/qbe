@@ -494,9 +494,12 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 ;;; shifts, div/rem, fp compare/convert/cast, GOT/TLS addresses.  Mirrors
 ;;; arm64-emit.lisp op-for-op (that text path is the byte-exact oracle).
 (defun aenc-ins (e i)
+  (when (and (ins-ctx i) (not (eq (ins-op i) :call))) ; not upstream: a debug point
+    (sa-note-dbg e i :before))
   (let ((op (ins-op i)) (cls (ins-cls i)))
     (cond
-      ((member op '(:nop :keepalive)))
+      ((member op '(:nop :keepalive :hold)))
+      ((eq op :holdready) (sa-note-arg-homes e)) ; not upstream (backend.lisp)
       ((sa-literal-load-p i)                                  ; not upstream
        (let ((c (ins-arg0 i)))
          (a64-reloc e (a64-symname c) :lit19 (con-off c))
