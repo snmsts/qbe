@@ -652,6 +652,155 @@ int main(void) {
                   (coerce enc 'list) (coerce as 'list))))
      (error (e) (bad "win: enc-fn leaves a loop header unaligned = as" "~a" e)))))
 
+;;; A flag that waits in a stack slot and is tested there: `cmpl $0, -68(%rbp)` (cmp $imm, mem).
+;;; enc-cmp had no case for an immediate against memory and stopped with "enc: TODO cmp". The
+;;; function is daw_01-cl's device-thread loop (rtkit's rt language), cut down to what still makes
+;;; the register allocator leave the flag in its slot. Encoded against `as` of the text path
+;;; (the calls' and constants' fixups set aside).
+(defparameter *flag-in-slot* "
+export function $flag_in_slot(l %ctx, l %out, w %frames) {
+@start
+	%t1 =l add %ctx, 192
+	%t2 =l loadl %t1
+	%rb3 =l copy %t2
+	%t4 =l add %ctx, 256
+	%cmd5 =l copy %t4
+@while6
+@do7
+	%t11 =l call $rb_read(l %rb3, l %cmd5, l 32)
+	call $engine_apply(l %ctx)
+	%t12 =l add %ctx, 232
+	%t13 =l add %ctx, 232
+	%t14 =l loadl %t13
+	%t15 =l add %t14, 1
+	call $rt_store_u64(l %t12, l %t15)
+@done8
+	%k46 =l copy 0
+	%t17 =l extsw %frames
+	%frl18 =l copy %t17
+	%t22 =l add %ctx, 216
+	%t23 =w loadw %t22
+	%sr24 =w copy %t23
+	%t25 =l add %ctx, 48
+	%t26 =w loadw %t25
+	%t27 =l extuw %t26
+	%t28 =l mul %t27, 4
+	%stride29 =l copy %t28
+	%t30 =l add %ctx, 240
+	%t31 =l loadl %t30
+	%ml32 =l copy %t31
+	%t33 =l add %ml32, %stride29
+	%mr34 =l copy %t33
+	%t35 =l add %mr34, %stride29
+	%tl36 =l copy %t35
+	%t37 =l add %tl36, %stride29
+	%tr38 =l copy %t37
+	%t39 =l add %ctx, 208
+	%t40 =l loadl %t39
+	%ps41 =l copy %t40
+@while47
+	%t50 =w csltl %k46, 32
+	jnz %t50, @do48, @done49
+@do48
+	%t51 =l mul %k46, 96
+	%t52 =l add %ps41, %t51
+	%p53 =l copy %t52
+@then54
+	call $zero(l %ml32, w %frames)
+	call $zero(l %mr34, w %frames)
+	%t61 =l add %p53, 72
+	%t62 =l loadl %t61
+	%mix63 =l copy %t62
+@then64
+	%t68 =w loadw %mix63
+	%t69 =l extsw %t68
+	%n59270 =l copy %t69
+	%ti71 =l copy 0
+@while72
+	%t75 =w csltl %ti71, %n59270
+	jnz %t75, @do73, @done74
+@do73
+	%t76 =l add %mix63, 32
+	%t77 =l mul %ti71, 56
+	%t78 =l add %t76, %t77
+	%trk79 =l copy %t78
+@then80
+	%t88 =l add %trk79, 48
+	%t89 =l loadl %t88
+	%t90 =l add %trk79, 40
+	%t91 =w loadw %t90
+	%t92 =l add %tr38, %stride29
+	call $devices_run(l %t89, w %t91, l %tl36, l %tr38, w %frames, w %sr24, l %t92, l %stride29)
+@else81
+@fi82
+	%t95 =l add %ti71, 1
+	%ti71 =l copy %t95
+	jmp @while72
+@done74
+@else65
+@fi66
+@then96
+	%t103 =l add %ctx, 320
+	%t104 =l loadl %t103
+	call $scope_write(l %t104, l %ml32, l %mr34, w %frames)
+@else97
+@fi98
+@then105
+@else106
+@fi107
+	%t110 =l add %p53, 32
+	%t111 =l loadl %t110
+	%t112 =l add %t111, %frl18
+	%pos113 =l copy %t112
+	%t114 =l add %p53, 72
+	%t115 =l loadl %t114
+	%mix116 =l copy %t115
+	%t122 =w cnel %mix116, 0
+	jnz %t122, @and121, @else119
+@and121
+@and123
+	%t127 =l add %mix116, 16
+	%t128 =l loadl %t127
+	%t129 =w cugel %pos113, %t128
+	jnz %t129, @then118, @else119
+@then118
+	%t130 =l add %p53, 4
+	storew 0, %t130
+@else119
+@fi120
+@else55
+@fi56
+	%t132 =l add %k46, 1
+	%k46 =l copy %t132
+	jmp @while47
+@done49
+@then133
+@else134
+@fi135
+	ret
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip*) (format t "~&  skip a flag in a slot (no x86_64 Windows cc)~%"))
+  (t
+   (let ((asm (win-asm *flag-in-slot*)))
+     (if (search "cmpl $0, -" asm)
+         (ok "win: the flag is compared in its slot (so the test below means something)")
+         (bad "win: the flag is compared in its slot (so the test below means something)" "~a" asm)))
+   (handler-case
+       (multiple-value-bind (codes fixups) (encode-all *flag-in-slot* qbe:*amd64-win-target*)
+         (let* ((enc (copy-seq (first codes)))
+                (as (text-bytes (win-asm *flag-in-slot*)))
+                (as (subseq as 0 (min (length as) (length enc)))))
+           (dolist (f fixups)
+             (loop for p from (getf f :offset) repeat 4 when (< p (length as)) do (setf (aref enc p) 0 (aref as p) 0)))
+           (if (equalp enc as)
+               (ok "win: enc-fn compares an immediate with a slot = as")
+               (bad "win: enc-fn compares an immediate with a slot = as" "enc ~x~%   as ~x"
+                    (coerce enc 'list) (coerce as 'list)))))
+     (error (e) (bad "win: enc-fn compares an immediate with a slot = as" "~a" e)))))
+
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)

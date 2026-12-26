@@ -329,6 +329,11 @@ first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
       ((and (reg-p a0) (con-bits-p a1)) (enc-alu-imm e 7 (con-rawbits a1) a0 cls))
       ((and (reg-p a0) (mem-operand-p a1)) (enc-rm-mem e (rhw a0) a1 (wbit cls) '(#x39)))
       ((and (mem-operand-p a0) (reg-p a1)) (enc-rm-mem e (rhw a1) a0 (wbit cls) '(#x3b)))
+      ((and (con-bits-p a0) (mem-operand-p a1))           ; cmp $imm, mem: 83 /7 ib or 81 /7 id
+       (let ((imm (con-rawbits a0)))
+         (if (<= -128 imm 127)
+             (progn (enc-rm-mem e 7 a1 (wbit cls) '(#x83) :tail 1) (e8 e (logand imm #xff)))
+             (progn (enc-rm-mem e 7 a1 (wbit cls) '(#x81) :tail 4) (e32 e imm)))))
       (t (error "enc: TODO cmp ~s ~s" a0 a1)))))
 
 ;;; condition-suffix -> setcc/jcc opcode low nibble.
@@ -454,7 +459,12 @@ first: arg1 goes to xmm15, as be-emit-div / be-emit-sub do."
           (enc-fcopy e x15 (ins-arg0 i) cls)
           (enc-fcopy e (ins-arg0 i) (ins-arg1 i) cls)
           (enc-fcopy e (ins-arg1 i) x15 cls))
-        (rr e #x87 (ins-arg0 i) (ins-arg1 i) cls))))
+        (let ((a (rhw (ins-arg0 i))) (b (rhw (ins-arg1 i))))
+          (if (and (/= a b) (or (zerop a) (zerop b)))        ; with rAX: 90+r, the form `as` picks
+              (let ((r (if (zerop a) b a)))
+                (maybe-rex e (wbit cls) 0 0 (ash r -3))
+                (e8 e (+ #x90 (logand r 7))))
+              (rr e #x87 (ins-arg0 i) (ins-arg1 i) cls))))))
 
 ;;; byte/half extends (movsx/movzx reg or mem source); BYTE forces REX to reach a
 ;;; low-byte source (sil/dil/spl/bpl).  Same opcodes as the byte/half loads.
