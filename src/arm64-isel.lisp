@@ -211,6 +211,7 @@ before it are its own; a copy that holds them if there are any (amd64-isel)."
              (funcall (target-impl-isel impl) i fn)
              (a64-sel-in-regs i fn))))
       ((eq op :xarg) (error "qbe: an xarg not followed by the list op it belongs to"))
+      ((and (lisp-target-p) (sa-sel-imm i fn)))   ; not upstream
       ((not (eq op :nop))
        (emiti i)
        (let ((i0 (car *emitted*)))
@@ -269,6 +270,7 @@ into stack slots (NAlign == 3, so slot units are 4 bytes)."
   (check-abs-cons fn)                   ; `abs $x` is not taken here (target.lisp)
   (a64-assign-fast-allocs fn)
   (sa-assign-oallocs fn)                ; not upstream (arm64-sbcl.lisp)
+  (when (lisp-target-p) (sa-fold-addresses fn))
   (dolist (b (fn-blocks fn))
     (let ((*emitted* nil))
       ;; fix phi arguments flowing out of B into successor phis

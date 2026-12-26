@@ -74,6 +74,7 @@ case "$OS" in
     run arm64-ops
     run arm64-banks
     run arm64-sbcl-e2e
+    run arm64-sbcl-imm
     run amd64-lea
     run amd64-fcmp-signal
     run amd64-divrem

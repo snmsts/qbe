@@ -223,8 +223,34 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   '((:loadsb 0 #b10) (:loadub 0 #b01) (:loadsh 1 #b10) (:loaduh 1 #b01)
     (:loaduw 2 #b01)))
 
+;;; Not upstream (qbcl #41, P7): base + offset or base + index
+;;; (sa-fold-addresses).  size|111|V|01|opc|imm12|Rn|Rt as above;
+;;; size|111|V|00|opc|0|simm9|00|Rn|Rt (ldur/stur), which `as` picks when the
+;;; scaled form does not fit; size|111|V|00|opc|1|Rm|011|0|10|Rn|Rt.
+(defun a64-ldst-mem (e bytes fp opc rt m)
+  (let ((size (1- (integer-length bytes))) (rn (mem-base m)) (v (if fp 1 0)))
+    (if (mem-index m)
+        (aw e (logior (ash size 30) (ash #b111 27) (ash v 26) (ash opc 22) (ash 1 21)
+                      (ash (a64-hw (mem-index m)) 16) (ash #b011010 10) (ash (a64-hw rn) 5) (a64-hw rt)))
+        (let ((off (con-value (mem-offset m))))
+          (cond ((not (a64-disp-p off bytes)) (error "arm64 enc: offset ~d not encodable" off))
+                ((and (>= off 0) (zerop (mod off bytes)))
+                 (if fp (a64-ldst-uimm-v e size opc rt rn off) (a64-ldst-uimm e size opc rt rn off)))
+                (t (aw e (logior (ash size 30) (ash #b111 27) (ash v 26) (ash opc 22)
+                                 (ash (ldb (byte 9 0) off) 12) (ash (a64-hw rn) 5) (a64-hw rt)))))))))
+(defun a64-disp-p (off bytes)
+  "Does a load or store of BYTES hold the offset OFF (scaled, or 9 bits signed)?"
+  (or (<= -256 off 255) (and (>= off 0) (zerop (mod off bytes)) (<= (floor off bytes) 4095))))
+
 (defun aenc-load (e i)
   (let* ((op (ins-op i)) (to (ins-to i)) (cls (ins-cls i)))
+    (when (mem-p (ins-arg0 i))          ; not upstream
+      (return-from aenc-load
+        (a64-ldst-mem e (loadsz i) (member cls '(:s :d))
+                      (case op
+                        ((:loadsb :loadsh :loadsw) (cond ((kwide cls) #b10) ((eq op :loadsw) #b01) (t #b11)))
+                        (t #b01))
+                      to (ins-arg0 i))))
     (multiple-value-bind (rn off) (a64-mem-base-off e (ins-arg0 i))
       (case op
         (:load (if (member cls '(:s :d))
@@ -244,6 +270,9 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 
 (defun aenc-store (e i)
   (let* ((op (ins-op i)) (size (cdr (assoc op *a64-st-size*))))
+    (when (mem-p (ins-arg1 i))          ; not upstream
+      (return-from aenc-store
+        (a64-ldst-mem e (ash 1 size) (member op '(:stores :stored)) #b00 (ins-arg0 i) (ins-arg1 i))))
     (multiple-value-bind (rn off) (a64-mem-base-off e (ins-arg1 i))
       ;; fp stores (stores/stored) set V=1
       (if (member op '(:stores :stored))
@@ -396,6 +425,11 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
   '((:shl . #b001000) (:shr . #b001001) (:sar . #b001010)   ; lslv lsrv asrv
     (:udiv . #b000010) (:div . #b000011)))                  ; udiv sdiv
 (defun aenc-shift-div (e i op)
+  (when (con-p (ins-arg1 i))            ; not upstream (sa-sel-imm): ubfm, sbfm
+    (let* ((cls (ins-cls i)) (w (if (kwide cls) 64 32)) (n (con-value (ins-arg1 i))))
+      (return-from aenc-shift-div
+        (a64-bfm e (if (eq op :sar) #b00 #b10) cls (ins-to i) (ins-arg0 i)
+                 (if (eq op :shl) (mod (- n) w) n) (if (eq op :shl) (- w 1 n) (1- w)) (a64-sf cls)))))
   (a64-dp2 e (ins-cls i) (ins-to i) (ins-arg0 i) (ins-arg1 i)
            (cdr (assoc op *a64-dp2-opc*))))
 
@@ -539,7 +573,8 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 (defun aenc-addsub (e i op)
   (let ((to (ins-to i)) (a0 (ins-arg0 i)) (a1 (ins-arg1 i)) (cls (ins-cls i)))
     (if (con-p a1)
-        (a64-addsub-imm e op cls to a0 (con-rawbits a1))
+        (let ((n (con-rawbits a1)))     ; not upstream: the shifted form (sa-sel-imm)
+          (if (< n 4096) (a64-addsub-imm e op cls to a0 n) (a64-addsub-imm e op cls to a0 (ash n -12) 0 1)))
         (a64-addsub-reg e op cls to a0 a1))))
 
 (defun aenc-logic (e i opc)

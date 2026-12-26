@@ -498,7 +498,8 @@ and the object is not loaded again (the GC may have moved it meanwhile)."
                  (when (and (tmp-p (ins-to i)) (tmp-bases (ins-to i))) (push (ins-to i) live)))))))
 
 (defun ins-reads-p (i tm)
-  (or (eq (ins-arg0 i) tm) (eq (ins-arg1 i) tm) (member tm (ins-xargs i))))
+  (flet ((in (r) (or (eq r tm) (and (mem-p r) (or (eq (mem-base r) tm) (eq (mem-index r) tm))))))
+    (or (in (ins-arg0 i)) (in (ins-arg1 i)) (member tm (ins-xargs i)))))
 
 (defun gcr-check-rega (fn)
   "After rega, on a target with banks: every instruction of class `o` or `i` writes a

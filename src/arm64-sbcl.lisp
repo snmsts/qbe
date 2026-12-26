@@ -980,3 +980,72 @@ result and first operand of the instruction."
           (target-store-tmp tg) -1)
     tg)
   "SBCL on arm64 Linux.")
+
+;;; ------------------------------------------------- immediates and addresses
+;;; Not upstream QBE, which puts every constant but a compare's in a register
+;;; and has no address forms on arm64.  SBCL's own VOPs use both, and an
+;;; address into an object then need not be computed at all: `ldr x, [obj, #-7]`.
+
+(defun sa-sel-imm (i fn)
+  "Emit I with its constant second operand in the instruction, if it fits:
+add/sub (12 bits, or 12 bits shifted), and/or/xor (a logical immediate), the
+shifts.  NIL: not such an instruction."
+  (let ((op (ins-op i)) (c (ins-arg1 i)) (k (ins-cls i)))
+    (when (and (= (cls-base k) 0) (con-p c) (eq (con-kind c) :bits)
+               (member op '(:add :sub :and :or :xor :shl :shr :sar)))
+      (let* ((bits (if (kwide k) 64 32)) (v (con-value c)))
+        (flet ((sel (op n)
+                 (let ((ic (copy-ins i)))
+                   (setf (ins-op ic) op (ins-arg1 ic) (getcon n fn))
+                   (emiti ic)
+                   (setf (ins-arg0 ic) (a64-fixarg (ins-arg0 ic) :l nil fn))
+                   t)))
+          (case op
+            ((:add :sub)
+             (multiple-value-bind (enum n) (a64-imm c (if (= bits 64) :l :w))
+               (cond ((or (= enum +a64-iplo12+) (= enum +a64-iphi12+)) (sel op n))
+                     ((or (= enum +a64-inlo12+) (= enum +a64-inhi12+)) (sel (if (eq op :add) :sub :add) n)))))
+            ((:and :or :xor)
+             (when (sa-logimm-p v bits) (sel op v)))
+            (t (when (<= 0 v (1- bits)) (sel op v)))))))))
+
+(defun sa-logimm-p (v bits)
+  (let ((v (ldb (byte bits 0) v)))
+    (and (/= v 0) (/= v (1- (ash 1 bits)))
+         (arm64-logimm (if (= bits 32) (logior v (ash v 32)) v) :l))))
+
+(defun sa-fold-addresses (fn)
+  "The address of a load or store computed in its block by an add of a constant
+or of two registers goes into the instruction; an add no one needs then goes."
+  (let ((uses (make-hash-table :test 'eq)))
+    (labels ((use (r d) (cond ((tmp-p r) (incf (gethash r uses 0) d))
+                              ((mem-p r) (use (mem-base r) d) (use (mem-index r) d))))
+             (plain (r) (and (tmp-p r) (= (tmp-slot r) -1)))
+             (address (d bytes)
+               (let ((x (ins-arg0 d)) (y (ins-arg1 d)))
+                 (when (and (eq (ins-op d) :add) (con-p x)) (rotatef x y))
+                 (cond ((not (plain x)) nil)
+                       ((and (con-p y) (eq (con-kind y) :bits))
+                        (let ((off (if (eq (ins-op d) :sub) (- (con-value y)) (con-value y))))
+                          (when (a64-disp-p off bytes) (make-mem :base x :offset (getcon off fn)))))
+                       ((and (eq (ins-op d) :add) (plain y)) (make-mem :base x :index y))))))
+      (dolist (b (fn-blocks fn))
+        (dolist (p (blk-phis b)) (dolist (a (phi-args p)) (use (cdr a) 1)))
+        (dolist (i (blk-ins b))
+          (use (ins-arg0 i) 1) (use (ins-arg1 i) 1) (dolist (x (ins-xargs i)) (use x 1)))
+        (use (blk-jmp-arg b) 1))
+      (dolist (b (fn-blocks fn))
+        (let ((defs (make-hash-table :test 'eq)))
+          (dolist (i (blk-ins b))
+            (let* ((load (isload-op (ins-op i))) (store (isstore-op (ins-op i)))
+                   (r (cond (load (ins-arg0 i)) (store (ins-arg1 i))))
+                   (d (and (tmp-p r) (gethash r defs)))
+                   (m (and d (address d (if load (loadsz i) (storesz i))))))
+              (when m
+                (if load (setf (ins-arg0 i) m) (setf (ins-arg1 i) m))
+                (use m 1) (use r -1)
+                (when (zerop (gethash r uses))
+                  (use (ins-arg0 d) -1) (use (ins-arg1 d) -1)
+                  (setf (ins-op d) :nop (ins-cls d) :w (ins-to d) nil (ins-arg0 d) nil (ins-arg1 d) nil))))
+            (when (and (tmp-p (ins-to i)) (eq (ins-cls i) :l) (member (ins-op i) '(:add :sub)))
+              (setf (gethash (ins-to i) defs) i))))))))
