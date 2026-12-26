@@ -33,12 +33,12 @@
 ;;; and reg-fp-p are target-independent and live in target.lisp.
 
 ;;; extra bitset ops used by spill/rega (ssa.lisp has make/copy/zero/union/...).
-(defun bs-inter (dst src) (bit-and dst src dst))    ; dst &= src
-(defun bs-diff (dst src) (bit-andc2 dst src dst))   ; dst &= ~src
-(defun bs-count (bs) (count 1 bs))
+(defun bs-inter (dst src) (declare (simple-bit-vector dst src)) (bit-and dst src dst))    ; dst &= src
+(defun bs-diff (dst src) (declare (simple-bit-vector dst src)) (bit-andc2 dst src dst))   ; dst &= ~src
+(defun bs-count (bs) (declare (simple-bit-vector bs)) (count 1 bs))
 (defun bs-regmask (bs)
   "Integer of the register bits [0,+tmp0+) of BS (QBE's bs->t[0])."
-  (let ((m 0)) (dotimes (i +tmp0+) (when (bs-has bs i) (setf m (logior m (ash 1 i))))) m))
+  (let ((m 0)) (do-bset (i bs 0 +tmp0+) (setf m (logior m (ash 1 i)))) m))
 (defun bs-set-regmask (bs mask) (dotimes (i +tmp0+) (when (logbitp i mask) (bs-set bs i))))
 (defun bs-clr-regmask (bs mask) (dotimes (i +tmp0+) (when (logbitp i mask) (bs-clr bs i))))
 
@@ -129,9 +129,8 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
           (fill nlv 0)
           (bs-set-regmask (blk-out b) (tg-rglob))                 ; |= rglob
           (bs-copy (blk-in b) (blk-out b))
-          (dotimes (tid nt)
-            (when (bs-has (blk-in b) tid)
-              (incf (aref nlv (cls-base (tmp-cls (aref (fn-tmp fn) tid)))))))
+          (do-bset (tid (blk-in b))
+            (incf (aref nlv (cls-base (tmp-cls (aref (fn-tmp fn) tid))))))
           (let ((ja (blk-jmp-arg b)))
             (if (call-ref-p ja)
                 (multiple-value-bind (regs ni nf) (tg-retregs (call-ref-val ja))

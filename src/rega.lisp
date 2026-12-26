@@ -579,9 +579,9 @@ vector; bubbles t* left while it should precede its left neighbour."
                   (let ((src (cdr (assoc b (phi-args p)))))
                     (when (tmp-p src) (setf src (ra-rref (aref end (blk-id b)) (tmp-id src))))
                     (ra-pmadd src dst (phi-cls p))))))
-            (loop for t* from +tmp0+ below (fn-ntmp fn) when (bs-has (blk-in s) t*)
-                  do (ra-pmadd (ra-rref (aref end (blk-id b)) t*)
-                               (ra-rref (aref beg (blk-id s)) t*) (tmp-cls (ra-tmp t*))))
+            (do-bset (t* (blk-in s) +tmp0+)
+              (ra-pmadd (ra-rref (aref end (blk-id b)) t*)
+                        (ra-rref (aref beg (blk-id s)) t*) (tmp-cls (ra-tmp t*))))
             (let ((*emitted* nil))
               (ra-pmgen)
               (when *emitted*

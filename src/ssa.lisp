@@ -19,15 +19,28 @@
 
 (declaim (inline bs-make bs-copy-new bs-copy bs-zero bs-union bs-equal
                  bs-set bs-clr bs-has))
+;; A bit set is a SIMPLE-BIT-VECTOR, and the passes do little else: inline, with
+;; the type, so that each operation is a word loop or one bit test.
+(declaim (inline bs-copy-new bs-copy bs-zero bs-union bs-set bs-clr bs-has))
 (defun bs-make (n) (make-array n :element-type 'bit :initial-element 0))
-(defun bs-copy-new (src) (copy-seq src))
-(defun bs-copy (dst src) (replace dst src))          ; dst := src
-(defun bs-zero (bs) (fill bs 0))
-(defun bs-union (dst src) (bit-ior dst src dst))      ; dst |= src
+(defun bs-copy-new (src) (declare (simple-bit-vector src)) (copy-seq src))
+(defun bs-copy (dst src) (declare (simple-bit-vector dst src)) (replace dst src))          ; dst := src
+(defun bs-zero (bs) (declare (simple-bit-vector bs)) (fill bs 0))
+(defun bs-union (dst src) (declare (simple-bit-vector dst src)) (bit-ior dst src dst))      ; dst |= src
 (defun bs-equal (a b) (equal a b))
-(defun bs-set (bs i) (setf (sbit bs i) 1))
-(defun bs-clr (bs i) (setf (sbit bs i) 0))
-(defun bs-has (bs i) (= 1 (sbit bs i)))
+(defun bs-set (bs i) (declare (simple-bit-vector bs)) (setf (sbit bs i) 1))
+(defun bs-clr (bs i) (declare (simple-bit-vector bs)) (setf (sbit bs i) 0))
+(defun bs-has (bs i) (declare (simple-bit-vector bs)) (= 1 (sbit bs i)))
+(defmacro do-bset ((i bs &optional (start 0) end) &body body)
+  "BODY for each member I of the bit set BS, from START below END, ascending.
+BODY may remove I itself."
+  (let ((set (gensym "SET")) (e (gensym "END")))
+    `(let ((,set ,bs) (,e ,end))
+       (declare (simple-bit-vector ,set) (ignorable ,e))
+       (do ((,i (position 1 ,set :start ,start ,@(when end `(:end ,e)))
+                (position 1 ,set :start (1+ ,i) ,@(when end `(:end ,e)))))
+           ((null ,i))
+         ,@body))))
 
 ;;; --------------------------------------------------------------- newtmp
 ;;; QBE's newtmp uses a single run-global counter (`static int n`) for the

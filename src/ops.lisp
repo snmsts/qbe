@@ -439,22 +439,22 @@ no class-v instruction (:e :e).  The upstream rows above stay four wide.")
 ;;; unsigned byte/half/word range its definition guarantees.
 ;;;   0=WFull 1=Wsb 2=Wub 3=Wsh 4=Wuh 5=Wsw 6=Wuw
 (defparameter *ext-ops*     #(:extsb :extub :extsh :extuh :extsw :extuw))
-(defparameter *load-bh-ops* #(:loadsb :loadub :loadsh :loaduh :loadsw :loaduw))
 (defparameter *par-bh-ops*  #(:parsb :parub :parsh :paruh))
-(defparameter *cmp-ops*
-  '(:ceqw :cnew :csgew :csgtw :cslew :csltw :cugew :cugtw :culew :cultw
+(defun iscmp-op (op)
+  (case op
+    ((:ceqw :cnew :csgew :csgtw :cslew :csltw :cugew :cugtw :culew :cultw
     :ceql :cnel :csgel :csgtl :cslel :csltl :cugel :cugtl :culel :cultl
     :ceqs :cges :cgts :cles :clts :cnes :cos :cuos
     :ceqd :cged :cgtd :cled :cltd :cned :cod :cuod
-    :sclts :scles :scgts :scges :scltd :scled :scgtd :scged))
-(defun iscmp-op (op) (and (member op *cmp-ops*) t))
+    :sclts :scles :scgts :scges :scltd :scled :scgtd :scged)
+     t)))
 
 (defun def-width (op cls)
   "copy.c filluse: the width class implied by defining OP with result CLS."
-  (let ((w (cond ((position op *par-bh-ops*)  (1+ (position op *par-bh-ops*)))
-                 ((position op *load-bh-ops*) (1+ (position op *load-bh-ops*)))
-                 ((position op *ext-ops*)     (1+ (position op *ext-ops*)))
-                 ((iscmp-op op) 2)             ; Wub
-                 (t 0))))
+  (let ((w (case op
+             ((:extsb :loadsb :parsb) 1) ((:extub :loadub :parub) 2)
+             ((:extsh :loadsh :parsh) 3) ((:extuh :loaduh :paruh) 4)
+             ((:extsw :loadsw) 5) ((:extuw :loaduw) 6)
+             (t (if (iscmp-op op) 2 0)))))  ; Wub
     ;; a signed/unsigned WORD range in a Kw result is just full width
     (if (and (member w '(5 6)) (eq cls :w)) 0 w)))

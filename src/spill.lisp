@@ -91,8 +91,7 @@ spill the rest (spill.c limit)."
   (let ((nt (bs-count bs)))
     (when (<= nt k) (return-from sp-limit))
     (let ((tarr (make-array nt)) (i 0))
-      (dotimes (tid (fn-ntmp *sp-fn*))
-        (when (bs-has bs tid) (bs-clr bs tid) (setf (aref tarr i) tid) (incf i)))
+      (do-bset (tid bs) (bs-clr bs tid) (setf (aref tarr i) tid) (incf i))
       (when (> nt 1)
         (if (null f)
             (setf tarr (stable-sort tarr #'tcmp0-lt))
@@ -114,16 +113,15 @@ spill the rest (spill.c limit)."
 ;;; ------------------------------------------------------- hints / reloads / store
 (defun sp-sethint (u r)
   "OR register-mask R into hint.m of every temp's phi-class rep in U (spill.c)."
-  (loop for tid from +tmp0+ below (fn-ntmp *sp-fn*)
-        when (bs-has u tid)
-        do (let ((pc (phicls tid (fn-tmp *sp-fn*))))
-             (setf (tmp-hint-m (sp-tmp pc)) (logior (tmp-hint-m (sp-tmp pc)) r)))))
+  (do-bset (tid u +tmp0+)
+    (let ((pc (phicls tid (fn-tmp *sp-fn*))))
+      (setf (tmp-hint-m (sp-tmp pc)) (logior (tmp-hint-m (sp-tmp pc)) r)))))
 
 (defun sp-reloads (u v)
   "Emit a load for each temp in U not in V (reload from its slot)."
-  (loop for tid from +tmp0+ below (fn-ntmp *sp-fn*)
-        when (and (bs-has u tid) (not (bs-has v tid)))
-        do (emit :load (tmp-cls (sp-tmp tid)) (tid-ref tid *sp-fn*) (sp-slot tid) nil)))
+  (do-bset (tid u +tmp0+)
+    (unless (bs-has v tid)
+      (emit :load (tmp-cls (sp-tmp tid)) (tid-ref tid *sp-fn*) (sp-slot tid) nil))))
 
 (defun sp-store (r s)
   "Emit a store of temp R to slot S (spill.c store; no-op if S=-1)."
@@ -140,8 +138,8 @@ spill the rest (spill.c limit)."
 loopy as BV) or bring only V's still-unspilled temps."
   (if (<= (blk-loop bu) (blk-loop bv))
       (bs-union u v)
-      (dotimes (tid (fn-ntmp *sp-fn*))
-        (when (and (bs-has v tid) (= (tmp-slot (sp-tmp tid)) -1))
+      (do-bset (tid v)
+        (when (= (tmp-slot (sp-tmp tid)) -1)
           (bs-set u tid)))))
 
 (defun sp-dopm (vec k v)
