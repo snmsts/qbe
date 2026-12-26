@@ -84,7 +84,7 @@
               (setf ic (a64-sel-in-regs ic fn))
               (setf (ins-xargs ic) (list n)))))
   :emit (lambda (i e)
-          (ae-out e "~Cextr~C~a, ~a, ~a, #~d~%" #\Tab #\Tab (a64-rname (reg-id (ins-to i)) :l)
+          (ae-out e "~Cextr~C~a, ~a, ~a, #~d~%" (tab-char) (tab-char) (a64-rname (reg-id (ins-to i)) :l)
                   (a64-rname (reg-id (ins-arg1 i)) :l) (a64-rname (reg-id (ins-arg0 i)) :l)
                   (con-rawbits (first (ins-xargs i)))))
   :encode (lambda (e i)
@@ -94,7 +94,7 @@
 (define-arm64-op :popcnt
   :emit (lambda (i e)
           (a64-emitf "fmov d31, %L0" i e)
-          (ae-out e "~Ccnt~Cv31.8b, v31.8b~%~Caddv~Cb31, v31.8b~%" #\Tab #\Tab #\Tab #\Tab)
+          (ae-out e "~Ccnt~Cv31.8b, v31.8b~%~Caddv~Cb31, v31.8b~%" (tab-char) (tab-char) (tab-char) (tab-char))
           (a64-emitf "fmov %L=, d31" i e))
   :encode (lambda (e i)
             (aw e (logior #x9e670000 (ash (a64-hw (ins-arg0 i)) 5) 31))

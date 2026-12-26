@@ -145,7 +145,7 @@ Kd), accumulated into BASE-CELL (a 1-element vector).  0 (nil) otherwise."
 (defun a64-typclass (c ty gp0 fp0)
   "arm64/abi.c typclass: classify aggregate TY into C.  GP0/FP0 are the next
 gp/fp arg-register indices; C's reg ids are assigned from there.  Does NOT
-advance any shared counter — argsclass advances only when the aggregate fits
+advance any shared counter: argsclass advances only when the aggregate fits
 (mirroring the by-value pointer pass in C)."
   (let* ((sz (logand (+ (typ-size ty) 7) -8))
          (base (make-array 1 :initial-element :x)))

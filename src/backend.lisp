@@ -101,7 +101,7 @@ on a target with banks (target.lisp), by its mask."
   (if (and (cls-boxed-p k) (tg-banks)) 2 (cls-base k)))
 
 (defun cls-boxed-p (k)
-  "Not upstream (qbcl (ロ)): does class K hold what the collector may look at, a
+  "Not upstream (qbcl #41): does class K hold what the collector may look at, a
 Lisp object or a tagged immediate (gcroots.lisp)?"
   (or (eq k :o) (eq k :i)))
 

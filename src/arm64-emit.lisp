@@ -40,7 +40,7 @@
 ;;; arm64/emit.c omap: (op cls fmt).  cls is :ki (Kw/Kl), :ka (all), or a
 ;;; specific class; a Ki entry matches an integer instruction class.
 (defparameter *a64-omap*
-  '((:add :ki "add %=, %0, %1") (:add :ka "fadd %=, %0, %1")
+  `((:add :ki "add %=, %0, %1") (:add :ka "fadd %=, %0, %1")
     (:sub :ki "sub %=, %0, %1") (:sub :ka "fsub %=, %0, %1")
     (:neg :ki "neg %=, %0")     (:neg :ka "fneg %=, %0")
     (:and :ki "and %=, %0, %1") (:or :ki "orr %=, %0, %1")
@@ -50,11 +50,11 @@
     (:mul :ki "mul %=, %0, %1") (:mul :ka "fmul %=, %0, %1")
     (:div :ki "sdiv %=, %0, %1") (:div :ka "fdiv %=, %0, %1")
     (:udiv :ki "udiv %=, %0, %1")
-    (:rem :ki #.(format nil "sdiv %?, %0, %1~%~Cmsub~C%=, %?, %1, %0" #\Tab #\Tab))
-    (:urem :ki #.(format nil "udiv %?, %0, %1~%~Cmsub~C%=, %?, %1, %0" #\Tab #\Tab))
+    (:rem :ki ,(format nil "sdiv %?, %0, %1~%~Cmsub~C%=, %?, %1, %0" (tab-char) (tab-char)))
+    (:urem :ki ,(format nil "udiv %?, %0, %1~%~Cmsub~C%=, %?, %1, %0" (tab-char) (tab-char)))
     (:copy :ki "mov %=, %0") (:copy :ka "fmov %=, %0")
-    (:swap :ki #.(format nil "mov %?, %0~%~Cmov~C%0, %1~%~Cmov~C%1, %?" #\Tab #\Tab #\Tab #\Tab))
-    (:swap :ka #.(format nil "fmov %?, %0~%~Cfmov~C%0, %1~%~Cfmov~C%1, %?" #\Tab #\Tab #\Tab #\Tab))
+    (:swap :ki ,(format nil "mov %?, %0~%~Cmov~C%0, %1~%~Cmov~C%1, %?" (tab-char) (tab-char) (tab-char) (tab-char)))
+    (:swap :ka ,(format nil "fmov %?, %0~%~Cfmov~C%0, %1~%~Cfmov~C%1, %?" (tab-char) (tab-char) (tab-char) (tab-char)))
     (:storeb :w "strb %W0, %M1") (:storeh :w "strh %W0, %M1")
     (:storew :w "str %W0, %M1")  (:storel :w "str %L0, %M1")
     (:stores :w "str %S0, %M1")  (:stored :w "str %D0, %M1")
@@ -147,12 +147,12 @@ ordinary slots, sp; arm64-sbcl.lisp)."
 (defun a64-emitf (fmt i e)
   "arm64/emit.c emitf: interpret an omap format string for instruction I."
   (let ((s (ae-stream e)) (p 0) (n (length fmt)) (sp nil))
-    (write-char #\Tab s)
+    (write-char (tab-char) s)
     (loop while (< p n) do
       (let ((c (char fmt p)) (k (ins-cls i)))    ; k resets to i->cls per '%' group
         (incf p)
         (cond
-          ((char= c #\Tab) (write-char #\Tab s))         ; explicit tab from ~C
+          ((char= c (tab-char)) (write-char (tab-char) s))         ; explicit tab from ~C
           ((char= c #\%)
            ;; a '%' introduces a spec that may be prefixed by class modifiers
            ;; W/L/S/D (arm64/emit.c goto Switch), so loop until the real spec.
@@ -186,7 +186,7 @@ ordinary slots, sp; arm64-sbcl.lisp)."
                       (return))
                  (t (error "arm64 emit: bad spec %~a" d))))))
           ;; a space before the first operand column becomes a tab
-          ((and (char= c #\Space) (not sp)) (write-char #\Tab s) (setf sp t))
+          ((and (char= c #\Space) (not sp)) (write-char (tab-char) s) (setf sp t))
           (t (write-char c s)))))
     (write-char #\Newline s)))
 
@@ -237,7 +237,7 @@ ordinary slots, sp; arm64-sbcl.lisp)."
         (incf i)
         (cond
           ((char= ch #\~) (let ((d (char tmpl i))) (incf i)
-                            (ecase d (#\C (write-char #\Tab out)) (#\% (write-char #\Newline out)))))
+                            (ecase d (#\C (write-char (tab-char) out)) (#\% (write-char #\Newline out)))))
           ((char= ch #\R) (write-string rn out))
           ((char= ch #\S) (write-string pfx out) (write-string l out))
           ((char= ch #\O) (unless (zerop (con-off c)) (ae-out e "+~d" (con-off c))))
@@ -253,13 +253,13 @@ ordinary slots, sp; arm64-sbcl.lisp)."
     (let* ((w (kwide k)) (n (con-rawbits c)))
       (unless w (setf n (s32* n)))
       (if (or (= (logior n #xffff) -1) (arm64-logimm n k))
-          (ae-out e "~Cmov~C~a, #~d~%" #\Tab #\Tab rn n)
+          (ae-out e "~Cmov~C~a, #~d~%" (tab-char) (tab-char) rn n)
           (progn
-            (ae-out e "~Cmov~C~a, #~d~%" #\Tab #\Tab rn (logand n #xffff))
+            (ae-out e "~Cmov~C~a, #~d~%" (tab-char) (tab-char) rn (logand n #xffff))
             (let ((sh 16) (nn (ash n -16)))
               (loop while (/= nn 0) do
                 (when (or (and (not w) (= sh 32)) (= sh 64)) (return))
-                (ae-out e "~Cmovk~C~a, #0x~x, lsl #~d~%" #\Tab #\Tab rn (logand nn #xffff) sh)
+                (ae-out e "~Cmovk~C~a, #0x~x, lsl #~d~%" (tab-char) (tab-char) rn (logand nn #xffff) sh)
                 (setf nn (ash nn -16)) (incf sh 16))))))))
 
 ;;; ------------------------------------------------------------------ fixarg
@@ -282,7 +282,7 @@ register TID (or return t when TID<0 = 'no scratch available')."
     (multiple-value-bind (word name k) (sa-literal-load i)
       (declare (ignore word))
       (return-from a64-emitins
-        (ae-out e "~C~a~C~a, ~a~%" #\Tab name #\Tab (a64-rname (reg-id (ins-to i)) k) (sa-symbol (ins-arg0 i))))))
+        (ae-out e "~C~a~C~a, ~a~%" (tab-char) name (tab-char) (a64-rname (reg-id (ins-to i)) k) (sa-symbol (ins-arg0 i))))))
   (let ((op (ins-op i)) (s (ae-stream e)))
     (case op
       ((:nop :keepalive))
@@ -293,12 +293,12 @@ register TID (or return t when TID<0 = 'no scratch available')."
        (let ((rn (a64-rname (reg-id (ins-to i)) :l)) (sl (a64-slot (ins-arg0 i) e))
              (base (a64-rname (a64-slot-base (ins-arg0 i) e) :l)))
          (cond
-           ((<= sl 4095) (ae-out e "~Cadd~C~a, ~a, #~d~%" #\Tab #\Tab rn base sl))
+           ((<= sl 4095) (ae-out e "~Cadd~C~a, ~a, #~d~%" (tab-char) (tab-char) rn base sl))
            ((<= sl 65535)
-            (ae-out e "~Cmov~C~a, #~d~%~Cadd~C~a, ~a, ~a~%" #\Tab #\Tab rn sl #\Tab #\Tab rn base rn))
+            (ae-out e "~Cmov~C~a, #~d~%~Cadd~C~a, ~a, ~a~%" (tab-char) (tab-char) rn sl (tab-char) (tab-char) rn base rn))
            (t (ae-out e "~Cmov~C~a, #~d~%~Cmovk~C~a, #~d, lsl #16~%~Cadd~C~a, ~a, ~a~%"
-                      #\Tab #\Tab rn (logand sl #xffff) #\Tab #\Tab rn (ash sl -16)
-                      #\Tab #\Tab rn base rn)))))
+                      (tab-char) (tab-char) rn (logand sl #xffff) (tab-char) (tab-char) rn (ash sl -16)
+                      (tab-char) (tab-char) rn base rn)))))
       (:call
        (when (sa-call-p i)              ; not upstream: SBCL's Lisp call
          (return-from a64-emitins (sa-text (sa-call i) e)))
@@ -310,7 +310,7 @@ register TID (or return t when TID<0 = 'no scratch available')."
                (error "arm64 emit: invalid call argument"))
              (let* ((l (con-symname c))
                     (pfx (if (char= (char l 0) #\") "" (target-assym *target*))))
-               (ae-out e "~Cbl~C~a~a~%" #\Tab #\Tab pfx l)))))
+               (ae-out e "~Cbl~C~a~a~%" (tab-char) (tab-char) pfx l)))))
       (:salloc
        (a64-emitf "sub sp, sp, %0" i e)
        (when (ins-to i) (a64-emitf "mov %=, sp" i e)))
@@ -331,7 +331,7 @@ then look the op up in omap."
           ;; the address needs a scratch but only IP1 is free and it may hold the
           ;; value; bounce the value through V31, then re-fix with IP1.
           (when (and (reg-p (ins-arg0 i)) (= (reg-id (ins-arg0 i)) (a64-scratch)))
-            (ae-out e "~Cfmov~C~a31, ~a~%" #\Tab #\Tab
+            (ae-out e "~Cfmov~C~a31, ~a~%" (tab-char) (tab-char)
                     (if (eq (ins-cls i) :w) "s" "d") (a64-rname (a64-scratch) (if (eq (ins-cls i) :w) :w :l)))
             (setf (ins-arg0 i) (a64rg +a64-v31+)
                   (ins-op i) (aref #(:storew :storel :stores :stored) (cls-code (ins-cls i)))))
@@ -405,28 +405,28 @@ spill slots, and locals."
         (abi-unsupported
          (format nil "arm64_win frame of ~d bytes needs a __chkstk stack probe"
                  (+ frame 16)))))
-    (ae-out e "~Chint~C#34~%" #\Tab #\Tab)
+    (ae-out e "~Chint~C#34~%" (tab-char) (tab-char))
     ;; AAPCS64 varargs: push the whole register save area -- q7..q0, then the
     ;; x-register pairs -- so it sits between the incoming stack arguments and
     ;; the frame (arm64/emit.c `if (e->fn->vararg && !T.apple)`).  Memory
     ;; ascending: x0..x7 (64 bytes), q0..q7 (128 bytes).
     (when (and (fn-vararg fn) (eq (tg-vararg-abi) :regsave))
       (loop for n from 7 downto 0
-            do (ae-out e "~Cstr~Cq~d, [sp, -16]!~%" #\Tab #\Tab n))
+            do (ae-out e "~Cstr~Cq~d, [sp, -16]!~%" (tab-char) (tab-char) n))
       (loop for n from 7 downto 1 by 2
-            do (ae-out e "~Cstp~Cx~d, x~d, [sp, -16]!~%" #\Tab #\Tab (1- n) n)))
+            do (ae-out e "~Cstp~Cx~d, x~d, [sp, -16]!~%" (tab-char) (tab-char) (1- n) n)))
     (cond
       ((<= (+ frame 16) 512)
-       (ae-out e "~Cstp~Cx29, x30, [sp, -~d]!~%" #\Tab #\Tab (+ frame 16)))
+       (ae-out e "~Cstp~Cx29, x30, [sp, -~d]!~%" (tab-char) (tab-char) (+ frame 16)))
       ((<= frame 4095)
-       (ae-out e "~Csub~Csp, sp, #~d~%~Cstp~Cx29, x30, [sp, -16]!~%" #\Tab #\Tab frame #\Tab #\Tab))
+       (ae-out e "~Csub~Csp, sp, #~d~%~Cstp~Cx29, x30, [sp, -16]!~%" (tab-char) (tab-char) frame (tab-char) (tab-char)))
       ((<= frame 65535)
        (ae-out e "~Cmov~Cx16, #~d~%~Csub~Csp, sp, x16~%~Cstp~Cx29, x30, [sp, -16]!~%"
-               #\Tab #\Tab frame #\Tab #\Tab #\Tab #\Tab))
+               (tab-char) (tab-char) frame (tab-char) (tab-char) (tab-char) (tab-char)))
       (t (ae-out e "~Cmov~Cx16, #~d~%~Cmovk~Cx16, #~d, lsl #16~%~Csub~Csp, sp, x16~%~Cstp~Cx29, x30, [sp, -16]!~%"
-                 #\Tab #\Tab (logand frame #xffff) #\Tab #\Tab (ash frame -16)
-                 #\Tab #\Tab #\Tab #\Tab)))
-    (ae-out e "~Cmov~Cx29, sp~%" #\Tab #\Tab)
+                 (tab-char) (tab-char) (logand frame #xffff) (tab-char) (tab-char) (ash frame -16)
+                 (tab-char) (tab-char) (tab-char) (tab-char))))
+    (ae-out e "~Cmov~Cx29, sp~%" (tab-char) (tab-char))
     ;; Windows varargs: spill x0-x7 into that area, immediately below the
     ;; incoming stack arguments, so va_list walks one contiguous array of
     ;; 8-byte slots across the register half and the stack half.  x0-x7 are
@@ -436,7 +436,7 @@ spill slots, and locals."
         (unless (<= (+ base 56) 32760)             ; stp imm7 is scaled by 8
           (abi-unsupported "arm64_win vararg save area beyond stp range"))
         (loop for n from 0 below 8 by 2
-              do (ae-out e "~Cstp~Cx~d, x~d, [x29, ~d]~%" #\Tab #\Tab
+              do (ae-out e "~Cstp~Cx~d, x~d, [x29, ~d]~%" (tab-char) (tab-char)
                          n (1+ n) (+ base (* 8 n))))))
     ;; save callee-clobbered registers into the top of the frame
     (let ((sc (floor (- (ae-frame e) (ae-padding e)) 4)))
@@ -456,27 +456,27 @@ spill slots, and locals."
                (a64-emitins (make-ins
                               :op :load :cls (if (>= rc +a64-v0+) :d :l)
                               :to (a64rg rc) :arg0 (make-slot-ref sc) :arg1 nil) e)))
-    (when (fn-dynalloc fn) (ae-out e "~Cmov sp, x29~%" #\Tab))
+    (when (fn-dynalloc fn) (ae-out e "~Cmov sp, x29~%" (tab-char)))
     (let ((o (+ (ae-frame e) 16)))
       (when (fn-vararg fn) (incf o (tg-vararg-save)))
       (cond
-        ((<= o 504) (ae-out e "~Cldp~Cx29, x30, [sp], ~d~%" #\Tab #\Tab o))
+        ((<= o 504) (ae-out e "~Cldp~Cx29, x30, [sp], ~d~%" (tab-char) (tab-char) o))
         ((<= (- o 16) 4095)
-         (ae-out e "~Cldp~Cx29, x30, [sp], 16~%~Cadd~Csp, sp, #~d~%" #\Tab #\Tab #\Tab #\Tab (- o 16)))
+         (ae-out e "~Cldp~Cx29, x30, [sp], 16~%~Cadd~Csp, sp, #~d~%" (tab-char) (tab-char) (tab-char) (tab-char) (- o 16)))
         ((<= (- o 16) 65535)
          (ae-out e "~Cldp~Cx29, x30, [sp], 16~%~Cmov~Cx16, #~d~%~Cadd~Csp, sp, x16~%"
-                 #\Tab #\Tab #\Tab #\Tab (- o 16) #\Tab #\Tab))
+                 (tab-char) (tab-char) (tab-char) (tab-char) (- o 16) (tab-char) (tab-char)))
         (t (ae-out e "~Cldp~Cx29, x30, [sp], 16~%~Cmov~Cx16, #~d~%~Cmovk~Cx16, #~d, lsl #16~%~Cadd~Csp, sp, x16~%"
-                   #\Tab #\Tab #\Tab #\Tab (logand (- o 16) #xffff) #\Tab #\Tab (ash (- o 16) -16)
-                   #\Tab #\Tab))))
-    (ae-out e "~Cret~%" #\Tab)))
+                   (tab-char) (tab-char) (tab-char) (tab-char) (logand (- o 16) #xffff) (tab-char) (tab-char) (ash (- o 16) -16)
+                   (tab-char) (tab-char)))))
+    (ae-out e "~Cret~%" (tab-char))))
 
 (defun a64-block-label (e id) (format nil "~a~d" (tg-asloc) id))
 
 (defun a64-emit-jmp (b e lbl)
   "Emit B's terminator; return the next-block lbl flag (arm64/emit.c switch)."
   (case (blk-jmp-type b)
-    (:hlt (ae-out e "~Cbrk~C#1000~%" #\Tab #\Tab) t)
+    (:hlt (ae-out e "~Cbrk~C#1000~%" (tab-char) (tab-char)) t)
     (:ret0 (if (lisp-fn-p (ae-fn e))    ; not upstream (arm64-sbcl.lisp)
                (sa-text (sa-epilogue b (ae-fn e)) e)
                (a64-emit-epilogue e))
@@ -484,7 +484,7 @@ spill slots, and locals."
     (:nlxret (sa-text (sa-nlxret) e) t) ; not upstream, as :nlx and :argcheck
     ((:jmp :nlx :argcheck)              ; :nlx, :argcheck: s2 is reached otherwise
           (cond ((not (eq (blk-s1 b) (blk-link b)))
-                 (ae-out e "~Cb~C~a~%" #\Tab #\Tab
+                 (ae-out e "~Cb~C~a~%" (tab-char) (tab-char)
                          (a64-block-label e (+ *a64-id0* (blk-id (blk-s1 b))))) t)
                 (t nil)))
     (t (let ((cc (a64-jmp-code (blk-jmp-type b))) (n 1))
@@ -492,10 +492,10 @@ spill slots, and locals."
          (if (eq (blk-link b) (blk-s2 b))
              (progn (rotatef (blk-s1 b) (blk-s2 b)) (setf n 0))
              (setf n 1))
-         (ae-out e "~Cb~a~C~a~%" #\Tab (aref (aref *a64-jf-cc* cc) n) #\Tab
+         (ae-out e "~Cb~a~C~a~%" (tab-char) (aref (aref *a64-jf-cc* cc) n) (tab-char)
                  (a64-block-label e (+ *a64-id0* (blk-id (blk-s2 b)))))
          (cond ((not (eq (blk-s1 b) (blk-link b)))
-                (ae-out e "~Cb~C~a~%" #\Tab #\Tab
+                (ae-out e "~Cb~C~a~%" (tab-char) (tab-char)
                         (a64-block-label e (+ *a64-id0* (blk-id (blk-s1 b))))) t)
                (t nil))))))
 
@@ -573,7 +573,7 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
        ;; points at (arm64/emit.c emitlnk apple TLS).
        (format s ".section __DATA,__thread_vars,thread_local_variables~%")
        (format s "~a~a:~%~C.quad __tlv_bootstrap~%~C.quad 0~%~C.quad ~a~a$tlv$init~%~%"
-               pfx name #\Tab #\Tab #\Tab pfx name)
+               pfx name (tab-char) (tab-char) (tab-char) pfx name)
        (format s ".section __DATA,__thread_data,thread_local_regular~%")
        (format s ".balign ~d~%~a~a$tlv$init:~%" (dat-align d) pfx name))
       ((dat-thread d)
@@ -593,12 +593,12 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
                 (let ((decl (ecase size (1 ".byte") (2 ".short") (4 ".int") (8 ".quad")))
                       (v (if (= size 8) (norm-i64 value)
                              (logand value (1- (ash 1 (* 8 size)))))))
-                  (format s "~C~a ~d~%" #\Tab decl v))))
-        (:str (format s "~C.ascii ~a~%" #\Tab (second it)))
+                  (format s "~C~a ~d~%" (tab-char) decl v))))
+        (:str (format s "~C.ascii ~a~%" (tab-char) (second it)))
         (:ref (destructuring-bind (size name off) (rest it)
-                (format s "~C~a ~a~a~@[~a~]~%" #\Tab (if (= size 8) ".quad" ".int")
+                (format s "~C~a ~a~a~@[~a~]~%" (tab-char) (if (= size 8) ".quad" ".int")
                         pfx name (unless (zerop off) (format nil "~@d" off)))))
-        (:zero (format s "~C.zero ~d~%" #\Tab (second it)))))
+        (:zero (format s "~C.zero ~d~%" (tab-char) (second it)))))
     (format s "~%")))
 
 (defun a64-be-emit-module (module &optional (*target* *arm64-apple-target*))
@@ -641,7 +641,7 @@ platform toolchain uses, so duplicates across objects fold together."
   (dolist (s (sort (copy-list *a64-refptrs*) #'string<))
     (format stream ".section~C.rdata$.refptr.~a,\"dr\",discard,.refptr.~a~%~
                     .p2align~C3, 0x0~%.globl~C.refptr.~a~%.refptr.~a:~%~C.xword~C~a~%"
-            #\Tab s s #\Tab #\Tab s s #\Tab #\Tab s)))
+            (tab-char) s s (tab-char) (tab-char) s s (tab-char) (tab-char) s)))
 
 (defun a64-emit-fin (stream)
   "arm64/emit.c macho_emitfin -> emitfin: the fp-constant pool, grouped by size
@@ -657,9 +657,9 @@ then any COFF .refptr indirections."
             (format stream ".section ~a~%.p2align ~d~%~afp~d:"
                     (aref (tg-litsec) (- lg 2)) lg (tg-asloc) i)
             (ecase lg
-              (4 (format stream "~%~C.quad ~d~%~C.quad 0~%~%" #\Tab (car b) #\Tab))
-              (3 (format stream "~%~C.quad ~d~%~%" #\Tab (car b)))
-              (2 (format stream "~%~C.int ~d~%~%" #\Tab (s32* (car b))))))))))
+              (4 (format stream "~%~C.quad ~d~%~C.quad 0~%~%" (tab-char) (car b) (tab-char)))
+              (3 (format stream "~%~C.quad ~d~%~%" (tab-char) (car b)))
+              (2 (format stream "~%~C.int ~d~%~%" (tab-char) (s32* (car b))))))))))
   ;; elf_emitfin's trailer; macho_emitfin and pe_emitfin have none.
   (when (eq (tg-objfmt) :elf)
     (format stream ".section .note.GNU-stack,\"\",@progbits~%")))
