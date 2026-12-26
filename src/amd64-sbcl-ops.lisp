@@ -32,6 +32,10 @@
   :emit "movq %%r12, %="
   :encode (lambda (e i) (enc-from-glob e (ins-to i) +r12+)))
 
+;;; isel reads the registers themselves where it can (amd64-isel.lisp)
+(setf *global-reg-ops* (list* (cons :rthread +r13+) (cons :rnil +r12+)
+                              (remove-if (lambda (e) (member (car e) '(:rthread :rnil))) *global-reg-ops*)))
+
 ;;; `setthread %t` / `setnil %n` write R13 / R12.  For entering Lisp from C
 ;;; (call_into_lisp): a SysV function reads the caller's values with
 ;;; thread/nil, sets Lisp's, and puts the caller's back before it returns.

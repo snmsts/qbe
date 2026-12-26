@@ -142,6 +142,12 @@ seladdr builds."
   (let ((s (rslot r)))
     (cond
       ((null r) r)
+      ;; not upstream (qbcl #41): a global register's value compared or
+      ;; stored (*GLOBAL-REG-TMPS*); RBP is left to its own temp
+      ((and (or (member op '(:xcmp :xtest)) (and (eq op :storel) (eql argn 0)))
+            (global-reg-of r) (/= (reg-id (global-reg-of r)) +rbp+))
+       (chuse r -1)
+       (global-reg-of r))
       ;; [abs] not upstream (qbcl fasl step 3): an `abs` constant is a 32-bit
       ;; integer fixed at load time, never an address, so [E]/[F] must not
       ;; touch it.  It stays an operand where the encoder writes a 4-byte
@@ -280,9 +286,18 @@ the instruction that can trap (not upstream, qbcl #31)."
 
 (defvar *num* nil "Current block's Num array (temp id -> num).")
 
-(defvar *getfp-tmps* nil
-  "Temp ids defined by `getfp` (RBP) in the function isel is selecting, or NIL.
-Not upstream (qbcl #11): amatch makes such a base RBP itself.")
+(defvar *global-reg-tmps* nil
+  "Temp id -> register id, for the temps that a declared op in
+*GLOBAL-REG-OPS* defines in the function isel is selecting, or NIL.  Not
+upstream (qbcl #11, #41): such a temp only holds the value of a register no
+pass allocates, so as an address's base (AMATCH), a compare's operand or a
+stored value (FIXARG) it is the register itself.  As a temp of its own it
+was spilled over every call and loaded again at every use.")
+
+(defun global-reg-of (r)
+  "The register whose value the temp R only holds (*GLOBAL-REG-TMPS*), or NIL."
+  (and (tmp-p r) *global-reg-tmps*
+       (let ((id (gethash (tmp-id r) *global-reg-tmps*))) (and id (rg id)))))
 
 (defconstant +addr-int-min+ -1000000000
   "Sentinel for refn's INT_MIN (regs/other): never a valid match index.")
@@ -468,9 +483,9 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
         (when (and (tmp-p b) (/= (tmp-slot b) -1))
           (setf (mem-base a) (make-slot-ref (tmp-slot b))))
         ;; not upstream (qbcl #11): a base that is `getfp`'s result is RBP
-        ;; itself, so [RBP+off] without the copy (the getfp then unused)
-        (when (and (tmp-p b) *getfp-tmps* (gethash (tmp-id b) *getfp-tmps*))
-          (setf (mem-base a) (rg +rbp+))))
+        ;; itself, so [RBP+off] without the copy (the getfp then unused);
+        ;; `thread`'s and `nil`'s likewise (qbcl #41)
+        (let ((g (global-reg-of b))) (when g (setf (mem-base a) g))))
       t)))
 
 (defun seladdr (r fn)
@@ -780,6 +795,10 @@ Not upstream (qbcl #11): amatch makes such a base RBP itself.")
   (let ((op (ins-op i)) (k (ins-cls i)))
     (cond
       ((eq op :nop))
+      ;; not upstream (qbcl #41): what a global register holds needs nothing
+      ;; to keep it alive (gcroots.lisp marks `nil`'s uses as a base)
+      ((and (eq op :keepalive) (global-reg-of (ins-arg0 i)))
+       (chuse (ins-arg0 i) -1))
       ;; not upstream (qbcl #41, worklog 284): `add rsp, c` (a Lisp call's
       ;; new frame pointer, amd64-sbcl.lisp) is one `lea c(%rsp)`, not a copy
       ;; of rsp and an add
@@ -987,6 +1006,24 @@ would live across it)."
                  (not (eq (flagi ins) (car cell))))
         (let ((c (car cell)))
           (setf (blk-ins b) (nconc (remove c ins :test #'eq :count 1) (list c))))))))
+
+(defun sink-sel-compares (b)
+  "SINK-JNZ-COMPARE for the block's `sel0`s: the integer compare whose result a
+sel0 alone reads goes right before it, past what if-conversion left between
+them (cmp; load; add ...; sel0), so the cmovs read its flags."
+  (when (string= (target-name *target*) "amd64_sbcl")
+    (dolist (s (remove :sel0 (blk-ins b) :key #'ins-op :test-not #'eq))
+      (let* ((ins (blk-ins b)) (r (ins-arg0 s))
+             (cell (and (tmp-p r) (= 1 (tmp-nuse r)) (member r ins :key #'ins-to :test #'eq)))
+             (c (car cell)) (between (and cell (ldiff (cdr cell) (member s cell :test #'eq)))))
+        (when (and between (iscmp (ins-op c)) (null (ins-ctx c))
+                   (= 0 (cls-base (nth-value 1 (iscmp (ins-op c)))))
+                   (notany (lambda (i) (eq (ins-op i) :call)) between)
+                   (some (lambda (i) (op-zflag (ins-op i))) between))
+          (setf (blk-ins b)
+                (loop for i in ins
+                      when (eq i s) collect c
+                      unless (eq i c) collect i)))))))
 
 (defun seljmp (b fn)
   (when (eq (blk-jmp-type b) :jnz)
@@ -1221,14 +1258,25 @@ would live across it)."
               (setf (ins-op i) :nop (ins-to i) nil
                     (ins-arg0 i) nil (ins-arg1 i) nil))))))))
 
-(defun getfp-tmps (fn)
-  "A table of the temp ids FN's `getfp`s define (each once: SSA), or NIL."
-  (let ((h nil))
-    (dolist (b (fn-blocks fn) h)
+(defparameter *global-reg-ops* (list (cons :rgetfp +rbp+))
+  "Declared op -> the global register it reads; amd64-sbcl-ops.lisp adds
+`thread` and `nil`.")
+
+(defun global-reg-tmps (fn)
+  "*GLOBAL-REG-TMPS* for FN (each temp is defined once: SSA), or NIL.  A
+function that writes one of the registers (`setthread`, `setnil`) keeps the
+temps: a read before the write is not the register after it."
+  (let ((h nil) (writes nil))
+    (dolist (b (fn-blocks fn))
       (dolist (i (blk-ins b))
-        (when (and (eq (ins-op i) :rgetfp) (tmp-p (ins-to i)))
-          (unless h (setf h (make-hash-table)))
-          (setf (gethash (tmp-id (ins-to i)) h) t))))))
+        (when (member (ins-op i) '(:rsetthread :rsetnil)) (setf writes t))
+        (let ((e (assoc (ins-op i) *global-reg-ops*)))
+          (when (and e (tmp-p (ins-to i)))
+            (unless h (setf h (make-hash-table)))
+            (setf (gethash (tmp-id (ins-to i)) h) (cdr e))))))
+    (when (and h writes)
+      (maphash (lambda (k v) (unless (= v +rbp+) (remhash k h))) h))
+    h))
 
 (defun amd64-isel (fn)
   "amd64 instruction selection (M3/B3 + slice d: addressing modes / fast locals)."
@@ -1244,7 +1292,7 @@ would live across it)."
     (setf (fn-dynalloc fn) t))
   (assign-fast-locals fn)
   (let ((ntmp (fn-ntmp fn))
-        (*getfp-tmps* (getfp-tmps fn)))
+        (*global-reg-tmps* (global-reg-tmps fn)))
     (dolist (b (fn-blocks fn))
       (let ((*emitted* nil)
             (*num* (make-array ntmp :initial-element *num-none*)))
@@ -1253,6 +1301,7 @@ would live across it)."
           (dolist (p (blk-phis s))
             (let ((pair (assoc b (phi-args p) :test #'eq)))
               (when pair (setf (cdr pair) (fixarg (cdr pair) :copy (phi-cls p) fn))))))
+        (sink-sel-compares b)
         (anumber *num* b)
         (seljmp b fn)
         (let* ((vec (coerce (blk-ins b) 'vector)) (k (1- (length vec))))
