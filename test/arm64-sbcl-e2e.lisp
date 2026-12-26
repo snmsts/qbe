@@ -615,6 +615,33 @@ export lisp function o $lits() {
 section \".text\" data $cfuncs = align 8 { l $cf10, l $cfd, l $cfs }
 section \".text\" data $ccell = align 8 { l $cf10 }
 type :pair = { l, l }
+type :fl4 = { s, s, s, s }
+section \".text\" data $cbell = align 8 { l $cbig }
+section \".text\" data $csell = align 8 { l $cstk }
+section \".text\" data $cf4ll = align 8 { l $cfl4 }
+# a large structure's place in x8; arguments that go to the stack though registers are left; four floats back
+export lisp function o $ccstr(o %a) {
+@s
+  %w =l objbits %a
+  %b =l alloc8 24
+  call $cbell(env %b, l %w)
+  %b16 =l add %b, 16
+  %x =l load %b
+  %y =l load %b16
+  %r =l call $csell(l 1, d d_2, ..., l %w, l 4, l 5)
+  %f =:fl4 call $cf4ll(l %w)
+  %f8 =l add %f, 8
+  %f12 =l add %f, 12
+  %u =s loads %f8
+  %v =s loads %f12
+  %uv =s sub %v, %u
+  %i =l stosi %uv
+  %s1 =l add %x, %y
+  %s2 =l add %s1, %r
+  %s3 =l add %s2, %i
+  %z =o mkobj %s3
+  ret %z
+}
 export lisp function o $ccall(o %a, o %b) {
 @s
   %w =l objbits %a
@@ -1006,7 +1033,7 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], fa1[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], fxmcall[], fxmtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ccall[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], fa1[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], fxmcall[], fxmtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ccall[], ccstr[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
 extern u nilobj[]; u ccalls;
@@ -1018,6 +1045,10 @@ static void incall(void) { ccalls++; u csp = thr[34], cfp = thr[33]; checks++;
 u cf10(u a, int b, u c, u d, u e, u f, u g, u h, u i, int j) { incall(); return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j; }
 double cfd(double x, u n, double y) { incall(); return x * n + 2 * y; }
 struct pair { u a, b; };
+struct big { u a, b, c; }; struct fl4 { float a, b, c, d; };
+struct big cbig(u n) { incall(); struct big r = {n, 1, 100 * n}; return r; }
+u cstk(u a, double d, u x2, u x3, u x4, u x5, u x6, u x7, u x8, u s0, u s1, u s2) { incall(); return 1000 * (a + d) + 10000 * s0 + 100000 * s1 + 1000000 * s2; }
+struct fl4 cfl4(u n) { incall(); struct fl4 r = {1, 2, n, 3 * n}; return r; }
 struct pair cfs(struct pair p, u n) { incall(); struct pair r = {p.a + n, p.b + 1}; return r; }
 u *ccthread = thr;
 static u run(const char *n, void *f, u e, u nargs, u a, u b, u c, u d, u x) {
@@ -1067,7 +1098,7 @@ int main(void) {
       run(\"tcv\", tcv, 0, 2, F, S, 0, 0, 0); CHECK(\"tcv\", o[0], w); }
     fobj[1] = 4242; }
   run(\"ccall\", ccall, 0, 2, 20, 6, 0, 0, 0); CHECK(\"ccall\", o[0], (20 + 4 + 9 + 16 + 25 + 36 + 49 + 64 + 81 + 100) + 401 + 20 + 20 + 6 + 40000 + 600000);
-  CHECK(\"ccall\", ccalls, 4); CHECK(\"ccall\", thr[34], 0); CHECK(\"ccall\", *(u*)thr[33] - (u)stack < 4096, 1);
+  CHECK(\"ccall\", ccalls, 4); run(\"ccstr\", ccstr, 0, 1, 20, 0, 0, 0, 0); CHECK(\"ccstr\", o[0], 20 + 2000 + 3000 + 200000 + 400000 + 5000000 + 40); CHECK(\"ccall\", thr[34], 0); CHECK(\"ccall\", *(u*)thr[33] - (u)stack < 4096, 1);
   run(\"catch\", catch, 0, 1, 20, 0, 0, 0, 0); CHECK(\"catch\", o[0], 22 + 20 + 2000 + 20);
   run(\"protect\", protect, 0, 1, 20, 0, 0, 0, 0); CHECK(\"protect\", o[0], 66);
   { void *f[] = {more0, more1, more3, more5}; int fixed[] = {0, 1, 3, 5};

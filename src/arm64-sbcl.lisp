@@ -524,7 +524,10 @@ stored, x25 = %nf; without, the call instruction does it all at csp."
 (defun sa-sel-c-call (fn args call il)
   "A call of the C convention: AAPCS64 as arm64-abi lowers it, then its mask
 turned into this file's.  Its stack arguments go to the bottom of the frame
-(fn-outarea), so sp stays.  The callee: `$cell`, whose word is the function's
+(fn-outarea), so sp stays; those written after `...` all go there, a word each
+(on Linux a variadic argument is any other: the marker is free for that, and the
+caller knows where AAPCS64 puts a structure's words).  `env`: x8, where the
+callee writes a large structure.  The callee: `$cell`, whose word is the function's
 address (SBCL's linkage entry), or a word."
   (dolist (i args)
     (when (and (tmp-p (ins-arg0 i)) (eq (tmp-cls (ins-arg0 i)) :o)) (sa-unsupported "an object as a C call's argument")))
@@ -1095,6 +1098,7 @@ result and first operand of the instruction."
           (target-abi1 tg) #'arm64-sbcl-abi
           (target-arg-holds tg) #'sa-arg-passing-location
           (target-retregs tg) #'sa-retregs (target-argregs tg) #'sa-argregs
+          (target-vararg-abi tg) :stack ; a C call's arguments after `...` (sa-sel-c-call)
           (target-lisp-conv tg) t (target-arg-check tg) t (target-segment-gaps tg) t
           (target-banks tg) (vector (logandc2 gp *sa-boxed*) fp *sa-boxed*)
           (target-raw-scratch tg) +sa-tmp+ (target-boxed-scratch tg) +sa-r7+

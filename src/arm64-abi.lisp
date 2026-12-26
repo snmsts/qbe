@@ -302,7 +302,8 @@ its named parameters on the normal AAPCS64 path, so it never passes it."
                (t (setf ngp 0
                         (a64class-class c) (logior (a64class-class c) +a64-cstk+)))))
             ((:arge :pare)
-             (setf (aref (a64class-reg c) 0) +a64-r9+ (aref (a64class-cls c) 0) :l
+             ;; not upstream: x8 on arm64_sbcl (sa-sel-c-call)
+             (setf (aref (a64class-reg c) 0) (if (lisp-target-p) +a64-r8+ +a64-r9+) (aref (a64class-cls c) 0) :l
                    envc 1 env (if (eq op :pare) (ins-to i) (ins-arg0 i))))
             ;; arm64/abi.c Oargv: `va = T.apple != 0`.  Only Apple (and the
             ;; Windows imaginary stack, via FORCE-VA) treats post-`...`
@@ -312,7 +313,7 @@ its named parameters on the normal AAPCS64 path, so it never passes it."
             (t (abi-unsupported (format nil "arm64 arg op ~a" op)))))))
     ;; NB: QBE recomputes gp/fp deltas from pointer arithmetic; ngp/nfp above only
     ;; track *remaining* capacity, so cty uses the consumed counts (aref gp/fp 0).
-    (values (logior (ash envc 14) (ash (aref gp 0) 5) (ash (aref fp 0) 9))
+    (values (logior (ash envc (if (lisp-target-p) 13 14)) (ash (aref gp 0) 5) (ash (aref fp 0) 9))
             cs env va)))
 
 ;;; RCall mask decoders (arm64/abi.c retregs/argregs); (values reg-ids ngp nfp).
@@ -408,7 +409,7 @@ are pushed onto ILP (a list cell in a 1-vector), hoisted into the start block."
                 (progn (emit :copy (ins-cls call) (ins-to call) (a64rg +a64-v0+) nil)
                        (setf cty (logior cty (ash 1 2))))))
         (emit :call :w nil (ins-arg0 call) (make-call-ref cty))
-        (when (logtest cty (ash 1 13))           ; struct return argument in R8
+        (when (and (ins-arg1 call) (logtest cty (ash 1 13)))   ; struct return argument in R8
           (emit :copy :l (a64rg +a64-r8+) (ins-to call) nil))
         ;; register args: copy each into its parameter register
         (dotimes (idx (length argl))
