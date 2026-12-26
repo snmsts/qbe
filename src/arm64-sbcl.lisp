@@ -38,8 +38,10 @@
 ;;;;
 ;;;; This slice: fixed arguments, up to 4 return values, tail calls, receiving
 ;;;; an unknown number of values and passing them on (`call lisp pushed`),
-;;;; the argument-count check, `&more` and non-local exits.  The rest is refused.  Values on the control stack go up, value i at start + 8i
-;;;; (amd64_sbcl's go down), and `getsp` / `setsp` are csp.
+;;;; the argument-count check, `&more`, non-local exits, and fixed-args / unboxed
+;;;; calls, functions and returns.  The rest is refused.  Values on the control
+;;;; stack go up, value i at start + 8i (amd64_sbcl's go down), and `getsp` /
+;;;; `setsp` are csp.
 
 (in-package #:qbe)
 
@@ -82,6 +84,10 @@
 ;;;   bit 11     (call) the arguments are the words from x25 up to csp
 ;;;   bit 14     (call) the pseudo-call that opens a jump-in entry (as amd64_sbcl)
 ;;;   bit 12     (call, tail) x22 is an argument (env)
+;;;   bits 4-6 = 7  (fixed-args call, tail; unboxed return) no count; the
+;;;              registers are named: x0-x22 in bits 16-38, v0-v15 in 40-55
+;;;   bit 15     (call, return) unboxed: SBCL's KNOWN-RETURN.  A call reads bits
+;;;              0-2 object, 56-58 raw and 59-61 float result registers after it
 (defun sa-mask (&key (nvals 1) count (nreg 0) frame tail via-env mv pushed env)
   (logior (ash 1 +lisp-call-bit+) nvals (if count 8 0) (ash nreg 4) (if frame (ash 1 7) 0)
           (if tail (ash 1 8) 0) (if via-env (ash 1 9) 0) (if mv (ash 1 10) 0) (if pushed (ash 1 11) 0)
@@ -95,14 +101,55 @@
 (defun sa-mv-p (mask) (logbitp 10 mask))
 (defun sa-pushed-p (mask) (logbitp 11 mask))
 (defun sa-env-p (mask) (logbitp 12 mask))
+(defun sa-named-p (mask) (= 7 (sa-nreg mask)))
+(defun sa-unboxed-p (mask) (logbitp 15 mask))
+(defconstant +sa-unboxed+ (ash 1 15))
+(defun sa-name-regs (regs)
+  "The mask bits that name REGS (bits 4-6 too)."
+  (reduce (lambda (m r) (logior m (ash 1 (if (>= r +a64-v0+) (+ 40 (- r +a64-v0+)) (+ 15 r)))))
+          regs :initial-value (ash 7 4)))
+(defun sa-named-regs (mask)
+  "(values REGS how-many-general how-many-float), the registers MASK names."
+  (let ((g (loop for r from (sx 0) to (sx 22) when (logbitp (+ 15 r) mask) collect r))
+        (f (loop for k below 16 when (logbitp (+ 40 k) mask) collect (+ +a64-v0+ k))))
+    (values (append g f) (length g) (length f))))
+
+;;; Where a fixed-args call's arguments and an unboxed call's results are:
+;;; FIXED-CALL-ARG-LOCATION (generic/utils.lisp), counted by kind: objects in
+;;; r0.. (*descriptor-args*), raw words in nl0..nl8, floats in v0...  r7 is
+;;; the 8th object register, and this back end's scratch: refused, with those
+;;; past it (no function of SBCL's has so many).
+(defun sa-fixed-reg (cls n)
+  (flet ((need (max what) (unless (< -1 n max) (sa-unsupported (format nil "fixed-call ~a ~d" what n)))))
+    (ecase cls
+      (:o (need 7 "object") (sx (+ 10 n)))
+      (:l (need 9 "word") (sx n))
+      ((:s :d) (need 16 "float") (+ +a64-v0+ n)))))
+(defun sa-fixed-regs (classes)
+  (let ((ng 0) (nl 0) (nf 0))
+    (loop for c in classes
+          collect (sa-fixed-reg c (case c (:o (1- (incf ng))) (:l (1- (incf nl))) (t (1- (incf nf))))))))
 
 (defun sa-need-lisp (mask)
   (unless (lisp-mask-p mask) (sa-unsupported "a call or return of the C convention")))
+
+(defun sa-unboxed-results (mask)
+  "(values objects words floats): how many result registers of each kind an
+unboxed call's MASK reads.  At least one; an unboxed return's mask has none."
+  (values (sa-nvals mask) (ldb (byte 3 56) mask) (ldb (byte 3 59) mask)))
+(defun sa-unboxed-return-p (mask)
+  (and (sa-unboxed-p mask) (equal '(0 0 0) (multiple-value-list (sa-unboxed-results mask)))))
 
 (defun sa-retregs (mask)
   (sa-need-lisp mask)
   (cond
     ((sa-tail-p mask) (sa-argregs mask))
+    ((sa-unboxed-return-p mask) (sa-named-regs mask))
+    ((sa-unboxed-p mask)
+     (multiple-value-bind (no nl nf) (sa-unboxed-results mask)
+       (values (append (loop for k below no collect (sa-fixed-reg :o k)) (loop for k below nl collect (sa-fixed-reg :l k))
+                       (loop for k below nf collect (sa-fixed-reg :d k)))
+               (+ no nl) nf)))
     ((lisp-mask-nlx-p mask) (values (copy-list *sa-nlx-entry-regs*) (length *sa-nlx-entry-regs*) 0))
     (t (let ((regs (loop for j below (sa-nvals mask) collect (aref *sa-arg-regs* j))))
         (when (or (sa-count-p mask) (sa-mv-p mask)) (push +sa-nargs+ regs))
@@ -119,11 +166,15 @@
 (defun sa-argregs (mask)
   (sa-need-lisp mask)
   (when (lisp-mask-nlx-p mask) (return-from sa-argregs (values nil 0 0)))
-  (let ((regs (if (sa-pushed-p mask) '() (list +sa-nargs+))))
-    (dotimes (j (sa-nreg mask)) (push (aref *sa-arg-regs* j) regs))
+  (multiple-value-bind (regs nf)
+      (if (sa-named-p mask)
+          (multiple-value-bind (regs ng nf) (sa-named-regs mask) (declare (ignore ng)) (values regs nf))
+          (values (append (unless (or (sa-pushed-p mask) (sa-unboxed-p mask)) (list +sa-nargs+))
+                          (loop for j below (sa-nreg mask) collect (aref *sa-arg-regs* j)))
+                  0))
     (when (sa-env-p mask) (push +sa-lexenv+ regs))
     (when (or (sa-frame-p mask) (sa-pushed-p mask)) (push +sa-ocfp+ regs))
-    (values regs (length regs) 0)))
+    (values regs (- (length regs) nf) nf)))
 
 (defun sa-unsupported (what) (error "qbe arm64_sbcl: unsupported ~a" what))
 
@@ -141,7 +192,19 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
   "Incoming stack argument 4+J: word 4+J of the control frame."
   (make-slot-ref (- (+ 4 (* 2 j)))))
 
+(defun sa-sel-par-fixed (fn pars argcs mores)
+  "The parameters of a `lisp fixed function`: by kind (sa-fixed-reg), no count."
+  (when (or argcs mores) (sa-unsupported "lispargc / moreargs in a lisp fixed function"))
+  (dolist (i pars)
+    (unless (and (eq (ins-op i) :par) (member (ins-cls i) '(:o :l :d :s)))
+      (sa-unsupported (format nil "lisp fixed function parameter ~a ~a" (ins-op i) (ins-cls i)))))
+  (let ((regs (sa-fixed-regs (mapcar #'ins-cls pars))))
+    (loop for i in pars for r in regs do (emit :copy (ins-cls i) (ins-to i) (a64rg r) nil))
+    (setf (fn-lispstk fn) 0 (fn-lispmore fn) nil (fn-lispfixed fn) (coerce regs 'vector)
+          (fn-reg fn) (reduce (lambda (m r) (logior m (ash 1 r))) regs :initial-value 0))))
+
 (defun sa-sel-par (fn pars argcs mores)
+  (when (fn-lispfixed fn) (return-from sa-sel-par (sa-sel-par-fixed fn pars argcs mores)))
   (let ((nreg 0) (nstk 0) (env nil) (nmore nil))
     ;; `moreargs N`: where the prologue (sa-more-prologue) puts the arguments
     ;; past the N fixed ones, going up: the end of the fixed control frame
@@ -167,8 +230,36 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
           (fn-reg fn) (let ((m (logior (if env (ash 1 +sa-lexenv+) 0) (if argcs (ash 1 +sa-nargs+) 0))))
                         (dotimes (j nreg m) (setf m (logior m (ash 1 (aref *sa-arg-regs* j)))))))))
 
+(defun sa-value-class (v &optional (word :l))
+  "The class of an unboxed value V: a temp's, WORD for a constant."
+  (if (tmp-p v) (tmp-cls v) word))
+(defun sa-emit-kind (cls r v what)
+  "R = V, an argument or result of class CLS."
+  (when (eq cls :o) (sa-check-object v what))
+  (when (and (eq cls :l) (tmp-p v) (not (eq (tmp-cls v) :l)))
+    (sa-unsupported (format nil "~a of class ~(~a~): it must be a word" what (tmp-cls v))))
+  (emit :copy cls (a64rg r) v nil))
+
+(defun sa-sel-ret-unboxed (b fn setvals setcount)
+  "The return of a `lisp unboxed function`, SBCL's KNOWN-RETURN: the `ret`
+value in the first register of its class, `lispsetval N, %v` in the N-th."
+  (when setcount (sa-unsupported "lispsetcount in a lisp unboxed function"))
+  (let* ((j (blk-jmp-type b)) (v (blk-jmp-arg b))
+         (moves (append (case j
+                          (:ret0 '())
+                          (:retl (let ((c (sa-value-class v (if (eq (fn-retclass fn) :o) :o :l)))) (list (list c 0 v))))
+                          (:retd (list (list :d 0 v))) (:rets (list (list :s 0 v)))
+                          (t (sa-unsupported (format nil "Lisp unboxed return ~a" j))))
+                        (loop for (n . v) in setvals collect (list (sa-value-class v) n v))))
+         (regs (loop for (c n) in moves collect (sa-fixed-reg c n))))
+    (unless (= (length regs) (length (remove-duplicates regs))) (sa-unsupported "two unboxed return values in one register"))
+    (loop for (c nil v) in moves for r in regs do (sa-emit-kind c r v "a returned value"))
+    (setf (blk-jmp-type b) :ret0
+          (blk-jmp-arg b) (make-call-ref (logior (sa-mask :nvals 0) +sa-unboxed+ (sa-name-regs regs))))))
+
 (defun sa-sel-ret (b fn setvals setcount)
-  (declare (ignorable fn))
+  (when (and (isret-jmp (blk-jmp-type b)) (fn-lispunboxed fn))
+    (return-from sa-sel-ret (sa-sel-ret-unboxed b fn setvals setcount)))
   (let ((j (blk-jmp-type b)))
     (when (isret-jmp j)
       (unless (or (eq j :retl) (and (eq j :ret0) setcount)) (sa-unsupported (format nil "Lisp return ~a" j)))
@@ -222,9 +313,9 @@ VEC going away.  The word is thus read at the call, as SBCL's own calls do."
             (when (use-gone ld) (use-gone ad))
             (values disp t))))))
 
-(defun sa-emit-args (vals env nreg)
+(defun sa-emit-args (vals env nreg &optional (count t))
   (when env (emit :copy :o (a64rg +sa-lexenv+) env nil))
-  (emit :copy :l (a64rg +sa-nargs+) (getcon (* 2 (length vals)) *sa-fn*) nil)
+  (when count (emit :copy :l (a64rg +sa-nargs+) (getcon (* 2 (length vals)) *sa-fn*) nil))
   (loop for j from (1- nreg) downto 0
         do (emit :copy :o (a64rg (aref *sa-arg-regs* j)) (aref vals j) nil)))
 
@@ -235,14 +326,66 @@ VEC going away.  The word is thus read at the call, as SBCL's own calls do."
              (emit :storel :w nil (aref vals j) a)
              (emit :add :l a base (getcon (* 8 j) *sa-fn*)))))
 
+(defun sa-fixed-args (args)
+  "A fixed-args call's `arg` ops as ((class . value) ...), and its env."
+  (let ((vals '()) (env nil))
+    (dolist (i args)
+      (cond ((eq (ins-op i) :arge) (sa-check-object (ins-arg0 i) "a call's env") (setf env (ins-arg0 i)))
+            ((and (eq (ins-op i) :arg) (member (ins-cls i) '(:o :l :d :s))) (push (cons (ins-cls i) (ins-arg0 i)) vals))
+            (t (sa-unsupported (format nil "fixed-args call argument ~a ~a" (ins-op i) (ins-cls i))))))
+    (values (nreverse vals) env)))
+(defun sa-emit-fixed-args (vals regs env)
+  (when env (emit :copy :o (a64rg +sa-lexenv+) env nil))
+  (loop for (c . v) in (reverse vals) for r in (reverse regs) do (sa-emit-kind c r v "a fixed-args call's argument")))
+
+(defun sa-result-counts (call reads)
+  "The mask bits for the results an unboxed CALL's own result and READS name."
+  (let ((no 0) (nl 0) (nf 0))
+    (flet ((see (cls n) (ecase cls (:o (setf no (max no (1+ n)))) (:l (setf nl (max nl (1+ n))))
+                          ((:s :d) (setf nf (max nf (1+ n)))))))
+      (see (if (ins-to call) (ins-cls call) :l) 0)
+      (dolist (i reads) (see (ins-cls i) (con-value (ins-arg1 i)))))
+    (when (or (> no 7) (> nl 7) (> nf 7)) (sa-unsupported "an unboxed call with more than 7 results of a kind"))
+    (logior no (ash nl 56) (ash nf 59))))
+
+(defun sa-sel-call-fixed (args call vec reads)
+  "`call lisp fixed [unboxed]`: the arguments by kind, no count."
+  (multiple-value-bind (vals env) (sa-fixed-args args)
+    (multiple-value-bind (callee via-env) (sa-callee (ins-arg0 call) env vec)
+      (let ((regs (sa-fixed-regs (mapcar #'car vals))))
+        (sa-emit-call call callee reads (sa-mask :nvals 0 :via-env via-env :env (and env t)
+                                                 :mv (eq (ins-arg1 call) :lisp-fixed-mv))
+                      (sa-name-regs regs) (eq (ins-arg1 call) :lisp-fixed-unboxed))
+        (sa-emit-fixed-args vals regs env)))))
+
+(defun sa-emit-call (call callee reads mask more unboxed)
+  "The call instruction and the copy out of its first result; MASK without the
+results' part, MORE the bits it lacks."
+  (let ((cls (if (ins-to call) (ins-cls call) (if unboxed :l :o))))
+    (unless (or unboxed (eq cls :o)) (sa-unsupported "a Lisp call result that is not class o"))
+    (when (and (sa-mv-p mask) (find :lispval reads :key #'ins-op))
+      (sa-unsupported "lispval of a call that receives unknown values"))
+    ;; always a copy out of the value register: rega keys off it
+    (emit :copy cls (ins-to call) (a64rg (sa-fixed-reg cls 0)) nil)
+    (emit :call :l nil callee
+          (make-call-ref
+           (logior mask more
+                   (if unboxed
+                       (logior +sa-unboxed+ (sa-result-counts call reads))
+                       (logior (if (find :lispcount reads :key #'ins-op) 8 0)
+                               (1+ (reduce #'max (remove :lispval reads :key #'ins-op :test-not #'eq)
+                                           :key (lambda (i) (con-value (ins-arg1 i))) :initial-value 0)))))))
+    (setf (ins-ctx (first *emitted*)) (ins-ctx call))))
+
 (defun sa-sel-call (args call vec reads)
   "Lower a Lisp call.  READS: the `lispval` / `lispcount` right after it.
 With stack arguments, in program order: %nf = csp, `sacsp` takes the callee's
 frame (csp goes up past it and our cfp is stored at %nf), the arguments are
 stored, x25 = %nf; without, the call instruction does it all at csp."
-  (unless (member (ins-arg1 call) '(:lisp :lisp-mv :lisp-push :lisp-push-mv))
+  (when (member (ins-arg1 call) '(:lisp-fixed :lisp-fixed-mv :lisp-fixed-unboxed))
+    (return-from sa-sel-call (sa-sel-call-fixed args call vec reads)))
+  (unless (member (ins-arg1 call) '(:lisp :lisp-mv :lisp-push :lisp-push-mv :lisp-unboxed))
     (sa-unsupported (format nil "~(~a~) call" (ins-arg1 call))))
-  (when (and (ins-to call) (not (eq (ins-cls call) :o))) (sa-unsupported "a Lisp call result that is not class o"))
   (let* ((mv (and (member (ins-arg1 call) '(:lisp-mv :lisp-push-mv)) t))
          (pushed (and (member (ins-arg1 call) '(:lisp-push :lisp-push-mv))
                       ;; the one argument is the address of the first word
@@ -251,23 +394,18 @@ stored, x25 = %nf; without, the call instruction does it all at csp."
                           (sa-unsupported "call lisp pushed takes one word, the start of the values"))
                         (setf args (remove (first a) args))
                         (ins-arg0 (first a))))))
-   (when (and mv (find :lispval reads :key #'ins-op)) (sa-unsupported "lispval of a call that receives unknown values"))
    (multiple-value-bind (vals env) (sa-args args)
     (multiple-value-bind (callee via-env) (sa-callee (ins-arg0 call) env vec)
       (let* ((n (length vals)) (nreg (min n +sa-nregargs+))
-             (nvals (1+ (reduce #'max (remove :lispval reads :key #'ins-op :test-not #'eq)
-                                :key (lambda (i) (con-value (ins-arg1 i))) :initial-value 0)))
+             (unboxed (eq (ins-arg1 call) :lisp-unboxed))
              (nf (and (> n nreg) (newtmp "abi" :l *sa-fn*))))
-        ;; always a copy out of the value register: rega keys off it
-        (emit :copy :o (ins-to call) (a64rg (aref *sa-arg-regs* 0)) nil)
-        (emit :call :l nil callee
-              (make-call-ref (sa-mask :nvals nvals :count (and (find :lispcount reads :key #'ins-op) t)
-                                      :nreg nreg :frame (and nf t) :via-env via-env
-                                      :mv mv :pushed (and pushed t) :env (and env t))))
-        (setf (ins-ctx (first *emitted*)) (ins-ctx call))
+        (sa-emit-call call callee reads
+                      (sa-mask :nvals 0 :nreg nreg :frame (and nf t) :via-env via-env
+                               :mv mv :pushed (and pushed t) :env (and env t))
+                      0 unboxed)
         (cond (pushed (when env (emit :copy :o (a64rg +sa-lexenv+) env nil))
                       (emit :copy :l (a64rg +sa-ocfp+) pushed nil))
-              (t (sa-emit-args vals env nreg)))
+              (t (sa-emit-args vals env nreg (not unboxed))))
         (when nf
           (emit :copy :l (a64rg +sa-ocfp+) nf nil)
           (sa-emit-stack-args vals nf)
@@ -276,7 +414,16 @@ stored, x25 = %nf; without, the call instruction does it all at csp."
 (defun sa-sel-tail (b args call vec)
   "Lower `call lisp tail` + ret: stack arguments go to this function's own
 incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
-  (unless (eq (ins-arg1 call) :lisp-tail) (sa-unsupported "a fixed-args tail call"))
+  (when (eq (ins-arg1 call) :lisp-fixed-tail)
+    (multiple-value-bind (vals env) (sa-fixed-args args)
+      (multiple-value-bind (callee via-env) (sa-callee (ins-arg0 call) env vec)
+        (let ((regs (sa-fixed-regs (mapcar #'car vals))))
+          (sa-emit-fixed-args vals regs env)
+          (setf (blk-jmp-type b) :ret0
+                (blk-jmp-arg b) (make-call-ref (logior (sa-mask :nvals 0 :tail t :via-env via-env :env (and env t))
+                                                       (sa-name-regs regs))
+                                               callee)))))
+    (return-from sa-sel-tail))
   (multiple-value-bind (vals env) (sa-args args)
     (multiple-value-bind (callee via-env) (sa-callee (ins-arg0 call) env vec)
       (let* ((n (length vals)) (nreg (min n +sa-nregargs+)))
@@ -292,6 +439,10 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   (ecase (ins-op i)
     (:lispcount (emit :copy :l (ins-to i) (a64rg +sa-nargs+) nil))
     (:lispmvstart (emit :copy :l (ins-to i) (a64rg +sa-ocfp+) nil))
+    (:lispfixval                        ; of an unboxed call
+     (let ((n (and (con-p (ins-arg1 i)) (con-value (ins-arg1 i)))))
+       (unless (integerp n) (sa-unsupported "lispval without a constant index"))
+       (emit :copy (ins-cls i) (ins-to i) (a64rg (sa-fixed-reg (ins-cls i) n)) nil)))
     (:lispval
      (let ((n (and (con-p (ins-arg1 i)) (con-value (ins-arg1 i)))))
        (unless (member n '(1 2 3)) (sa-unsupported "lispval index other than 1, 2 or 3"))
@@ -302,8 +453,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   "abi1 of arm64_sbcl: SBCL's convention, for `lisp` functions only."
   (lisp-conv-check fn)
   (unless (lisp-fn-p fn) (sa-unsupported (format nil "function of the C convention: ~a" (fn-name fn))))
-  (when (or (fn-lispfixed fn) (fn-lispunboxed fn) (fn-lispframek fn) (fn-argholds fn))
-    (sa-unsupported "fixed / unboxed / framearea / holdargs function"))
+  (when (or (fn-lispframek fn) (fn-argholds fn)) (sa-unsupported "framearea / holdargs function"))
   (let* ((*sa-fn* fn) (start (fn-start fn)) (pars '()) (rest '()) (argcs '()) (mores '()))
     (lisp-argcheck-entry fn)
     (dolist (i (blk-ins start))
@@ -334,7 +484,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                        (let ((i (aref vec k)))
                          (case (ins-op i)
                            (:call (sa-sel-call (args-before) i vec reads) (setf reads '()))
-                           ((:lispval :lispcount :lispmvstart) (sa-sel-read i) (push i reads))
+                           ((:lispval :lispfixval :lispcount :lispmvstart) (sa-sel-read i) (push i reads))
                            ((:alloc4 :alloc8 :alloc16 :salloc :vastart :vaarg :lispargc :moreargs)
                             (if (and (eq b start) (member (ins-op i) '(:alloc4 :alloc8 :alloc16)) (con-p (ins-arg0 i)))
                                 (push i *emitted*)
@@ -529,6 +679,7 @@ never below an argument not moved yet.  x23, x22 and x10-x13 stay."
               (:addi ,+sa-lr+ ,+sa-lr+ 4)
               (:br ,+sa-lr+)))
            ((sa-tail-p mask) `((:b ,(call-ref-con ref) 4)))
+           ((sa-unboxed-p mask) `((:mov ,+sa-csp+ ,+sa-cfp+) (:ldp ,+sa-cfp+ ,+sa-lr+ ,+sa-cfp+) (:ret)))
            ((= n 1)
             `((:mov ,+sa-csp+ ,+sa-cfp+)
               (:cmpi0 ,+sa-null+)
@@ -570,12 +721,12 @@ the values it reads (SBCL's default-unknown-values)."
               (:stp ,r0 ,r1 ,+sa-ocfp+ 0) (:stp ,r2 ,r3 ,+sa-ocfp+ 16)
               (:label done))))
       ;; one value came back (ne): the registers past it are NIL, the count 1
-      ,@(loop for k from 1 below (sa-nvals mask)
+      ,@(loop for k from 1 below (if (sa-unboxed-p mask) 0 (sa-nvals mask))
               for r = (aref *sa-arg-regs* k) collect `(:csel ,r ,+sa-null+ ,r "ne"))
       ,@(when (and (sa-count-p mask) (not (sa-mv-p mask)))
           `((:movi ,+sa-tmp+ 2) (:csel ,+sa-nargs+ ,+sa-tmp+ ,+sa-nargs+ "ne")))
       ;; any other number (eq): csp back below the values
-      ,@(unless (sa-mv-p mask) `((:csel ,+sa-csp+ ,+sa-ocfp+ ,+sa-csp+ "eq"))))))
+      ,@(unless (or (sa-mv-p mask) (sa-unboxed-p mask)) `((:csel ,+sa-csp+ ,+sa-ocfp+ ,+sa-csp+ "eq"))))))
 
 ;;; ------------------------------------------------------------------ ops
 (defmacro define-sa-op (op insns)

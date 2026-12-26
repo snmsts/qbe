@@ -437,6 +437,112 @@ export lisp function o $protect(o %x) {
   setsp %k
   nlxreturn
 }
+# fixed-args and unboxed functions: arguments and results by kind
+export lisp fixed function o $fxin(o %a, d %x, l %b, o %c, s %f) {
+@s
+  %g =o call lisp $scan(o 2)
+  %al =l objbits %a
+  %cl =l objbits %c
+  %xi =l dtosi %x
+  %fi =l stosi %f
+  %c2 =l mul %cl, 10
+  %b2 =l mul %b, 100
+  %x2 =l mul %xi, 1000
+  %f2 =l mul %fi, 100000
+  %s1 =l add %al, %c2
+  %s2 =l add %s1, %b2
+  %s3 =l add %s2, %x2
+  %s4 =l add %s3, %f2
+  %r =o mkobj %s4
+  ret %r
+}
+export lisp function o $fxcall(o %a) {
+@s
+  %w =l objbits %a
+  %d =d sltof %w
+  %f =s sltof %w
+  %r =o call lisp fixed $fxin(o %a, d %d, l 3, o 4, s %f)
+  %rl =l objbits %r
+  %s =l add %rl, %w
+  %z =o mkobj %s
+  ret %z
+}
+export lisp function o $fxtail(o %a) {
+@s
+  %w =l objbits %a
+  %d =d sltof %w
+  %f =s sltof %w
+  %r =o call lisp fixed tail $fxin(o 4, d %d, l %w, o %a, s %f)
+  ret %r
+}
+export lisp fixed unboxed function l $ubret(l %a, l %b, o %o, d %x) {
+@s
+  %g =o call lisp $scan(o 2)
+  %s =l add %a, %b
+  %n =l mul %a, %b
+  %y =d add %x, %x
+  lispsetval 1, %n
+  lispsetval 0, %y
+  lispsetval 0, %o
+  ret %s
+}
+export lisp unboxed function d $ubstd(o %a, o %b, o %c, o %d, o %e) {
+@s
+  %x =l objbits %a
+  %y =l objbits %e
+  %z =l add %x, %y
+  %f =d sltof %z
+  ret %f
+}
+export lisp unboxed function d $ubtail(o %a) {
+@s
+  %f =d call lisp fixed tail $ubsum(o %a, d d_4)
+  ret %f
+}
+export lisp fixed unboxed function d $ubsum(o %a, d %x) {
+@s
+  %w =l objbits %a
+  %f =d sltof %w
+  %g =d add %f, %x
+  ret %g
+}
+export lisp function o $ubcall(o %a) {
+@s
+  %w =l objbits %a
+  %d =d sltof %w
+  %s =l call lisp fixed unboxed $ubret(l %w, l 3, o %a, d %d)
+  %n =l lispval %s, 1
+  %y =d lispval %s, 0
+  %o =o lispval %s, 0
+  %yi =l dtosi %y
+  %ol =l objbits %o
+  %u =d call lisp unboxed $ubstd(o %a, o 2, o 2, o 2, o 6)
+  %v =d call lisp unboxed $ubtail(o %a)
+  %ui =l dtosi %u
+  %vi =l dtosi %v
+  %n2 =l mul %n, 10
+  %y2 =l mul %yi, 100
+  %o2 =l mul %ol, 1000
+  %u2 =l mul %ui, 10000
+  %v2 =l mul %vi, 1000000
+  %t1 =l add %s, %n2
+  %t2 =l add %t1, %y2
+  %t3 =l add %t2, %o2
+  %t4 =l add %t3, %u2
+  %t5 =l add %t4, %v2
+  %z =o mkobj %t5
+  ret %z
+}
+# through the env object, as a named call
+export lisp function o $fxenv(o %f, o %a) {
+@s
+  %w =l objbits %a
+  %d =d sltof %w
+  %p =l add %f, 5
+  %c =l load %p
+  %r =o call lisp fixed %c(env %f, o %a, d %d, l 1, o 2, s s_1)
+  ret %r
+}
 export lisp function o $recv0() {
 @s
   %r =o call lisp $ret0()
@@ -653,7 +759,7 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
 static u run(const char *n, void *f, u e, u nargs, u a, u b, u c, u d, u x) {
@@ -680,6 +786,10 @@ int main(void) {
   run(\"recv1\", recv1, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv1\", o[0], 1004);
   run(\"recv5\", recv5, 0, 1, 2, 0, 0, 0, 0); CHECK(\"recv5\", o[0], 10008);
   run(\"recv0\", recv0, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv0\", o[0] & 15, 7);
+  run(\"fxcall\", fxcall, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxcall\", o[0], 6 + 40 + 300 + 6000 + 600000 + 6);
+  run(\"fxtail\", fxtail, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxtail\", o[0], 4 + 60 + 600 + 6000 + 600000);
+  run(\"ubcall\", ubcall, 0, 1, 6, 0, 0, 0, 0); CHECK(\"ubcall\", o[0], 9 + 180 + 1200 + 6000 + 120000 + 10000000);
+  fobj[1] = (u)fxin; run(\"fxenv\", fxenv, 0, 2, F, 6, 0, 0, 0); CHECK(\"fxenv\", o[0], 6 + 20 + 100 + 6000 + 100000); fobj[1] = 4242;
   run(\"catch\", catch, 0, 1, 20, 0, 0, 0, 0); CHECK(\"catch\", o[0], 22 + 20 + 2000 + 20);
   run(\"protect\", protect, 0, 1, 20, 0, 0, 0, 0); CHECK(\"protect\", o[0], 66);
   { void *f[] = {more0, more1, more3, more5}; int fixed[] = {0, 1, 3, 5};
