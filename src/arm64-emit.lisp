@@ -283,6 +283,8 @@ register TID (or return t when TID<0 = 'no scratch available')."
       (declare (ignore word))
       (return-from a64-emitins
         (ae-out e "~C~a~C~a, ~a~%" (tab-char) name (tab-char) (a64-rname (reg-id (ins-to i)) k) (sa-symbol (ins-arg0 i))))))
+  (when (a64-vec-move-p i)              ; not upstream (arm64-vec.lisp)
+    (return-from a64-emitins (a64-vec-move e i)))
   (let ((op (ins-op i)) (s (ae-stream e)))
     (case op
       ((:nop :keepalive :hold :holdready))

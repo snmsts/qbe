@@ -500,6 +500,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
     (cond
       ((member op '(:nop :keepalive :hold)))
       ((eq op :holdready) (sa-note-arg-homes e)) ; not upstream (backend.lisp)
+      ((a64-vec-move-p i) (a64-vec-move e i)) ; not upstream (arm64-vec.lisp)
       ((sa-literal-load-p i)                                  ; not upstream
        (let ((c (ins-arg0 i)))
          (a64-reloc e (a64-symname c) :lit19 (con-off c))

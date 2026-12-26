@@ -1069,7 +1069,8 @@ result and first operand of the instruction."
           (target-lisp-conv tg) t (target-arg-check tg) t (target-segment-gaps tg) t
           (target-banks tg) (vector (logandc2 gp *sa-boxed*) fp *sa-boxed*)
           (target-raw-scratch tg) +sa-tmp+ (target-boxed-scratch tg) +sa-r7+
-          (target-store-tmp tg) -1)
+          (target-store-tmp tg) -1
+          (target-vec128 tg) t)         ; every fp register is the caller's: whole
     tg)
   "SBCL on arm64 Linux.")
 

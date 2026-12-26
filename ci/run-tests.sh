@@ -72,6 +72,7 @@ case "$OS" in
     run amd64-overflow
     run amd64-test-zero
     run arm64-ops
+    run arm64-vec
     run arm64-banks
     run arm64-sbcl-e2e
     run arm64-sbcl-imm
