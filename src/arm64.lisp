@@ -35,7 +35,7 @@
     (error "arm64: unsupported class ~s (integer w/l only)" cls))
   cls)
 
-(defun alloc-align (op) (ecase op (:alloc4 4) (:alloc8 8) (:alloc16 16)))
+;;; alloc-align: amd64.lisp has it
 
 ;;; comparison op keyword -> (cond-code . operand-class), cset condition.
 (defparameter *a64-cmp-info*
