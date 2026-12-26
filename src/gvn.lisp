@@ -495,6 +495,14 @@ where SBCL's float environment holds (sbcl-float-env-p)."
                      :swtof :uwtof :sltof :ultof))
         (and (member op '(:add :sub :mul :div)) (member (ins-cls i) '(:s :d))))))
 
+(defun moving-bits-p (i)
+  "Not upstream (qbcl #41, P7): does I take the bits of an object that the GC may
+move between two such instructions?  The producer keeps the object in place
+only around each of them (SBCL's WITH-PINNED-OBJECTS), so I keeps its place and
+is not merged with another.  On x86-64 the object's own word on the stack, live
+as long as the bits are taken from it, keeps it."
+  (and (eq (ins-op i) :objbits) (tg-banks) (tmp-p (ins-arg0 i)) (eq (tmp-cls (ins-arg0 i)) :o)))
+
 (defun pinned-ins (i fn)
   "gcm.c pinned(): optab pinned flag OR an integer div/rem.  (Not upstream,
 qbcl (ro): `mkobj` is pinned in the optab.  It tags a fresh allocation inside
@@ -502,8 +510,9 @@ pseudo-atomic; sunk past pa_end, the object would be visible only as its
 untagged address, which the GC does not take as a root -- GCM had sunk it past
 a second allocation's slow path, which can collect.)  Not upstream either
 (qbcl #37 D22): on amd64_sbcl, an instruction that can raise a float
-exception (fptrap-ins-p, sbcl-float-env-p)."
-  (or (op-pinned (ins-op i)) (isdivwl i)
+exception (fptrap-ins-p, sbcl-float-env-p); and an object's bits where the GC
+is precise (moving-bits-p)."
+  (or (op-pinned (ins-op i)) (isdivwl i) (moving-bits-p i)
       (and (fptrap-ins-p i) (sbcl-float-env-p fn))))
 
 ;;; gvn.c assoccon: reassociate `(x op c2) op c1` into `x op (c1 fold c2)` for

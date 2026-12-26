@@ -35,7 +35,8 @@ that keeps a float instruction that can trap out of the speculated arms)."
   (let ((n 0))
     (dolist (i (blk-ins b) (<= n 2))
       (unless (eq (ins-op i) :dbgloc)
-        (when (pinned-ins i fn) (return nil))
+        ;; (an object's bits may be taken at the end of the block before)
+        (when (and (pinned-ins i fn) (not (moving-bits-p i))) (return nil))
         (unless (eq (ins-op i) :nop) (incf n))))))
 
 (defun ok-join (b)

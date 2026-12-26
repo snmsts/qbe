@@ -25,6 +25,8 @@
 ;;;;                           a vector's SAP, under WITH-PINNED-OBJECTS;
 ;;;;                           NIL in static space).  Not an alias, not a
 ;;;;                           derived pointer: nothing keeps the object live.
+;;;;                           Where the GC is precise it stays where it is
+;;;;                           written, unmerged (gvn.lisp moving-bits-p).
 ;;;;     gcroots lowers both to `copy`; on amd64 they cost nothing.
 ;;;;   - `i` is a tagged immediate (SBCL's any-reg: a fixnum, a character): the
 ;;;;     same bits as an `o`, never a pointer, so an `i` may go wherever an `o`

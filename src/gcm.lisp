@@ -109,7 +109,7 @@
 Not upstream: also a declared target op whose :effect is :reads-state or
 :opaque (target-ops.lisp) -- pinned to keep its place, but harmless to drop; and
 (qbcl #37 D22) a float instruction pinned because it can trap, as an int-div."
-  (or (isload-op (ins-op i)) (isalloc-op (ins-op i)) (isdivwl i)
+  (or (isload-op (ins-op i)) (isalloc-op (ins-op i)) (isdivwl i) (moving-bits-p i)
       (and (fptrap-ins-p i) (sbcl-float-env-p fn))
       (let ((d (target-op (ins-op i))))
         (and d (member (target-op-effect d) '(:reads-state :opaque))))))

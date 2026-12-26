@@ -247,6 +247,18 @@ int main(void) {
                        collect (list (fn-name fn) (fn-oslot fn) (fn-slot fn)))))
       (format t "~&slots (objects, others; 4-byte units): ~a~%" slots)
       (check "many spills objects and words" (every #'plusp (cdr (assoc "many" slots :test #'string=)))))
+    ;; an object's bits are taken where the IL says, once for each time: the
+    ;; producer keeps the object in place around each alone (it had been one
+    ;; for both, and the GC moved the object between them); an unused one goes
+    (let ((n '()))
+      (sb-int:encapsulate 'gcroots 'count-bits
+        (lambda (f fn &rest more)
+          (push (loop for b in (fn-blocks fn) sum (count :objbits (blk-ins b) :key #'ins-op)) n)
+          (apply f fn more)))
+      (dolist (cls '("o" "i"))
+        (compile-text (format nil "export function l $bits(l %p) {~%@s~%  %o =~a mkobj %p~%  %a =l objbits %o~%  call $touch(l %a)~%  %b =l objbits %o~%  %c =l objbits %o~%  call $touch(l %b)~%  ret 0~%}~%" cls)))
+      (sb-int:unencapsulate 'gcroots 'count-bits)
+      (check (format nil "an object's bits taken again, an immediate's not: ~s" n) (equal n '(1 2))))
     ;; what is refused
     (loop for (what text) in
           '(("the address of an object" "export function $f(l %p) {
