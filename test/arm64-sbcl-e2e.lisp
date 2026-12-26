@@ -98,6 +98,13 @@ export lisp function o $ret3(o %a, o %b) {
   lispsetcount 6
   ret %a
 }
+export lisp function o $three(o %a) {
+@s
+  lispsetval 1, 4
+  lispsetval 2, 6
+  lispsetcount 6
+  ret %a
+}
 export lisp function o $recv1() {
 @s
   %r =o call lisp $one(o 2)
@@ -125,6 +132,41 @@ export lisp function o $recv5(o %x) {
   %q0 =o mkobj %s
   %q =o call lisp $scan(o %q0)
   ret %q
+}
+# an unknown number of values: their count and the last one
+export lisp function o $mvlast(o %f, o %x) {
+@s
+  %sp =l getsp
+  %p =l add %f, -3
+  %e =l load %p
+  %r =o call lisp %e(env %f, o %x)
+  %st =l lispmvstart %r
+  %n =l lispcount %r
+  %n4 =l mul %n, 4
+  %q =l add %st, %n4
+  %q1 =l sub %q, 8
+  %o =o load %q1
+  %g =o call lisp $scan(o %x)
+  %b =l objbits %o
+  %m =l mul %n, 1000
+  %s =l add %m, %b
+  setsp %sp
+  %z =o mkobj %s
+  ret %z
+}
+# ... and passed on to another function, with something of ours live across
+export lisp function o $mvcall(o %f, o %x) {
+@s
+  %p =l add %f, -3
+  %e =l load %p
+  %r =o call lisp %e(env %f, o %x)
+  %st =l lispmvstart %r
+  %v =o call lisp pushed $sumall(l %st)
+  %a =l objbits %v
+  %b =l objbits %x
+  %s =l add %a, %b
+  %z =o mkobj %s
+  ret %z
 }
 export lisp function o $recv0() {
 @s
@@ -241,6 +283,32 @@ five: str x30,[x29,#8]
   mov x29,x9
   ret
 /* the collector's look at the control stack; then every register is ruined */
+/* count * 1000 + the sum of the arguments, from the registers and the frame */
+.globl sumall
+sumall: str x30,[x29,#8]
+  mov x1,#1000
+  mul x0,x23,x1
+  cmp x23,#2
+  b.lo 9f
+  add x0,x0,x10
+  cmp x23,#4
+  b.lo 9f
+  add x0,x0,x11
+  cmp x23,#6
+  b.lo 9f
+  add x0,x0,x12
+  cmp x23,#8
+  b.lo 9f
+  add x0,x0,x13
+  cmp x23,#10
+  b.lo 9f
+  ldr x1,[x29,#32]
+  add x0,x0,x1
+9: mov x10,x0
+  mov x27,x29
+  cmp x26,#0
+  ldp x29,x30,[x29]
+  ret
 .globl scan
 scan: str x30,[x29,#8]
   ldr x0,=cstack
@@ -273,7 +341,7 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
 static u run(const char *n, void *f, u e, u nargs, u a, u b, u c, u d, u x) {
@@ -300,6 +368,17 @@ int main(void) {
   run(\"recv1\", recv1, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv1\", o[0], 1004);
   run(\"recv5\", recv5, 0, 1, 2, 0, 0, 0, 0); CHECK(\"recv5\", o[0], 10008);
   run(\"recv0\", recv0, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv0\", o[0] & 15, 7);
+  { static u g[2] __attribute__((aligned(16))); u G = (u)g + 3;
+    g[0] = (u)five;
+    run(\"mvlast5\", mvlast, 0, 2, G, 2, 0, 0, 0); CHECK(\"mvlast5\", o[0], 10010);
+    run(\"mvcall5\", mvcall, 0, 2, G, 2, 0, 0, 0); CHECK(\"mvcall5\", o[0], 10000 + 30 + 2);
+    g[0] = (u)one;
+    run(\"mvlast1\", mvlast, 0, 2, G, 20, 0, 0, 0); CHECK(\"mvlast1\", o[0], 2020);
+    run(\"mvcall1\", mvcall, 0, 2, G, 20, 0, 0, 0); CHECK(\"mvcall1\", o[0], 2040);
+    g[0] = (u)ret0;
+    run(\"mvcall0\", mvcall, 0, 2, G, 20, 0, 0, 0); CHECK(\"mvcall0\", o[0], 20);
+    g[0] = (u)three;
+    run(\"mvcall3\", mvcall, 0, 2, G, 20, 0, 0, 0); CHECK(\"mvcall3\", o[0], 6000 + 20 + 4 + 6 + 20); }
   run(\"spill\", spill, 0, 5, 2, 0, 0, 0, 6); CHECK(\"spill\", o[0], 2 + 6 + 3 * (20 * 2 + 380));
   printf(\"%d checks, %d failed\\n\", checks, fails);
   return fails != 0;
