@@ -214,6 +214,11 @@
       (let ((cls0 (tmp-cls r)))
         (cond
           ((or (eq cls0 cls) (and (eq cls :w) (eq cls0 :l))) r)
+          ;; not upstream (qbcl #41): an object forwarded to a word load is
+          ;; the word's bits, as the load's result was: arithmetic on it is
+          ;; no address into the object (a fixnum slot, compared as an object
+          ;; and then decremented, was refused as a stored derived pointer)
+          ((and (eq cls :l) (eq cls0 :o)) (iins :l :objbits r nil l))
           ;; not upstream (qbcl (ロ)): an object may be read as a word
           ((and (member cls '(:w :l)) (member cls0 '(:o :i))) r)
           ((and (eq cls :o) (eq cls0 :i)) r) ; an immediate is an object

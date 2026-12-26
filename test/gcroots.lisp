@@ -278,6 +278,29 @@
          (and (not (stringp r)) (search "=l copy" (il-text r))) r))
 
 ;;; ------------------------------------------------------------ the switch (confirmation 3)
+;;; A slot read as an object and again as a word (a fixnum): the second load is
+;;; the first's value (loadopt), its bits, so arithmetic on it may be stored.
+(let ((r (mid "export function l $f(o %x) {
+@s
+  %a =l add %x, 21
+  %v =o load %a
+  %c =w ceql %v, 0
+  jnz %c, @z, @n
+@z
+  ret 0
+@n
+  %b =l add %x, 21
+  %n =l load %b
+  %m =l sub %n, 2
+  %d =l add %x, 21
+  storel %m, %d
+  ret %m
+}
+")))
+  (check "a word load forwarded from an object load gives its bits"
+         (and (not (stringp r)) (= 1 (count-if (lambda (l) (search " load " l)) (ins-lines (il-text r)))))
+         (if (stringp r) r (il-text r))))
+
 ;;; An address reached through a shift: not a derived pointer under :a (a miss),
 ;;; kept alive under :c (the default).
 (defun mid-variant (v src)
