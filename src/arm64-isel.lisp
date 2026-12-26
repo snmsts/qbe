@@ -279,7 +279,7 @@ other one of the two for a negative constant: the same flags)."
   :emit "negs %=, %0"
   :encode (lambda (e i) (aw e (logior #xeb0003e0 (ash (a64-hw (ins-arg0 i)) 16) (a64-hw (ins-to i))))))
 
-(defun a64-overflow-jump (b r fn)
+(defun a64-overflow-jump (b r)
   "B's jnz on R as a jump on the flags of the instruction R tests, if it is one."
   (let* ((ins (remove-if (lambda (i) (member (ins-op i) '(:mkobj :copy :nop :keepalive))) (blk-ins b)))
          (tests (overflow-tests ins r
@@ -304,7 +304,7 @@ other one of the two for a negative constant: the same flags)."
     (unless (member jt '(:ret0 :jmp :hlt :nlx :argcheck :nlxret))
       (let* ((r (blk-jmp-arg b)) (vec (coerce (blk-ins b) 'vector))
              (ir nil) (use -1))
-        (when (a64-overflow-jump b r fn) (return-from a64-seljmp)) ; not upstream
+        (when (a64-overflow-jump b r) (return-from a64-seljmp)) ; not upstream
         (setf (blk-jmp-arg b) nil)
         (loop for k from (1- (length vec)) downto 0
               for i = (aref vec k)
