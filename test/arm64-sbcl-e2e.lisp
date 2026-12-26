@@ -467,6 +467,42 @@ export lisp function o $fxcall(o %a) {
   %z =o mkobj %s
   ret %z
 }
+# objects past r10: on the control stack, from word 4 on
+export lisp fixed function o $fxmany(o %a, o %b, l %w, o %c, o %d, o %e, o %f, o %g, o %h, o %i, o %j, d %x, o %k, o %l) {
+@s
+  %g0 =o call lisp $scan(o 2)
+  %kl =l objbits %k
+  %ll =l objbits %l
+  %al =l objbits %a
+  %jl =l objbits %j
+  %k2 =l mul %kl, 10
+  %l2 =l mul %ll, 100
+  %j2 =l mul %jl, 1000
+  %w2 =l mul %w, 100000
+  %s1 =l add %al, %k2
+  %s2 =l add %s1, %l2
+  %s3 =l add %s2, %j2
+  %s4 =l add %s3, %w2
+  %r =o mkobj %s4
+  ret %r
+}
+export lisp function o $fxmcall(o %a) {
+@s
+  %w =l objbits %a
+  %d =d sltof %w
+  %r =o call lisp fixed $fxmany(o 2, o 4, l 7, o 6, o 8, o 2, o 4, o 6, o 8, o 2, o 4, d %d, o %a, o 8)
+  %rl =l objbits %r
+  %s =l add %rl, %w
+  %z =o mkobj %s
+  ret %z
+}
+export lisp function o $fxmtail(o %a) {
+@s
+  %w =l objbits %a
+  %d =d sltof %w
+  %r =o call lisp fixed tail $fxmany(o %a, o 4, l 7, o 6, o 8, o 2, o 4, o 6, o 8, o 2, o %a, d %d, o 4, o %a)
+  ret %r
+}
 export lisp function o $fxtail(o %a) {
 @s
   %w =l objbits %a
@@ -970,7 +1006,7 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], fa1[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ccall[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], fa1[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], fxmcall[], fxmtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ccall[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
 extern u nilobj[]; u ccalls;
@@ -1010,6 +1046,8 @@ int main(void) {
   run(\"fa1\", fa1, 0, 1, 14, 0, 0, 0, 0); CHECK(\"fa1\", o[0], 121014016);
   run(\"recv0\", recv0, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv0\", o[0] & 15, 7);
   run(\"fxcall\", fxcall, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxcall\", o[0], 6 + 40 + 300 + 6000 + 600000 + 6);
+  run(\"fxmcall\", fxmcall, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxmcall\", o[0], 2 + 60 + 800 + 4000 + 700000 + 6);
+  run(\"fxmtail\", fxmtail, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxmtail\", o[0], 6 + 40 + 600 + 6000 + 700000);
   run(\"fxtail\", fxtail, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxtail\", o[0], 4 + 60 + 600 + 6000 + 600000);
   run(\"ubcall\", ubcall, 0, 1, 6, 0, 0, 0, 0); CHECK(\"ubcall\", o[0], 9 + 180 + 1200 + 6000 + 120000 + 10000000);
   fobj[1] = (u)fxin; run(\"fxenv\", fxenv, 0, 2, F, 6, 0, 0, 0); CHECK(\"fxenv\", o[0], 6 + 20 + 100 + 6000 + 100000); fobj[1] = 4242;

@@ -276,6 +276,11 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 
 (defun aenc-store (e i)
   (let* ((op (ins-op i)) (size (cdr (assoc op *a64-st-size*))))
+    ;; not upstream (its typecheck refuses such IL): `storel` of a d temp would
+    ;; store the general register of the same number
+    (let ((v (ins-arg0 i)))
+      (when (and (reg-p v) (not (eq (>= (reg-id v) +a64-v0+) (and (member op '(:stores :stored)) t))))
+        (error "arm64 enc: ~(~a~) of ~a" op (if (>= (reg-id v) +a64-v0+) "a float register" "a general register"))))
     (when (mem-p (ins-arg1 i))          ; not upstream
       (return-from aenc-store
         (a64-ldst-mem e (ash 1 size) (member op '(:stores :stored)) #b00 (ins-arg0 i) (ins-arg1 i))))

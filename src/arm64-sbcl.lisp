@@ -135,18 +135,23 @@
 ;;; Where a fixed-args call's arguments and an unboxed call's results are:
 ;;; FIXED-CALL-ARG-LOCATION (generic/utils.lisp), counted by kind: objects in
 ;;; r0..r6, r8..r10 (*descriptor-args*, but for r7, this back end's scratch), raw
-;;; words in nl0..nl8, floats in v0...  Those past the registers, which SBCL
-;;; puts on the stack, are refused (no function of SBCL's has so many).
+;;; words in nl0..nl8, floats in v0...  Objects past the registers are on the
+;;; control stack, from a standard call's argument 4 on: the J-th's place is
+;;; -1 - J (sa-fixed-places).  Words and floats past theirs, which SBCL passes as
+;;; objects, are refused.
 (defun sa-fixed-reg (cls n)
   (flet ((need (max what) (unless (< -1 n max) (sa-unsupported (format nil "fixed-call ~a ~d" what n)))))
     (ecase cls
       (:o (need 10 "object") (sx (+ (if (< n 7) 10 11) n)))
       (:l (need 9 "word") (sx n))
       ((:s :d) (need 16 "float") (+ +a64-v0+ n)))))
-(defun sa-fixed-regs (classes)
+(defun sa-fixed-places (classes)
+  "(values PLACES how-many-on-the-stack): each argument's register, or -1 - J."
   (let ((ng 0) (nl 0) (nf 0))
-    (loop for c in classes
-          collect (sa-fixed-reg c (case c (:o (1- (incf ng))) (:l (1- (incf nl))) (t (1- (incf nf))))))))
+    (values (loop for c in classes
+                  for n = (case c (:o (1- (incf ng))) (:l (1- (incf nl))) (t (1- (incf nf))))
+                  collect (if (and (eq c :o) (>= n 10)) (- 9 n) (sa-fixed-reg c n)))
+            (max 0 (- ng 10)))))
 
 (defun sa-need-lisp (mask)
   (unless (lisp-mask-p mask) (sa-unsupported "a call or return of the C convention")))
@@ -210,7 +215,8 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
     (sa-unsupported (format nil "holdargs ~d of a function with ~d parameters" (car (fn-argholds fn)) n))))
 (defun sa-arg-passing-location (fn key)
   "Where parameter KEY, or the :count, arrives (target.lisp arg-holds)."
-  (cond ((vectorp (fn-lispfixed fn)) (a64rg (aref (fn-lispfixed fn) key)))
+  (cond ((vectorp (fn-lispfixed fn))
+         (let ((p (aref (fn-lispfixed fn) key))) (if (minusp p) (sa-stack-arg-slot (- -1 p)) (a64rg p))))
         ((eq key :count) (a64rg +sa-nargs+))
         ((< key +sa-nregargs+) (a64rg (aref *sa-arg-regs* key)))
         (t (sa-stack-arg-slot (- key +sa-nregargs+)))))
@@ -221,12 +227,15 @@ value): a temp of class `o`, or a constant that is a tagged immediate."
   (dolist (i pars)
     (unless (and (eq (ins-op i) :par) (member (ins-cls i) '(:o :l :d :s)))
       (sa-unsupported (format nil "lisp fixed function parameter ~a ~a" (ins-op i) (ins-cls i)))))
-  (let ((regs (sa-fixed-regs (mapcar #'ins-cls pars))))
-    (loop for i in pars for r in regs do (emit :copy (ins-cls i) (ins-to i) (a64rg r) nil))
+  (multiple-value-bind (regs nstk) (sa-fixed-places (mapcar #'ins-cls pars))
+    (loop for i in pars for r in regs
+          do (if (minusp r)
+                 (emit :load :o (ins-to i) (sa-stack-arg-slot (- -1 r)) nil)
+                 (emit :copy (ins-cls i) (ins-to i) (a64rg r) nil)))
     (sa-check-argholds fn (length regs))
     (when (cdr (fn-argholds fn)) (sa-unsupported "holdargs count in a lisp fixed function"))
-    (setf (fn-lispstk fn) 0 (fn-lispmore fn) nil (fn-lispfixed fn) (coerce regs 'vector)
-          (fn-reg fn) (reduce (lambda (m r) (logior m (ash 1 r))) regs :initial-value 0))))
+    (setf (fn-lispstk fn) nstk (fn-lispmore fn) nil (fn-lispfixed fn) (coerce regs 'vector)
+          (fn-reg fn) (reduce (lambda (m r) (logior m (ash 1 r))) (remove-if #'minusp regs) :initial-value 0))))
 
 (defun sa-sel-par (fn pars argcs mores)
   (when (fn-lispfixed fn) (return-from sa-sel-par (sa-sel-par-fixed fn pars argcs mores)))
@@ -406,12 +415,14 @@ or a plain load of ENV's word, `lispstatic`.  The op in VEC goes away."
   (loop for j from (1- nreg) downto 0
         do (emit :copy :o (a64rg (aref *sa-arg-regs* j)) (aref vals j) nil)))
 
+(defun sa-emit-stack-arg (v j base)
+  (let ((a (newtmp "abi" :l *sa-fn*)))
+    (emit :storel :w nil v a)
+    (emit :add :l a base (getcon (* 8 j) *sa-fn*))))
 (defun sa-emit-stack-args (vals base)
   "Store arguments 4.. at their words of the control frame BASE."
   (loop for j from (1- (length vals)) downto +sa-nregargs+
-        do (let ((a (newtmp "abi" :l *sa-fn*)))
-             (emit :storel :w nil (aref vals j) a)
-             (emit :add :l a base (getcon (* 8 j) *sa-fn*)))))
+        do (sa-emit-stack-arg (aref vals j) j base)))
 
 (defun sa-fixed-args (args)
   "A fixed-args call's `arg` ops as ((class . value) ...), and its env."
@@ -421,9 +432,16 @@ or a plain load of ENV's word, `lispstatic`.  The op in VEC goes away."
             ((and (eq (ins-op i) :arg) (member (ins-cls i) '(:o :l :d :s))) (push (cons (ins-cls i) (ins-arg0 i)) vals))
             (t (sa-unsupported (format nil "fixed-args call argument ~a ~a" (ins-op i) (ins-cls i))))))
     (values (nreverse vals) env)))
-(defun sa-emit-fixed-args (vals regs env)
+(defun sa-emit-fixed-args (vals places env)
   (when env (emit :copy :o (a64rg +sa-lexenv+) env nil))
-  (loop for (c . v) in (reverse vals) for r in (reverse regs) do (sa-emit-kind c r v "a fixed-args call's argument")))
+  (loop for (c . v) in (reverse vals) for r in (reverse places)
+        unless (minusp r) do (sa-emit-kind c r v "a fixed-args call's argument")))
+(defun sa-emit-fixed-stack-args (vals places base)
+  "Store the arguments whose place is on the stack in the control frame BASE."
+  (loop for (nil . v) in vals for r in places
+        when (minusp r)
+          do (sa-check-object v "a fixed-args call's argument")
+             (sa-emit-stack-arg v (- (1- +sa-nregargs+) r) base)))
 
 (defun sa-result-counts (call reads)
   "The mask bits for the results an unboxed CALL's own result and READS name."
@@ -439,11 +457,16 @@ or a plain load of ENV's word, `lispstatic`.  The op in VEC goes away."
   "`call lisp fixed [unboxed]`: the arguments by kind, no count."
   (multiple-value-bind (vals env) (sa-fixed-args args)
     (multiple-value-bind (callee via-env) (sa-callee (ins-arg0 call) env vec)
-      (let ((regs (sa-fixed-regs (mapcar #'car vals))))
-        (sa-emit-call call callee reads (sa-mask :nvals 0 :via-env via-env :env (and env t)
-                                                 :mv (eq (ins-arg1 call) :lisp-fixed-mv))
-                      (sa-name-regs regs) (eq (ins-arg1 call) :lisp-fixed-unboxed))
-        (sa-emit-fixed-args vals regs env)))))
+      (multiple-value-bind (places nstk) (sa-fixed-places (mapcar #'car vals))
+        (let ((nf (and (plusp nstk) (newtmp "abi" :l *sa-fn*))))
+          (sa-emit-call call callee reads (sa-mask :nvals 0 :via-env via-env :env (and env t) :frame (and nf t)
+                                                   :mv (eq (ins-arg1 call) :lisp-fixed-mv))
+                        (sa-name-regs (remove-if #'minusp places)) (eq (ins-arg1 call) :lisp-fixed-unboxed))
+          (sa-emit-fixed-args vals places env)
+          (when nf                      ; as sa-sel-call
+            (emit :copy :l (a64rg +sa-ocfp+) nf nil)
+            (sa-emit-fixed-stack-args vals places nf)
+            (emit :sacsp :l nf (getcon (* 8 (+ +sa-nregargs+ nstk)) *sa-fn*) nil)))))))
 
 (defun sa-emit-call (call callee reads mask more unboxed)
   "The call instruction and the copy out of its first result; MASK without the
@@ -524,11 +547,13 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   (when (eq (ins-arg1 call) :lisp-fixed-tail)
     (multiple-value-bind (vals env) (sa-fixed-args args)
       (multiple-value-bind (callee via-env) (sa-callee (ins-arg0 call) env vec)
-        (let ((regs (sa-fixed-regs (mapcar #'car vals))))
-          (sa-emit-fixed-args vals regs env)
+        (multiple-value-bind (places nstk) (sa-fixed-places (mapcar #'car vals))
+          (setf (fn-lispstk *sa-fn*) (max (fn-lispstk *sa-fn*) nstk))
+          (sa-emit-fixed-args vals places env)
+          (sa-emit-fixed-stack-args vals places (a64rg +sa-cfp+))
           (setf (blk-jmp-type b) :ret0
                 (blk-jmp-arg b) (make-call-ref (logior (sa-mask :nvals 0 :tail t :via-env via-env :env (and env t))
-                                                       (sa-name-regs regs))
+                                                       (sa-name-regs (remove-if #'minusp places)))
                                                callee)))))
     (return-from sa-sel-tail))
   (multiple-value-bind (vals env) (sa-args args)
