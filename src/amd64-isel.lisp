@@ -1278,6 +1278,25 @@ temps: a read before the write is not the register after it."
       (maphash (lambda (k v) (unless (= v +rbp+) (remhash k h))) h))
     h))
 
+(defun drop-read-keepalives (ins)
+  "The instruction list INS without the keepalives (gcroots.lisp) that follow a
+load or store reading their object itself (not upstream, qbcl #41): once the
+address is folded into the instruction ([obj+1]) the object is live until the
+instruction has read it, and nothing uses the address after that.  Kept
+alive past a load, the object could not give its register to the result."
+  (let ((out '()) (reader nil))
+    (dolist (i ins (nreverse out))
+      (cond ((not (eq (ins-op i) :keepalive))
+             (setf reader (and (or (isload-op (ins-op i)) (isstore-op (ins-op i))) i))
+             (push i out))
+            ((and reader
+                  (flet ((reads-p (a)
+                           (or (eq a (ins-arg0 i))
+                               (and (mem-p a) (or (eq (mem-base a) (ins-arg0 i))
+                                                  (eq (mem-index a) (ins-arg0 i)))))))
+                    (or (reads-p (ins-arg0 reader)) (reads-p (ins-arg1 reader))))))
+            (t (push i out))))))
+
 (defun amd64-isel (fn)
   "amd64 instruction selection (M3/B3 + slice d: addressing modes / fast locals)."
   ;; `abs $x` only where the target takes it (amd64_sbcl; target.lisp)
@@ -1339,7 +1358,7 @@ temps: a read before the write is not the register after it."
                  (sel-mulh-pair (aref vec (1- k)) i fn)
                  (decf k 2))
                 (t (sel i fn) (decf k))))))
-        (setf (blk-ins b) *emitted*)))))
+        (setf (blk-ins b) (drop-read-keepalives *emitted*))))))
 
 (defvar *second-result-copied* nil
   "Not upstream (qbcl #41): while SEL-ASMVAL selects an op whose second
