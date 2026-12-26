@@ -153,7 +153,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
                      (setf size sz val (logand val mask))
                      (return))))
       ;; val now holds one element of `size` bits; it must be a rotated run of 1s
-      (let* ((esize size) (emask (1- (ash 1 esize))))
+      (let ((esize size))
         ;; rotate so the run is right-aligned (trailing 1s, no gap in the middle)
         (let ((rot 0) (x val))
           ;; bring a 0-1 boundary to bit 0: rotate until bit0=1 and bit(top)=0
@@ -170,7 +170,6 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
             (let* ((immr (mod (- esize rot) esize))
                    (imms (logior (logand (lognot (1- (* 2 esize))) #x3f) (1- ones)))
                    (nbit (if (= esize 64) 1 0)))
-              (declare (ignore emask))
               (values nbit immr (logand imms #x3f)))))))))
 
 ;;; ------------------------------------------------------------------ ldp/stp

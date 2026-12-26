@@ -8,7 +8,7 @@
 
 (in-package #:qbe)
 
-(declaim (special *arm64-apple-target*))    ; arm64-targ.lisp
+(declaim (special *arm64-apple-target* *arm64-rclob*))    ; arm64-targ.lisp
 (defvar *a64-refptrs* nil
   "Extern symbols this module reached through a COFF `.refptr` indirection.")
 
@@ -142,6 +142,7 @@ ordinary slots, sp; arm64-sbcl.lisp)."
 
 (defun a64-emit1-imm (r e k)
   "Print the second operand of an add/sub/cmp (arm64/emit.c emitf '%1' RCon)."
+  (declare (ignore k))
   (let* ((c r) (n (con-rawbits c)))
     (cond
       ((/= 0 (ash n -24)) (ae-out e "#~d" n))            ; logimm (asserted by qbe)
@@ -289,7 +290,7 @@ register TID (or return t when TID<0 = 'no scratch available')."
         (ae-out e "~C~a~C~a, ~a~%" (tab-char) name (tab-char) (a64-rname (reg-id (ins-to i)) k) (sa-symbol (ins-arg0 i))))))
   (when (a64-vec-move-p i)              ; not upstream (arm64-vec.lisp)
     (return-from a64-emitins (a64-vec-move e i)))
-  (let ((op (ins-op i)) (s (ae-stream e)))
+  (let ((op (ins-op i)))
     (case op
       ((:nop :keepalive :hold :holdready))
       (:blkaddr (sa-text (sa-blkaddr i (ae-fn e)) e))    ; not upstream (arm64-sbcl.lisp)
@@ -478,7 +479,7 @@ spill slots, and locals."
                    (tab-char) (tab-char)))))
     (ae-out e "~Cret~%" (tab-char))))
 
-(defun a64-block-label (e id) (format nil "~a~d" (tg-asloc) id))
+(defun a64-block-label (e id) (declare (ignore e)) (format nil "~a~d" (tg-asloc) id))
 
 ;;; Not upstream (qbcl #11 S5): the gap a layout segment asks for
 ;;; (target-ops.lisp, blk-segment-gap), here whole instructions.
@@ -489,6 +490,7 @@ spill slots, and locals."
 
 (defun a64-emit-jmp (b e lbl)
   "Emit B's terminator; return the next-block lbl flag (arm64/emit.c switch)."
+  (declare (ignore lbl))
   (case (blk-jmp-type b)
     (:hlt (ae-out e "~Cbrk~C#1000~%" (tab-char) (tab-char)) t)
     (:ret0 (if (lisp-fn-p (ae-fn e))    ; not upstream (arm64-sbcl.lisp)
