@@ -645,7 +645,8 @@ export lisp function o $retasm(o %a) {
   lispretasm $near3
   ret
 }
-# a function or something else in the call's env; a word at NIL + n
+# a function or something else in the call's env; a word at NIL + n, n in the
+# load instruction or (1361) not
 export lisp function o $desig(o %f, o %a) {
 @s
   %c =l lispentry %f, $near2
@@ -663,8 +664,10 @@ export lisp function o $stat(o %a) {
 @s
   %c =l lispstatic 9
   %r =o call lisp %c(o %a)
-  %d =l lispstatic 9
-  %q =o call lisp tail %d(o %r)
+  %e =l lispstatic 1361
+  %s =o call lisp %e(o %r)
+  %d =l lispstatic 1361
+  %q =o call lisp tail %d(o %s)
   ret %q
 }
 # a frame area both functions of a tail call have at 8(4+2) from x29: fa2 gets
@@ -790,6 +793,8 @@ call_lisp:
   ret
 .balign 16
 nilobj: .quad 0,0,one
+.skip 1368-24
+.quad one                    /* at NIL + 1361, past ldur's reach */
 /* the values 2, 4, 6, ..: one, two, three, four of them */
 .macro retn n
   str x30,[x29,#8]

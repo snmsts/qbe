@@ -613,7 +613,8 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
 ;;; What frames, calls and returns need, written once as a list of
 ;;; instructions and rendered as text (sa-text) or words (sa-encode).
 ;;; Registers are ids; +a64-sp+ is sp in :addi / :subi and xzr elsewhere.
-;;;   (:ldr t n off) (:str t n off)  (:str-post t n imm)  (:ldp t t2 n)
+;;;   (:ldr t n off), any OFF up to 65535 (sa-far-loads)  (:ldr-reg t n m)
+;;;   (:str t n off)  (:str-post t n imm)  (:ldp t t2 n)
 ;;;   (:mov d m) (:movi d imm)  (:addi d n imm) (:subi d n imm)
 ;;;   (:cmpi0 n)  (:cmp n m)  (:csel d n m cc)  (:blr n) (:br n) (:ret)
 ;;;   (:bl con) (:b con off)  (:stp t t2 n off)  (:sub d n m) (:lsri d n sh)
@@ -628,9 +629,19 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
     ((:label :note) 0)
     ((:addi :subi) (* 4 (length (sa-imm-parts (fourth insn)))))
     (t 4)))
+(defun sa-far-loads (insns)
+  "INSNS with a load whose offset no `ldr` or `ldur` holds as SBCL has it: the
+offset in x9, then a load at base + x9."
+  (loop for i in insns
+        for off = (and (eq (first i) :ldr) (fourth i))
+        if (and off (sa-unscaled-p off) (not (<= -256 off 255)))
+          do (unless (<= 0 off #xffff) (sa-unsupported (format nil "a load at offset ~d" off)))
+          and collect `(:movi ,+sa-tmp+ ,off)
+          and collect `(:ldr-reg ,(second i) ,(third i) ,+sa-tmp+)
+        else collect i))
 (defun sa-resolve (insns)
   "INSNS with each label in a jump replaced by its distance from the jump."
-  (let ((labels '()) (pos 0))
+  (let ((labels '()) (pos 0) (insns (sa-far-loads insns)))
     (dolist (i insns) (when (eq (first i) :label) (push (cons (second i) pos) labels)) (incf pos (sa-size i)))
     (setf pos 0)
     (loop for i in insns
@@ -661,6 +672,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
                 (out (if (sa-unscaled-p c) (if (eq op :ldr) "ldur" "stur") (if (eq op :ldr) "ldr" "str"))
                      "~a, [~a, #~d]" (r a) (rs b) c))
                ((:ldr-post :str-post) (out (if (eq op :ldr-post) "ldr" "str") "~a, [~a], #~d" (r a) (rs b) c))
+               (:ldr-reg (out "ldr" "~a, [~a, ~a]" (r a) (rs b) (r c)))
                (:and15 (out "and" "~a, ~a, #15" (r a) (r b)))
                (:note)
                (:lit (out "ldr" "~a, ~a" (r a) (sa-symbol b)))
@@ -702,6 +714,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
     (loop for (op a b c d) in (sa-resolve insns)
           do (ecase op
                (:ldr (mem t a b c)) (:str (mem nil a b c))
+               (:ldr-reg (aw e (logior #xf8606800 (ash (hw c) 16) (ash (hw b) 5) (hw a))))
                (:note (funcall a e))
                (:and15 (aw e (logior #x92400c00 (ash (hw b) 5) (hw a))))
                (:lit (a64-reloc e (a64-symname b) :lit19 (con-off b)) (aw e (logior #x58000000 (hw a))))
