@@ -667,6 +667,40 @@ export lisp function o $stat(o %a) {
   %q =o call lisp tail %d(o %r)
   ret %q
 }
+# a frame area both functions of a tail call have at 8(4+2) from x29: fa2 gets
+# fa1's object there, with the argument words below it and its own slots above
+export lisp framearea 2 1 function o $fa1(o %a) {
+@s
+  %fp =l getfp
+  %p =l add %fp, 48
+  storel %a, %p
+  %g =o call lisp $scan(o 2)
+  %gl =l objbits %g
+  %al =l objbits %a
+  %s =l add %gl, %al
+  %so =o mkobj %s
+  %r =o call lisp tail $fa2(o %so, o 4, o 6, o 8, o 10, o 12)
+  ret %r
+}
+export lisp framearea 2 1 function o $fa2(o %a, o %b, o %c, o %d, o %e, o %f) {
+@s
+  %g =o call lisp $scan(o %a)
+  %fp =l getfp
+  %p =l add %fp, 48
+  %v =o load %p
+  %gl =l objbits %g
+  %vl =l objbits %v
+  %el =l objbits %e
+  %fl =l objbits %f
+  %v2 =l mul %vl, 1000
+  %e2 =l mul %el, 100000
+  %f2 =l mul %fl, 10000000
+  %s1 =l add %gl, %v2
+  %s2 =l add %s1, %e2
+  %s3 =l add %s2, %f2
+  %r =o mkobj %s3
+  ret %r
+}
 export lisp function o $recv0() {
 @s
   %r =o call lisp $ret0()
@@ -931,7 +965,7 @@ scan: str x30,[x29,#8]
 typedef uint64_t u;
 u stack[4096] __attribute__((aligned(16))); u *cstack = stack; u rawseen;
 extern u call_lisp(void*, u, u*, u, u*, u*);
-extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ccall[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
+extern char id[], add3[], via6[], viaobj[], tailobj[], tail6[], env[], count[], ret0[], ret3[], recv1[], recv5[], recv0[], fa1[], spill[], mvlast[], mvcall[], fxcall[], fxtail[], ubcall[], fxenv[], fxin[], lits[], retmv[], tcv[], retasm[], desig[], stat[], ccall[], ret2v[], ret3v[], ret4v[], five2[], one1[], catch[], protect[], more0[], more1[], more3[], more5[], ck22[], ck0[], ck13[], ck02[], ck1[], ck3[], three[], one[], five[];
 static int fails, checks; static u o[9];
 #define CHECK(n, g, w) do { checks++; if ((u)(g) != (u)(w)) { fails++; printf(\"FAIL %s: %lx, not %lx\\n\", n, (u)(g), (u)(w)); } } while (0)
 extern u nilobj[]; u ccalls;
@@ -968,6 +1002,7 @@ int main(void) {
   CHECK(\"ret3\", o[0], 2); CHECK(\"ret3\", o[1], 4); CHECK(\"ret3\", o[2], 2); CHECK(\"ret3\", o[4], 6); CHECK(\"ret3\", o[3] & 15, 7);
   run(\"recv1\", recv1, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv1\", o[0], 1004);
   run(\"recv5\", recv5, 0, 1, 2, 0, 0, 0, 0); CHECK(\"recv5\", o[0], 10008);
+  run(\"fa1\", fa1, 0, 1, 14, 0, 0, 0, 0); CHECK(\"fa1\", o[0], 121014016);
   run(\"recv0\", recv0, 0, 0, 0, 0, 0, 0, 0); CHECK(\"recv0\", o[0] & 15, 7);
   run(\"fxcall\", fxcall, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxcall\", o[0], 6 + 40 + 300 + 6000 + 600000 + 6);
   run(\"fxtail\", fxtail, 0, 1, 6, 0, 0, 0, 0); CHECK(\"fxtail\", o[0], 4 + 60 + 600 + 6000 + 600000);
@@ -1076,6 +1111,10 @@ int main(void) {
   %e =l load %p
   %r =o call lisp %e(env %b, o %a)
   ret %r
+}")
+            ("2 stack arguments, more than framearea's 1" "export lisp framearea 1 1 function o $f(o %a, o %b, o %c, o %d, o %e, o %f) {
+@s
+  ret %f
 }")
             ("function of the C convention" "export function l $f(l %a) {
 @s

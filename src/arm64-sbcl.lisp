@@ -559,7 +559,6 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
   "abi1 of arm64_sbcl: SBCL's convention, for `lisp` functions only."
   (lisp-conv-check fn)
   (unless (lisp-fn-p fn) (sa-unsupported (format nil "function of the C convention: ~a" (fn-name fn))))
-  (when (fn-lispframek fn) (sa-unsupported "framearea function"))
   ;; the convention passes a tagged immediate as any object
   (dolist (b (fn-blocks fn))
     (dolist (i (blk-ins b))
@@ -771,13 +770,22 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
 
 ;;; ----------------------------------------------------------- frames
 (defun sa-raw-bytes (fn) (+ (fn-outarea fn) (logandc2 (+ (* 4 (fn-slot fn)) 15) 15)))
+(defun sa-oslot-start (fn)
+  "The offset from x29 of FN's first object slot: past the stack arguments.
+With `framearea K N` (amd64-sbcl.lisp, lisp-argarea): past K words for them and
+the N words of the area, at 8(4+K) from x29 whatever the function's own slots.
+The collector sees the area: objects only."
+  (let ((k (fn-lispframek fn)) (n (fn-lispstk fn)))
+    (when (and k (> n k))
+      (sa-unsupported (format nil "~d stack arguments, more than framearea's ~d" n k)))
+    (* 8 (+ +sa-frame-words+ (if k (+ k (fn-lispframen fn)) n)))))
 (defun sa-control-bytes (fn)
-  (+ (* 8 (+ +sa-frame-words+ (fn-lispstk fn))) (* 4 (fn-oslot fn))))
+  (+ (sa-oslot-start fn) (* 4 (fn-oslot fn))))
 
 (defun sa-slot (r fn)
   "The base register and byte offset of slot R."
   (let ((s (slot-ref-n r)))
-    (cond ((>= s +oslot0+) (values +sa-cfp+ (+ (* 8 (+ +sa-frame-words+ (fn-lispstk fn))) (* 4 (- s +oslot0+)))))
+    (cond ((>= s +oslot0+) (values +sa-cfp+ (+ (sa-oslot-start fn) (* 4 (- s +oslot0+)))))
           ((< s 0) (values +sa-cfp+ (* 8 (+ +sa-frame-words+ (floor (- (- s) 4) 2)))))
           (t (values +a64-sp+ (+ (fn-outarea fn) (* 4 s)))))))
 
