@@ -93,10 +93,29 @@
         (return fmt)))))
 
 ;;; ------------------------------------------------------------------ slots
+(defun a64-oslot-base (fn)
+  "Not upstream: where FN's object slots start, above the ordinary ones."
+  (logand (+ (fn-slot fn) 1) -2))
+
+(defun a64-nslot (fn)
+  "FN's slots, the object ones included, in 4-byte units."
+  (if (zerop (fn-oslot fn)) (fn-slot fn) (+ (a64-oslot-base fn) (fn-oslot fn))))
+
+(defun a64-swap-scratch (i)
+  "The register the swap I goes through.  Not upstream: two objects swap
+through the reserved boxed one, where the GC sees the one in passing."
+  (cond ((/= (cls-base (ins-cls i)) 0) +a64-v31+)
+        ((not (tg-banks)) +a64-ip1+)
+        (t (let ((k0 (reg-bank (reg-id (ins-arg0 i)))) (k1 (reg-bank (reg-id (ins-arg1 i)))))
+             (unless (= k0 k1) (error "qbe: a swap of an object and a word"))
+             (if (= k0 2) (target-boxed-scratch *target*) +a64-ip1+)))))
+
 (defun a64-slot (r e)
   "arm64/emit.c slot: RSlot R -> byte offset off x29."
   (let ((s (slot-ref-n r)) (fn (ae-fn e)))
     (cond
+      ((>= s +oslot0+)                 ; not upstream (qbcl #41, P7): an object
+       (+ 16 (ae-padding e) (* 4 (+ (a64-oslot-base fn) (- s +oslot0+)))))
       ((= s -1) (+ 16 (ae-frame e)))
       ((< s 0) (+ 16 (ae-frame e)
                   (if (fn-vararg fn) (tg-vararg-save) 0)
@@ -132,9 +151,9 @@
                (incf p)
                (case d
                  (#\W (setf k :w)) (#\L (setf k :l)) (#\S (setf k :s)) (#\D (setf k :d))
-                 (#\? (write-string (if (= (cls-base (ins-cls i)) 0)
-                                        (a64-rname +a64-ip1+ (ins-cls i))
-                                        (a64-rname +a64-v31+ (ins-cls i))) s)
+                 (#\? (write-string (a64-rname (if (eq (ins-op i) :swap) (a64-swap-scratch i)
+                                                    (if (= (cls-base (ins-cls i)) 0) +a64-ip1+ +a64-v31+))
+                                                (ins-cls i)) s)
                       (return))
                  ((#\= #\0) (write-string (a64-rname (reg-id (a64-getarg d i)) k) s) (return))
                  (#\1 (let ((r (ins-arg1 i)))
@@ -242,7 +261,7 @@ register TID (or return t when TID<0 = 'no scratch available')."
   "arm64/emit.c emitins: emit one instruction, handling the special cases."
   (let ((op (ins-op i)) (s (ae-stream e)))
     (case op
-      (:nop)
+      ((:nop :keepalive))
       (:dbgloc)                                          ; debug info: skipped
       (:copy (a64-emit-copyins i e))
       (:addr
@@ -318,9 +337,9 @@ spill slots, and locals."
   (let ((fn (ae-fn e)) (o 0))
     (loop for rc across *arm64-rclob*
           do (incf o (logand 1 (ash (fn-reg fn) (- rc)))))
-    (let ((f (logand (+ (fn-slot fn) 3) -4)))
+    (let ((f (logand (+ (a64-nslot fn) 3) -4)))
       (incf o (logand o 1))
-      (setf (ae-padding e) (* 4 (- f (fn-slot fn)))
+      (setf (ae-padding e) (* 4 (- f (a64-nslot fn)))
             (ae-frame e) (+ (* 4 f) (* 8 o))))))
 
 ;;; ------------------------------------------------------------------ fn emit
@@ -484,9 +503,12 @@ spill slots, and locals."
   "Full arm64 backend (main.c func, T.cansel=0 -> NO ifconvert): abi0,
 SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
   ;; not upstream (qbcl (ロ)): class `o` is amd64 only until the bank split (stage 3)
-  (when (gcr-has-o-p fn) (error "qbe: class o is not supported on arm64 yet: ~a" (fn-name fn)))
+  (when (and (gcr-has-o-p fn) (not (tg-banks)))
+    (error "qbe: class o is not supported on ~a: ~a" (target-name *target*) (fn-name fn)))
   (funcall (target-abi0 *target*) fn)
-  (fill-cfg fn) (fill-use fn) (promote fn) (fill-use fn)
+  (fill-cfg fn) (fill-use fn)
+  (when (gcr-has-o-p fn) (gcr-check-classes fn))
+  (promote fn) (fill-use fn)
   ;; not upstream (qbcl #11): the temps before SSA, for dbg-snapshot
   (let ((n0 (fn-ntmp fn)))
     (ssa fn) (fill-use fn)
@@ -495,12 +517,16 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
   (fill-use fn) (fill-dom fn)
   (gvn fn) (fill-cfg fn) (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
+  (gcroots fn)                          ; not upstream: nothing without class `o`
   (arm64-abi fn) (simpl fn) (fill-cfg fn) (fill-use fn)
   (arm64-isel fn)
   (materialize-regs fn)
   (fill-cfg fn) (be-fill-live fn) (fill-loop fn) (fill-cost fn)
   (dbg-final-live fn) ; not upstream (qbcl #11 S3)
-  (spill fn) (rega fn)
+  (spill fn)
+  (when (tg-banks) (gcr-check-spill fn)) ; not upstream (qbcl #41, P7)
+  (rega fn)
+  (when (tg-banks) (gcr-lower-banks fn))
   (fill-cfg fn) (simpljmp fn) (fill-cfg fn))
 
 (defun a64-emit-data (d s)

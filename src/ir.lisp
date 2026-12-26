@@ -114,6 +114,7 @@
   (nblk     0)
   ;; backend (spill/rega): stack-slot bytes, used-register mask, RMem table
   (slot     0)
+  (oslot 0)                           ; not upstream (qbcl #41, P7): object spill slots, in 4-byte units (target-banks)
   (reg      0)
   (mem      nil)
   (salign   0)
@@ -219,7 +220,11 @@ Read by target-independent passes too (cfg, gvn, spill), so defined here."
   (alias nil)               ; alias analysis (alias.c); filled by fill-alias
   ;; not upstream (qbcl (ロ)): the temp held a Lisp object (class `o`) before
   ;; gcroots lowered it to `l` (gcroots.lisp).  Kept across fill-use.
-  (boxed nil))
+  (boxed nil)
+  ;; not upstream (qbcl #41, P7): on a target with register banks, for a word
+  ;; that points into objects (gcroots.lisp): the temps holding them.  Where
+  ;; the word is live they must be in registers.
+  (bases nil))
 
 (defstruct (use-rec (:constructor make-use-rec (type bid payload)))
   type                       ; :phi :ins :jmp

@@ -90,6 +90,16 @@ Idempotent guard via fn-regs?.  After this, spill/rega/emit see QBE's layout."
 ;;; live.c filllive, post-isel (full): register liveness (rglob / RCall
 ;;; retregs / argregs / caller-save pressure) plus RMem base/index.
 
+(defun tid-bank (tid fn)
+  "The register bank of temp or register TID: by its class, or, for a register
+on a target with banks (target.lisp), by its mask."
+  (cond ((not (tg-banks)) (cls-base (tmp-cls (aref (fn-tmp fn) tid))))
+        ((< tid +tmp0+) (reg-bank tid))
+        (t (cls-bank (tmp-cls (aref (fn-tmp fn) tid))))))
+
+(defun cls-bank (k)
+  (if (and (eq k :o) (tg-banks)) 2 (cls-base k)))
+
 (defun be-bset (r b nlv fn)
   "live.c bset: record use of operand R in block B, bumping the nlive[] count
 for its class the first time it enters B's live-in."
@@ -97,7 +107,7 @@ for its class the first time it enters B's live-in."
     (when tid
       (bs-set (blk-gen b) tid)
       (unless (bs-has (blk-in b) tid)
-        (incf (aref nlv (cls-base (tmp-cls (aref (fn-tmp fn) tid)))))
+        (incf (aref nlv (tid-bank tid fn)))
         (bs-set (blk-in b) tid)))))
 
 (defun be-arg-bset (r b nlv fn)
@@ -117,7 +127,7 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
   (let ((nt (fn-ntmp fn)))
     (dolist (b (fn-blocks fn))
       (setf (blk-in b) (bs-make nt) (blk-out b) (bs-make nt) (blk-gen b) (bs-make nt)))
-    (let ((v (bs-make nt)) (u (bs-make nt)) (chg t) (nlv (make-array 2)) (m (make-array 2)))
+    (let* ((v (bs-make nt)) (u (bs-make nt)) (chg t) (nk (tg-nbanks)) (nlv (make-array nk)) (m (make-array nk)))
       (loop while chg do
         (setf chg nil)
         (loop for n from (1- (fn-nblk fn)) downto 0
@@ -130,41 +140,41 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
           (bs-set-regmask (blk-out b) (tg-rglob))                 ; |= rglob
           (bs-copy (blk-in b) (blk-out b))
           (do-bset (tid (blk-in b))
-            (incf (aref nlv (cls-base (tmp-cls (aref (fn-tmp fn) tid))))))
+            (incf (aref nlv (tid-bank tid fn))))
           (let ((ja (blk-jmp-arg b)))
             (if (call-ref-p ja)
                 (multiple-value-bind (regs ni nf) (tg-retregs (call-ref-val ja))
                   (dolist (rid regs) (bs-set (blk-in b) rid))
-                  (setf (aref nlv 0) ni (aref nlv 1) nf))
+                  (replace nlv (regs-by-bank regs ni nf)))
                 (be-bset ja b nlv fn)))
-          (setf (blk-nlive b) (list (aref nlv 0) (aref nlv 1)))
+          (setf (blk-nlive b) (coerce nlv 'list))
           (dolist (i (reverse (blk-ins b)))
             ;; caller-save pressure across a call (retregs off, argregs on)
             (when (call-ins-p i)
               (multiple-value-bind (rr ni nf) (tg-retregs (call-ref-val (ins-arg1 i)))
                 (dolist (rid rr) (bs-clr (blk-in b) rid))
-                (decf (aref nlv 0) ni) (decf (aref nlv 1) nf))
-              (dotimes (k 2)
-                (incf (aref nlv k) (aref (tg-nrsave) k))
+                (map-into nlv #'- nlv (regs-by-bank rr ni nf)))
+              (dotimes (k nk)
+                (incf (aref nlv k) (bank-nrsave k))
                 (when (> (aref nlv k) (nth k (blk-nlive b)))
                   (setf (nth k (blk-nlive b)) (aref nlv k))))
               (multiple-value-bind (ar ni nf) (tg-argregs (call-ref-val (ins-arg1 i)))
-                (setf (aref m 0) ni (aref m 1) nf)
+                (replace m (regs-by-bank ar ni nf))
                 (dolist (rid ar) (bs-set (blk-in b) rid)))
-              (dotimes (k 2)
-                (decf (aref nlv k) (aref (tg-nrsave) k))
+              (dotimes (k nk)
+                (decf (aref nlv k) (bank-nrsave k))
                 (incf (aref nlv k) (aref m k))))
             (let ((to (ins-to i)))
               (let ((tid (ref-tid to)))
                 (when tid
                   (when (bs-has (blk-in b) tid)
-                    (decf (aref nlv (cls-base (tmp-cls (aref (fn-tmp fn) tid))))))
+                    (decf (aref nlv (tid-bank tid fn))))
                   (bs-set (blk-gen b) tid)
                   (bs-clr (blk-in b) tid))))
             (be-arg-bset (ins-arg0 i) b nlv fn)
             (be-arg-bset (ins-arg1 i) b nlv fn)
             (dolist (x (ins-xargs i)) (be-arg-bset x b nlv fn))   ; qbcl #27 option (c)
-            (dotimes (k 2)
+            (dotimes (k nk)
               (when (> (aref nlv k) (nth k (blk-nlive b)))
                 (setf (nth k (blk-nlive b)) (aref nlv k))))))))))
 
@@ -188,7 +198,7 @@ Distinct from ssa.lisp's pre-isel fill-live (which omits registers)."
   (loopiter fn
     (lambda (hd b)
       (bs-union (blk-gen hd) (blk-gen b))
-      (dotimes (k 2)
+      (dotimes (k (tg-nbanks))
         (when (> (nth k (blk-nlive b)) (nth k (blk-nlive hd)))
           (setf (nth k (blk-nlive hd)) (nth k (blk-nlive b)))))))
   (let ((tmps (fn-tmp fn)))

@@ -72,6 +72,7 @@ case "$OS" in
     run amd64-overflow
     run amd64-test-zero
     run arm64-ops
+    run arm64-banks
     run amd64-lea
     run amd64-fcmp-signal
     run amd64-divrem

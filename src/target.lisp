@@ -109,6 +109,18 @@
                        ; IL is refused (target-op-check), never split into
                        ; scalars: IL with `v` for a target without such
                        ; registers is a client's mistake
+  (banks nil)          ; not upstream (qbcl #41, P7): NIL, or how this target
+                       ; divides its registers by what they may hold, for a GC
+                       ; that knows a value's kind by its place (SBCL's precise
+                       ; collectors): the vector #(RAW FP BOXED) of register
+                       ; masks, disjoint, every register in one.  Class `o`
+                       ; then lasts through register allocation: an object is
+                       ; only ever in a BOXED register or an object slot
+                       ; (+oslot0+), any other word only in a RAW register or
+                       ; an ordinary slot.  NIL (amd64: the GC scans registers
+                       ; and stack conservatively): gcroots lowers `o` to `l`.
+  (boxed-scratch -1)   ; not upstream: with BANKS, the reserved BOXED register
+                       ; that swaps two objects; -1 without
   litsec)              ; arm64 emitfin: read-only literal sections by log2 size-4
 
 ;;; The active target.  Bound (usually let-bound per compile) by the driver.
@@ -170,6 +182,43 @@ platform's rule would be a silent miscompile."
 (defun reg-fp-p (id)
   "Is register id ID a floating-point register on the current target?"
   (and (<= (tg-fpr0) id) (< id (+ (tg-fpr0) (tg-nfpr)))))
+
+;;; Not upstream (qbcl #41, P7): register banks (target-banks).  Bank 0 is the
+;;; general registers, 1 the float ones; on a target with BANKS 0 is what is
+;;; not an object, and 2 holds objects.
+(defconstant +oslot0+ (ash 1 20)
+  "First number of the object slots (spill slots of class `o` on a target with
+banks), counted in 4-byte units as the ordinary ones are, from 0 up.")
+
+(defun tg-banks () (and (boundp '*target*) (target-banks *target*)))
+(defun tg-nbanks () (if (tg-banks) 3 2))
+
+(defun bank-count (k)
+  "How many registers bank K has."
+  (let ((banks (tg-banks)))
+    (cond (banks (logcount (aref banks k)))
+          ((= k 0) (tg-ngpr))
+          (t (tg-nfpr)))))
+
+(defun reg-bank (id)
+  "The bank of register ID on a target with banks."
+  (or (position-if (lambda (m) (logbitp id m)) (tg-banks))
+      (error "qbe: register ~d is in no bank" id)))
+
+(defun bank-nrsave (k)
+  "How many caller-save registers bank K has."
+  (let ((banks (tg-banks)))
+    (if banks
+        (logcount (logand (aref banks k) (tg-rsave-mask)))
+        (aref (tg-nrsave) k))))
+
+(defun regs-by-bank (regs ngp nfp)
+  "How many of the registers REGS are in each bank; NGP and NFP, as the mask
+decoder counted them, on a target without banks."
+  (if (tg-banks)
+      (let ((v (make-array 3 :initial-element 0)))
+        (dolist (r regs v) (incf (aref v (reg-bank r)))))
+      (vector ngp nfp)))
 
 (defun lisp-target-p ()
   "Not upstream: does the current target implement SBCL's Lisp convention

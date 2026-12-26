@@ -358,7 +358,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 
 (defun aenc-swap (e i)
   (let* ((cls (ins-cls i)) (fp (member cls '(:s :d)))
-         (tmp (if fp *a64-v31-reg* (a64rg +a64-ip1+)))
+         (tmp (if fp *a64-v31-reg* (a64rg (a64-swap-scratch i))))
          (a0 (ins-arg0 i)) (a1 (ins-arg1 i)))
     (aenc-mov-reg e tmp a0 cls fp)
     (aenc-mov-reg e a0 a1 cls fp)
@@ -458,7 +458,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
 (defun aenc-ins (e i)
   (let ((op (ins-op i)) (cls (ins-cls i)))
     (cond
-      ((eq op :nop))
+      ((member op '(:nop :keepalive)))
       ((eq op :copy) (aenc-copy e i))
       ((and (member cls '(:s :d)) (member op '(:add :sub :mul :div)))
        (aenc-fbin e i op))

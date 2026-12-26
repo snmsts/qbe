@@ -82,18 +82,27 @@
     (t
      (let ((r (tmp-visit (ra-tmp t*))))
        (when (or (= r -1) (bs-has (rmap-b m) r)) (setf r (ra-hint t*)))
+       ;; not upstream (qbcl #41, P7): a hint from the other bank is none
+       (when (and (/= r -1) (tg-banks) (/= (reg-bank r) (tid-bank t* *ra-fn*))) (setf r -1))
        (when (or (= r -1) (bs-has (rmap-b m) r))
          (when try (return-from ra-ralloctry nil))
          (let* ((regs (logior (tmp-hint-m (ra-tmp (phicls t* *ra-tmp*)))
                               (bs-regmask (rmap-b m))))
                 (r0 (if (= (cls-base (tmp-cls (ra-tmp t*))) 0) (tg-gpr0) (tg-fpr0)))
                 (r1 (+ r0 (if (= (cls-base (tmp-cls (ra-tmp t*))) 0) (tg-ngpr) (tg-nfpr)))))
-           (setf r
+           (when (tg-banks)             ; not upstream: only this bank's
+             (let ((mask (aref (tg-banks) (tid-bank t* *ra-fn*))))
+               (setf r (or (loop for rr from r0 below r1
+                                 when (and (logbitp rr mask) (not (logbitp rr regs))) return rr)
+                           (loop for rr from r0 below r1
+                                 when (and (logbitp rr mask) (not (bs-has (rmap-b m) rr))) return rr)
+                           (error "no more regs")))))
+           (unless (tg-banks) (setf r
                  (or (loop for rr from r0 below r1
                            when (not (logbitp rr regs)) return rr)
                      (loop for rr from r0 below r1
                            when (not (bs-has (rmap-b m) rr)) return rr)
-                     (error "no more regs")))))
+                     (error "no more regs"))))))
        ;; Found:
        (ra-radd m t* r)
        (ra-sethint t* r)
@@ -175,7 +184,7 @@
 
 (defun clsmerge2 (a b)
   "*k |= pm.cls with Kw|Kl==Kl, Ks|Kd==Kd (rega.c pmrec asserts same KBASE)."
-  (let ((rank (lambda (k) (ecase k (:w 0) (:l 1) (:s 2) (:d 3) (:v 4)))))   ; :v: qbcl #41
+  (let ((rank (lambda (k) (ecase k (:w 0) (:l 1) (:o 1.5) (:s 2) (:d 3) (:v 4)))))   ; :v: qbcl #41
     (if (> (funcall rank b) (funcall rank a)) b a)))
 
 (defun ra-pmgen ()

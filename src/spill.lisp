@@ -14,7 +14,8 @@
 
 ;;; spill-local statics (spill.c file-scope): bound per spill() call.
 (defvar *sp-fn*)
-(defvar *sp-mask*)      ; #(gp-mask fp-mask), class masks over the id space
+(defvar *sp-mask*)      ; #(gp-mask fp-mask), class masks over the id space; one per bank (target.lisp)
+(defvar *sp-oslot* 0)   ; not upstream: next object slot (target-banks)
 (defvar *sp-locs*)      ; stack bytes already used by locals (fn->slot)
 (defvar *sp-slot4*)     ; next 4-byte slot
 (defvar *sp-slot8*)     ; next 8-byte slot
@@ -43,6 +44,12 @@
   (assert (>= tid +tmp0+) () "cannot spill register")
   (let* ((tm (sp-tmp tid)) (s (tmp-slot tm)))
     (when (= s -1)
+      (when (tmp-bases tm)              ; not upstream (qbcl #41, P7)
+        (error "qbe: ~a: ~a points into an object and has no register" (fn-name *sp-fn*) (tmp-name tm)))
+      (when (= (cls-bank (tmp-cls tm)) 2)
+        (setf (tmp-slot tm) (+ +oslot0+ *sp-oslot*))
+        (incf *sp-oslot* 2)
+        (return-from sp-slot (make-slot-ref (tmp-slot tm))))
       (cond
         ;; not upstream (qbcl #41): class v takes 16 bytes, from the 8-byte
         ;; units (8-byte aligned, as SBCL's complex-double-stack: the code
@@ -101,8 +108,19 @@ spill the rest (spill.c limit)."
         (loop for j from 0 below lim do (bs-set bs (aref tarr j)))
         (loop for j from lim below nt do (sp-slot (aref tarr j)))))))
 
+(defun sp-limit-banks (b1 less f)
+  "sp-limit2 on a target with banks: each limited to its registers but LESS."
+  (let ((parts (loop for k from 0 below 3
+                     collect (let ((p (bs-copy-new b1))) (bs-inter p (aref *sp-mask* k)) p))))
+    (bs-zero b1)
+    (loop for p in parts for k from 0
+          do (sp-limit p (- (bank-count k) (aref less k)) f)
+             (bs-union b1 p))))
+
 (defun sp-limit2 (b1 k1 k2 f)
   "spill.c limit2: split B1 by class, limit gp to ngpr-k1 and fp to nfpr-k2."
+  (when (tg-banks)                      ; not upstream (qbcl #41, P7)
+    (return-from sp-limit2 (sp-limit-banks b1 (vector k1 k2 0) f)))
   (let ((b2 (bs-copy-new b1)))
     (bs-inter b1 (aref *sp-mask* 0))
     (bs-inter b2 (aref *sp-mask* 1))
@@ -127,7 +145,7 @@ spill the rest (spill.c limit)."
   "Emit a store of temp R to slot S (spill.c store; no-op if S=-1)."
   (when (/= s -1)
     (emit (ecase (tmp-cls (sp-tmp (ref-tid r)))
-            (:w :storew) (:l :storel) (:s :stores) (:d :stored) (:v :storev))   ; :v: qbcl #41
+            (:w :storew) ((:l :o) :storel) (:s :stores) (:d :stored) (:v :storev))   ; :v: qbcl #41
           :w nil r (make-slot-ref s))))
 
 (defun sp-regcpy (i) (and (eq (ins-op i) :copy) (reg-p (ins-arg0 i))))
@@ -158,7 +176,9 @@ loopy as BV) or bring only V's still-unspilled temps."
     (if (and (> i 0) (eq (ins-op (aref vec (1- i))) :call))
         (let ((mask (call-ref-val (ins-arg1 (aref vec (1- i))))))
           (dolist (rid (tg-retregs mask)) (bs-clr v rid))
-          (sp-limit2 v (aref (tg-nrsave) 0) (aref (tg-nrsave) 1) nil)
+          (if (tg-banks)
+              (sp-limit-banks v (vector (bank-nrsave 0) (bank-nrsave 1) (bank-nrsave 2)) nil)
+              (sp-limit2 v (aref (tg-nrsave) 0) (aref (tg-nrsave) 1) nil))
           (setf r (tg-rsave-mask))
           (dolist (rid (tg-argregs mask)) (bs-set v rid)))
         (progn (sp-limit2 v 0 0 nil) (setf r (bs-regmask v))))
@@ -172,14 +192,16 @@ loopy as BV) or bring only V's still-unspilled temps."
   "Spill code insertion (requires spill costs, rpo, liveness).  Rewrites blocks
 in place and replaces in/out with register-resident sets (spill.c spill)."
   (let* ((*sp-fn* fn) (nt (fn-ntmp fn))
-         (*sp-mask* (vector (bs-make nt) (bs-make nt)))
+         (*sp-mask* (coerce (loop repeat (tg-nbanks) collect (bs-make nt)) 'vector)) (*sp-oslot* 0)
          (*sp-locs* (fn-slot fn)) (*sp-slot4* 0) (*sp-slot8* 0) (*sp-fst* nil)
          (u (bs-make nt)) (v (bs-make nt)) (w (bs-make nt)))
     ;; class masks: reg gp/fp by id range, user temps by KBASE(cls)
     (dotimes (tid nt)
       (let ((k 0))
         (when (and (>= tid (tg-fpr0)) (< tid (+ (tg-fpr0) (tg-nfpr)))) (setf k 1))
-        (when (>= tid +tmp0+) (setf k (cls-base (tmp-cls (aref (fn-tmp fn) tid)))))
+        ;; not upstream: with banks, register ids no mask names stay in 0
+        (when (and (tg-banks) (< tid +tmp0+) (logbitp tid (aref (tg-banks) 2))) (setf k 2))
+        (when (>= tid +tmp0+) (setf k (cls-bank (tmp-cls (aref (fn-tmp fn) tid)))))
         (bs-set (aref *sp-mask* k) tid)))
     (loop for n from (1- (fn-nblk fn)) downto 0
           for b = (aref (fn-rpo fn) n) do
@@ -192,8 +214,8 @@ in place and replaces in/out with register-resident sets (spill.c spill)."
           (hd                             ; back-edge into a loop header
            (bs-zero v)
            (bs-set-regmask (blk-gen hd) (tg-rglob))                  ; don't spill regs
-           (dotimes (k 2)
-             (let ((count (if (= k 0) (tg-ngpr) (tg-nfpr))))
+           (dotimes (k (tg-nbanks))
+             (let ((count (bank-count k)))
                (bs-copy u (blk-out b)) (bs-inter u (aref *sp-mask* k))
                (bs-copy w u) (bs-inter u (blk-gen hd)) (bs-diff w (blk-gen hd))
                (if (< (bs-count u) count)
@@ -264,6 +286,12 @@ in place and replaces in/out with register-resident sets (spill.c spill)."
                  (dolist (a (ins-xargs i))
                    (when (or (tmp-p a) (reg-p a))
                      (bs-set v (ref-tid a)) (bs-set w (ref-tid a))))
+                 ;; not upstream (qbcl #41, P7): the objects a live address
+                 ;; points into stay in registers, first of all
+                 (when (tg-banks)
+                   (do-bset (tid v +tmp0+)
+                     (dolist (base (tmp-bases (sp-tmp tid)))
+                       (when (bs-has v (tmp-id base)) (bs-set w (tmp-id base))))))
                  (bs-copy u v)
                  (sp-limit2 v 0 0 w)
                  (dolist (a (ins-xargs i))
@@ -300,6 +328,7 @@ in place and replaces in/out with register-resident sets (spill.c spill)."
         (setf (blk-ins b) *emitted*)))
     ;; align locals to 16 bytes (NAlign==3)
     (incf *sp-slot8* (logand *sp-slot8* 3))
+    (setf (fn-oslot fn) *sp-oslot*)     ; not upstream (target-banks)
     (incf (fn-slot fn) *sp-slot8*)))
 
 ;;; ------------------------------------------------------------ sink reloads

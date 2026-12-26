@@ -181,9 +181,14 @@ use as one) or of a declared target op."
   (let ((variant (gcroots-variant))
         (taint (make-hash-table :test 'eq))    ; derived tmp (address arithmetic) -> bases
         (deriv (make-hash-table :test 'eq))    ; any arithmetic from an object (:c) -> bases
-        (alias (make-hash-table :test 'eq)))   ; word tmp holding an object's bits
+        (alias (make-hash-table :test 'eq))    ; word tmp holding an object's bits
+        (banks (tg-banks)))                    ; objects in places of their own (target.lisp)
     (setf *gcr-stat-keepalives* 0 *gcr-stat-misses* 0 *gcr-stat-fn* (fn-name fn))
-    (labels ((obj-p (r) (and (tmp-p r) (or (eq (tmp-cls r) :o) (gethash r alias))))
+    (labels ((obj-p (r) (and (tmp-p r) (or (eq (tmp-cls r) :o)
+                                           ;; a GC that goes by place does not see a
+                                           ;; word that has an object's bits (P7)
+                                           (and (not banks) (gethash r alias)))))
+             (exact (r) (and banks (tmp-p r) (gethash r alias)))
              (bases (r)
                ;; the temps that keep R's object visible: an object or an alias
                ;; is its own base (a word with the full tagged bits pins the
@@ -206,6 +211,8 @@ use as one) or of a declared target op."
                    (let ((to (phi-to p)))
                      (when (and (not (eq (phi-cls p) :o)) (not (gethash to alias))
                                 (some (lambda (pa) (obj-p (cdr pa))) (phi-args p)))
+                       (when banks
+                         (gcr-fail fn "the word phi ~a takes an object" (tmp-name to)))
                        (setf (gethash to alias) t changed t))))
                  (dolist (i (blk-ins b))
                    (let ((to (ins-to i)))
@@ -215,6 +222,8 @@ use as one) or of a declared target op."
                                   (setf (gethash to table) (union bs (gethash to table)) changed t))))
                          (cond
                            ((and (eq (ins-op i) :copy) (eq (ins-cls i) :l) (obj-p (ins-arg0 i)))
+                            (when banks    ; as a derived pointer, but it may be stored
+                              (add deriv (list (ins-arg0 i))) (add taint (list (ins-arg0 i))))
                             (unless (gethash to alias) (setf (gethash to alias) t changed t)))
                            ((eq (ins-op i) :copy)
                             (add deriv (dbases (ins-arg0 i))))
@@ -232,7 +241,10 @@ use as one) or of a declared target op."
         (let ((prev nil))
           (dolist (i (blk-ins b))
             (let ((op (ins-op i)))
-              (when (and (isstore-op op) (tainted (ins-arg0 i)))
+              (when (and banks (eq op :call) (loop for a in prev while (arg-op-p (ins-op a))
+                                                   thereis (tainted (ins-arg0 a))))
+                (gcr-fail fn "a call takes the address of an object: nothing keeps it there"))
+              (when (and (isstore-op op) (tainted (ins-arg0 i)) (not (exact (ins-arg0 i))))
                 (gcr-fail fn "the derived pointer ~a is stored" (tmp-name (ins-arg0 i))))
               (when (and (eq op :mkobj) (tainted (ins-arg0 i)))
                 (gcr-fail fn "the derived pointer ~a is made an object" (tmp-name (ins-arg0 i))))
@@ -291,10 +303,13 @@ use as one) or of a declared target op."
                                       (eq (blk-jmp-arg b) r)
                                       (some (lambda (j) (or (eq (ins-arg0 j) r) (eq (ins-arg1 j) r))) rest)))
                          (gcr-fail fn "the tagged word ~a is used after its mkobj" (tmp-name r)))))))
+      ;; not upstream (qbcl #41, P7): with banks, an address into an object
+      ;; lasts from just before its use to the use (gcr-remat)
+      (when banks (gcr-remat fn taint))
       ;; 4. which values keep their bases alive (the switch), and the misses
       ;; of :a: address operands holding a value derived by arithmetic that
       ;; :a does not count
-      (let ((keep (ecase variant (:a taint) (:c deriv))))
+      (let ((keep (if banks taint (ecase variant (:a taint) (:c deriv)))))
         (dolist (b (fn-blocks fn))
           (dolist (i (blk-ins b))
             (loop for n from 0 for r in (list (ins-arg0 i) (ins-arg1 i))
@@ -338,11 +353,12 @@ use as one) or of a declared target op."
                     (setf (blk-ins b) (nreverse out))))))))))
     ;; 6. lower: from here on an object is a word
     (dolist (b (fn-blocks fn))
+      ;; (with banks `o` stays, for liveness, spill and rega: gcr-lower-banks)
       (dolist (p (blk-phis b))
-        (when (eq (phi-cls p) :o)
+        (when (and (eq (phi-cls p) :o) (not (tg-banks)))
           (setf (tmp-boxed (phi-to p)) t (phi-cls p) :l)))
       (dolist (i (blk-ins b))
-        (when (eq (ins-cls i) :o)
+        (when (and (eq (ins-cls i) :o) (not (tg-banks)))
           (when (tmp-p (ins-to i)) (setf (tmp-boxed (ins-to i)) t))
           (setf (ins-cls i) :l))
         (when (member (ins-op i) '(:mkobj :objbits))
@@ -371,3 +387,102 @@ gcroots saw objects in FN."
                 (fn-name fn) (gcroots-variant) *gcr-stat-keepalives* *gcr-stat-misses*
                 (gcr-count-slots fn)))
       (setf *gcr-stat-fn* nil))))
+
+;;; ---------------------------------------------------- register banks (P7)
+;;; Not upstream (qbcl #41, P7).  SBCL's precise collectors (arm64, riscv, ...)
+;;; know a value's kind by its place: what is in a boxed register or on the
+;;; control stack is an object, which the GC may move, rewriting a stack slot
+;;; but never a register (an object in a register of an interrupted context is
+;;; pinned); what is elsewhere it does not look at.  So on a target with banks
+;;; (target.lisp) an object stays class `o` to the end of rega, and an address
+;;; into an object is good only while the object is in a register.
+
+(defun gcr-remat (fn taint)
+  "Compute each derived pointer (a key of TAINT) again right before every
+instruction or jump that uses it, from the objects and words it was computed
+from, and drop the original: it then lives from there to its use, across no
+call and in one block.  Each copy gets its objects as TMP-BASES."
+  (flet ((tainted (r) (and (tmp-p r) (gethash r taint))))
+    (let ((defs (make-hash-table :test 'eq)))
+      (dolist (b (fn-blocks fn))
+        (dolist (i (blk-ins b))
+          (when (tainted (ins-to i)) (setf (gethash (ins-to i) defs) i))))
+      (dolist (b (fn-blocks fn))
+        (let ((out '()) (pending '()) (made (make-hash-table :test 'eq)))
+          ;; PENDING: a call's arguments, which stay right before it
+          (labels ((again (r)
+                     (if (not (tainted r))
+                         r
+                         (or (gethash r made)
+                             (let* ((d (or (gethash r defs) (gcr-fail fn "~a has no definition" (tmp-name r))))
+                                    (a0 (again (ins-arg0 d))) (a1 (again (ins-arg1 d)))
+                                    (to (newtmp "gcr" (ins-cls d) fn)))
+                               (setf (gethash to taint) (gethash r taint)
+                                     (tmp-bases to) (gethash r taint)
+                                     (gethash r made) to)
+                               (push (make-ins :op (ins-op d) :cls (ins-cls d) :to to :arg0 a0 :arg1 a1) out)
+                               to))))
+                   (use (i)
+                     (setf (ins-arg0 i) (again (ins-arg0 i))
+                           (ins-arg1 i) (again (ins-arg1 i)))))
+            (dolist (i (blk-ins b))
+              (cond ((tainted (ins-to i)))     ; the original goes
+                    ((or (arg-op-p (ins-op i)) (eq (ins-op i) :xarg))
+                     (use i) (push i pending))
+                    (t (use i)
+                       (setf out (append pending out) pending '())
+                       (clrhash made)
+                       (push i out))))
+            (setf out (append pending out))
+            (clrhash made)
+            (when (tmp-p (blk-jmp-arg b)) (setf (blk-jmp-arg b) (again (blk-jmp-arg b))))
+            (setf (blk-ins b) (nreverse out)))))
+      (fill-use fn))))
+
+(defun gcr-check-spill (fn)
+  "After spill, before rega, on a target with banks: an object is loaded from
+and stored to an object slot and any other word an ordinary one; and between
+the computation of an address into an object and its last use no call comes
+and the object is not loaded again (the GC may have moved it meanwhile)."
+  (flet ((oslot-p (r) (>= (slot-ref-n r) +oslot0+)))
+    (dolist (b (fn-blocks fn))
+      (let ((live '()))                 ; the addresses computed and still used
+        (loop for (i . rest) on (blk-ins b)
+              do (when (and (eq (ins-op i) :load) (slot-ref-p (ins-arg0 i))
+                            (not (eq (oslot-p (ins-arg0 i)) (eq (ins-cls i) :o))))
+                   (gcr-fail fn "a slot of the wrong kind is loaded"))
+                 (when (and (isstore-op (ins-op i)) (slot-ref-p (ins-arg1 i)) (tmp-p (ins-arg0 i))
+                            (not (eq (oslot-p (ins-arg1 i)) (eq (tmp-cls (ins-arg0 i)) :o))))
+                   (gcr-fail fn "~a is stored in a slot of the wrong kind" (tmp-name (ins-arg0 i))))
+                 (setf live (remove-if-not
+                             (lambda (d) (or (eq d (blk-jmp-arg b))
+                                             (some (lambda (j) (ins-reads-p j d)) (cons i rest))))
+                             live))
+                 (dolist (d live)
+                   (when (or (eq (ins-op i) :call)
+                             (and (tmp-p (ins-to i)) (member (ins-to i) (tmp-bases d))))
+                     (when (or (eq d (blk-jmp-arg b)) (some (lambda (j) (ins-reads-p j d)) rest))
+                       (gcr-fail fn "~a, an address into an object, is used after the object may have moved"
+                                 (tmp-name d)))))
+                 (when (and (tmp-p (ins-to i)) (tmp-bases (ins-to i))) (push (ins-to i) live)))))))
+
+(defun ins-reads-p (i tm)
+  (or (eq (ins-arg0 i) tm) (eq (ins-arg1 i) tm) (member tm (ins-xargs i))))
+
+(defun gcr-check-rega (fn)
+  "After rega, on a target with banks: every instruction of class `o` writes a
+BOXED register or an object slot."
+  (dolist (b (fn-blocks fn))
+    (dolist (i (blk-ins b))
+      (when (and (eq (ins-cls i) :o) (ins-to i))
+        (unless (if (slot-ref-p (ins-to i))
+                    (>= (slot-ref-n (ins-to i)) +oslot0+)
+                    (= 2 (reg-bank (reg-id (ins-to i)))))
+          (gcr-fail fn "an object in ~a" (ins-to i)))))))
+
+(defun gcr-lower-banks (fn)
+  "The end of class `o` on a target with banks: after rega an object's place
+says what it is, and the emitters see words."
+  (gcr-check-rega fn)
+  (dolist (b (fn-blocks fn))
+    (dolist (i (blk-ins b)) (when (eq (ins-cls i) :o) (setf (ins-cls i) :l)))))
