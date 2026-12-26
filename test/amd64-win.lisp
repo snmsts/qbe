@@ -801,6 +801,50 @@ export function $flag_in_slot(l %ctx, l %out, w %frames) {
                     (coerce enc 'list) (coerce as 'list)))))
      (error (e) (bad "win: enc-fn compares an immediate with a slot = as" "~a" e)))))
 
+;;; Arguments past the fourth come on the stack. winabi.c copies such a parameter as Kl whatever
+;;; its class, so a float landed in an integer register and was used there (`movss %edx, %xmm0`,
+;;; which x86 has no encoding for). $seven reads its fifth to seventh; $callseven passes seven
+;;; floats to C. Run, and the callee encoded against `as` of the text path.
+(defparameter *seven-floats* "
+export function s $seven(s %a, s %b, s %c, s %d, s %e, s %f, s %g) {
+@start
+	%t =s mul %e, s_100
+	%u =s mul %f, s_10
+	%v =s add %t, %u
+	%w =s add %v, %g
+	ret %w
+}
+export function s $callseven() {
+@start
+	%r =s call $c7(s s_1, s s_2, s s_3, s s_4, s s_5, s s_6, s s_7)
+	ret %r
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip* 2) (format t "~&  skip floats on the stack (no x86_64 Windows cc)~%"))
+  (t
+   (handler-case
+       (multiple-value-bind (codes fixups) (encode-all *seven-floats* qbe:*amd64-win-target*)
+         (let* ((enc (copy-seq (first codes)))
+                (as (text-bytes (win-asm *seven-floats*)))
+                (as (subseq as 0 (min (length as) (length enc)))))
+           (dolist (f fixups)
+             (loop for p from (getf f :offset) repeat 4 when (< p (length as)) do (setf (aref enc p) 0 (aref as p) 0)))
+           (if (equalp enc as)
+               (ok "win: enc-fn reads float parameters from the stack = as")
+               (bad "win: enc-fn reads float parameters from the stack = as" "enc ~x~%   as ~x"
+                    (coerce enc 'list) (coerce as 'list)))))
+     (error (e) (bad "win: enc-fn reads float parameters from the stack = as" "~a" e)))
+   (check "float parameters and arguments past the fourth (on the stack)" *seven-floats*
+          "567 567"
+          :driver "#include <stdio.h>
+float seven(float, float, float, float, float, float, float);
+float callseven(void);
+float c7(float a, float b, float c, float d, float e, float f, float g) { return e * 100 + f * 10 + g; }
+int main(void) { printf(\"%g %g\\n\", seven(1, 2, 3, 4, 5, 6, 7), callseven()); return 0; }
+")))
+
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)

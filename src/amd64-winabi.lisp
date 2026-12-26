@@ -469,7 +469,11 @@ parameters.  Returns the RegisterUsage, which lower_vastart needs."
                        (emit :storel :w nil (warg-ref a) (ins-to i))
                        (emit :copy (ins-cls i) (warg-ref a) (make-slot-ref (- slot-offset)) nil)
                        (emit :alloc8 :l (ins-to i) (getcon (warg-size a) fn) nil))
-                     (emit :copy :l (ins-to i) (make-slot-ref (- slot-offset)) nil))
+                     ;; A float in its own class: winabi.c copies every such parameter as Kl, so a
+                     ;; float that came on the stack landed in an integer register. (An integer
+                     ;; stays Kl, as there.)
+                     (emit :copy (if (member (ins-cls i) (quote (:s :d))) (ins-cls i) :l) (ins-to i)
+                           (make-slot-ref (- slot-offset)) nil))
                  (incf slot-offset 2))
                 (:copy-and-pointer-on-stack
                  (emit :load :l (ins-to i) (make-slot-ref (- slot-offset)) nil)
