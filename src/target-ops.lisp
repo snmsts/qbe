@@ -34,7 +34,7 @@
   '(:pure :reads-state :opaque :writes-state :mem-write :barrier))
 
 (defstruct target-op
-  op            ; internal keyword (the optab key)
+  op            ; internal keyword or uninterned symbol (the optab key)
   il-name       ; the mnemonic parse accepts and print writes
   targets       ; target names (target-name) that accept the op
   result        ; nil, a result class (:l), or a list of classes ((:w :l))
@@ -124,8 +124,10 @@
 
 (defun target-op (op)
   "The declaration of OP if it is a declared target op, else NIL.  It is on the
-keyword's property list: every pass asks for every instruction."
-  (and (keywordp op) (get op 'target-op)))
+symbol's property list: every pass asks for every instruction.  OP is a keyword,
+or an uninterned symbol when the client declares ops as it compiles (qbcl: an op
+per error trap, ...), so that no package grows with them."
+  (and (symbolp op) (get op 'target-op)))
 
 (defun target-op-impl (op family)
   "The TARGET-IMPL of the declared op OP on the machine FAMILY (:arm64), or NIL."
@@ -207,7 +209,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
                                    (effect :writes-state)
                                    commutes needs-frame fixed-regs clobbers lower
                                    isel emit encode ctx boundary gap range-end second-result saves-live)
-  "Declare the target op OP (a keyword).  See define-target-op."
+  "Declare the target op OP (a keyword or an uninterned symbol).  See define-target-op."
   (unless (member effect *target-op-effects*)
     (error "qbe: target op ~s: unknown effect ~s" op effect))
   (unless (member ctx '(nil :before :after :start))
