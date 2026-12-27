@@ -597,6 +597,9 @@ ABI says how yet); refuse it as WHAT."
              (cond ((word= (lx-peek l) "tail") (lx-pop l) :lisp-tail)
                    ((word= (lx-peek l) "pushed") (lx-pop l) :lisp-push)
                    ((word= (lx-peek l) "unboxed") (lx-pop l) :lisp-unboxed)
+                   ;; `call lisp counted F(..., l N)` (qbcl #25): the last value
+                   ;; is the count register's content, known only at run time
+                   ((word= (lx-peek l) "counted") (lx-pop l) :lisp-counted)
                    ;; `call lisp fixed [tail | unboxed] F(...)` (qbcl #41, SBCL's
                    ;; FIXED-CALL-NAMED and friends): the arguments by class in the
                    ;; fixed-call registers, no count
@@ -614,7 +617,7 @@ ABI says how yet); refuse it as WHAT."
            ;; have no Lisp frame to report for.
            (when (word= (lx-peek l) "ctx")
              (lx-pop l)
-             (unless (member lispp '(:lisp :lisp-push :lisp-unboxed :lisp-fixed :lisp-fixed-unboxed))
+             (unless (member lispp '(:lisp :lisp-push :lisp-counted :lisp-unboxed :lisp-fixed :lisp-fixed-unboxed))
                (error "qbe: ctx on a call that is not a non-tail Lisp call"))
              (cdr (expect l :int))))
          (do-call (to k ty)

@@ -656,13 +656,19 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
      %to = copy rdi"
   (when (member (ins-arg1 call) '(:lisp-fixed :lisp-fixed-mv :lisp-fixed-unboxed))
     (return-from sel-call-lisp (sel-call-lisp-fixed fn args call)))
-  (let ((vals '()) (env nil))
+  (let ((vals '()) (env nil) (count nil))
     (dolist (i args)
       (case (ins-op i)
         (:arg (unless (eq (ins-cls i) :l) (lisp-unsupported "non-l Lisp argument"))
               (push (ins-arg0 i) vals))
         (:arge (setf env (ins-arg0 i)))
         (t (lisp-unsupported (format nil "argument op ~a" (ins-op i))))))
+    ;; `counted` (qbcl #25, C's call_into_lisp): RCX gets the last value; the
+    ;; registers of arguments the callee is not told of hold what the IL says
+    (when (eq (ins-arg1 call) :lisp-counted)
+      (setf count (pop vals))
+      (unless (and count (<= (length vals) +lisp-nregargs+))
+        (lisp-unsupported "call lisp counted takes register arguments and the count")))
     (setf vals (coerce (nreverse vals) 'vector))
     (let ((unboxed (eq (ins-arg1 call) :lisp-unboxed)))
     (when (and (ins-to call) (not (eq (ins-cls call) :l)) (not unboxed))
@@ -687,7 +693,7 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
       (when env (emit :copy :l (rg +rax+) env nil))
       ;; no argument count for an unboxed call (SBCL's NO-VERIFY-ARG-COUNT,
       ;; which UNBOXED-RETURN implies: the callee does not read RCX)
-      (unless unboxed (emit :copy :l (rg +rcx+) (getcon (* 2 n) fn) nil))
+      (unless unboxed (emit :copy :l (rg +rcx+) (or count (getcon (* 2 n) fn)) nil))
       (loop for j from (1- nreg) downto 0
             do (emit :copy :l (rg (aref *lisp-arg-regs* j)) (aref vals j) nil))
       (emit :copy :l (rg +lisp-newfp-reg+) nf nil)

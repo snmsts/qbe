@@ -38,7 +38,7 @@ describes the parts and how they hang together.
 `src/amd64-emit.lisp`):
 
 ```
-parse            lisp / framearea / holdargs / call lisp [tail|pushed] / ctx N /
+parse            lisp / framearea / holdargs / call lisp [tail|pushed|counted] / ctx N /
                  abs $x / class o / name (a, b, c) -> xarg / blkaddr -> :nlx /
                  argcheck / target ops
 fill-cfg         a lisp function keeps each ret (no merged return block)
@@ -236,6 +236,13 @@ Where: `src/amd64-sbcl.lisp` `lisp-tail-call-p`, `sel-tail-lisp`;
 Tests: sbcl-e2e (ten million mutual tail calls, more and fewer stack arguments
 out than in, through a register with `env`, the gcm sink case).
 Scope: amd64_sbcl only.
+
+**A5b. `call lisp counted` (qbcl #25).**
+What: `call lisp counted F(env E, l A0, l A1, l A2, l N)`: at most three
+arguments, and N, the content of the count register (a fixnum), known only at
+run time. Why: SBCL's C-to-Lisp entry (`call_into_lisp`) sets every argument
+register, whatever the count. Where: parse; amd64-sbcl.lisp `sel-call-lisp`;
+refused on arm64_sbcl. Tests: sbcl-e2e.
 
 **A6. `call lisp pushed` (qbcl #31).**
 What: `call lisp pushed F(env E, l START)` passes the values already pushed

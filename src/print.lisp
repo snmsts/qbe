@@ -51,6 +51,7 @@
     ((eq r :lisp)     (write-string "lisp" stream))   ; a not-yet-lowered `call lisp`
     ((eq r :lisp-tail) (write-string "lisp tail" stream))
     ((eq r :lisp-push) (write-string "lisp pushed" stream))
+    ((eq r :lisp-counted) (write-string "lisp counted" stream))
     ((eq r :lisp-unboxed) (write-string "lisp unboxed" stream))
     ((eq r :lisp-fixed) (write-string "lisp fixed" stream))
     ((eq r :lisp-fixed-mv) (write-string "lisp fixed" stream))   ; internal (qbcl #41)

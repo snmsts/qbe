@@ -2226,6 +2226,26 @@ export lisp function l $trap8(l %a, l %b, l %n) {
   ret %s7
 }
 
+# a call whose argument count is a run-time value (qbcl #25, C's
+# call_into_lisp): the callee sees the count and all three registers
+export lisp function l $cntsee(l %a, l %b, l %c) {
+@start
+  %n =l lispargc
+  %t =l mul %n, 1000
+  %u =l mul %b, 10
+  %v =l mul %c, 100
+  %t =l add %t, %u
+  %t =l add %t, %v
+  %t =l add %t, %a
+  ret %t
+}
+export lisp function l $cntcall(l %n, l %a) {
+@start
+  %m =l shl %n, 1
+  %r =l call lisp counted $cntsee(l %a, l 2, l 0, l %m)
+  %z =l call lisp $id(l %r)
+  ret %z
+}
 # an unboxed call (qbcl #41, SBCL's UNBOXED-CALL-NAMED): ub_lisp (assembly,
 # the driver) returns raw values where SBCL's fixed-call table puts them --
 # XMM0 = x as a double, RDX = x + 1, XMM1 = x + 10 as a double -- and no
@@ -2697,7 +2717,7 @@ extern long id(), add3(), via5(), live(), clobber(), fib(), viareg(), deep(),
   catcher(), catcher_mv(), protect(), mvsumf(), mvtest(), mvmany(), asm2(), asm2live(), asm2loop(), asmr(), asmrlive(), asmrloop(),
   more0(), more1(), m1_7(), m1_1(), m0_5(), m0_9(), m4_9(), m4_4(), m4_12(),
   pushcall(), pushmv(), undefcopy(), fdivc(), fcastdiv(), dcastadd(), fcastlt(), dtoic(),
-  ctxarith(), ctxpress(), ctxpresss(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail(), ubret_user(), fxin_user(), fx11_user();
+  ctxarith(), ctxpress(), ctxpresss(), cntcall(), ubcall(), ubcall_live(), fxcall(), fxucall(), fxtail(), ubret_user(), fxin_user(), fx11_user();
 extern long spillsc(long);
 extern int trap_tests(void);
 extern void mv_return_routine(void);
@@ -2785,6 +2805,8 @@ static const long seq[] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 
 static void run_all(void) {
   check(\"id\", call(id, 42, 0, 0, 1), 42);
+  check(\"counted call, 1\", call(cntcall, 1, 7, 0, 2), 2000 + 20 + 7);
+  check(\"counted call, 0\", call(cntcall, 0, 0, 0, 2), 20);
   check(\"unboxed call\", call(ubcall, 5, 0, 0, 1), 5 + 15 + 6);
   check(\"unboxed call, a value across it\", call(ubcall_live, 7, 0, 0, 1), 7 + 700);
   check(\"fixed-args call\", call(fxcall, 3, 4, 0, 2), 3 + 30 + 400);
@@ -3253,7 +3275,14 @@ int trap_tests(void) {
 ;;; IL qbe-cl must refuse (it would compile it into code that is wrong
 ;;; under a GC or a signal): (name substring-of-the-error il).
 (defparameter *refused-modules*
-  '(;; qbcl #37 D1: asmval reads RSI only right after a two-result routine call
+  '(;; qbcl #25: a counted call takes the three argument registers at most
+    ("counted call with a stack argument" "call lisp counted takes register arguments"
+     "export lisp function l $cntbad(l %a) {
+@start
+  %r =l call lisp counted $f(l %a, l %a, l %a, l %a, l 8)
+  ret %r
+}")
+    ;; qbcl #37 D1: asmval reads RSI only right after a two-result routine call
     ("asmval after a one-result routine call" "no assembly-routine call with a second result"
      "export lisp function l $asmbad(l %a) {
 @start
