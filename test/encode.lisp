@@ -213,6 +213,12 @@ export function l $calldl(l %p) { @s %q =:dl call $retdl(:dl %p) %r =l loadl %q 
           "absst"  "export function w $absst(l %v) { @s storel %v, 790268803352 ret 0 }")))
   (dolist (kv cases)
     (unless (oracle-check (car kv) (cdr kv)) (setf ok nil)))
+  ;; the `.ascii` escapes of a data string, as gas reads them (checked against
+  ;; `as` by qbcl's runtime/test-elf-obj.lisp)
+  (let ((got (coerce (unescape-str "\"a\\n\\000z\\0\\1012\\7g\\x41\\x141g\\\\\\\"\"") 'list))
+        (want '(97 10 0 122 0 65 50 7 103 65 65 103 92 34)))
+    (format t "~&~:[FAIL~;ok  ~] .ascii escapes~@[ ~s~]~%" (equal got want) (unless (equal got want) got))
+    (unless (equal got want) (setf ok nil)))
   (format t "~&~%~a  (~d cases)~%" (if ok "=== ALL PASS ===" "=== SOME FAIL ===")
           (length cases))
   (uiop:quit (if ok 0 1)))

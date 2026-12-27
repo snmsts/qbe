@@ -1256,17 +1256,30 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
   (dotimes (k size) (vector-push-extend (ldb (byte 8 (* 8 k)) value) buf)))
 
 (defun unescape-str (s)
-  "S is a GAS `.ascii` literal including its surrounding quotes; return its octets."
-  (let ((out (make-octets)) (n (length s)) (i 1))          ; skip the opening quote
-    (loop while (< i (1- n)) do                             ; stop before the closing quote
-      (let ((c (char s i)))
-        (cond ((char= c #\\)
-               (incf i)
-               (vector-push-extend
-                (case (char s i) (#\n 10) (#\t 9) (#\r 13) (#\0 0)
-                      (#\\ 92) (#\" 34) (t (char-code (char s i)))) out)
-               (incf i))
-              (t (vector-push-extend (char-code c) out) (incf i)))))
+  "S is a GAS `.ascii` literal including its surrounding quotes; return its octets.
+Escapes as gas reads them: \b \f \n \r \t, one to three octal digits, \x and hex
+digits (the last two count), and any other character for itself."
+  (let ((out (make-octets)) (n (1- (length s))) (i 1))     ; without the quotes
+    (flet ((digits (radix max)
+             (let ((v 0))
+               (loop repeat max
+                     for d = (and (< i n) (digit-char-p (char s i) radix))
+                     while d do (setf v (+ (* v radix) d)) (incf i))
+               (vector-push-extend (logand v 255) out))))
+      (loop while (< i n) do
+        (let ((c (char s i)))
+          (incf i)
+          (cond ((char/= c #\\)
+                 (loop for b across (sb-ext:string-to-octets (string c) :external-format :utf-8)
+                       do (vector-push-extend b out)))
+                ((digit-char-p (char s i) 8) (digits 8 3))
+                (t (let ((e (char s i)))
+                     (incf i)
+                     (case e
+                       (#\x (digits 16 n))
+                       (t (vector-push-extend
+                           (case e (#\b 8) (#\f 12) (#\n 10) (#\r 13) (#\t 9) (t (char-code e)))
+                           out)))))))))
     out))
 
 (defun enc-data (d)
