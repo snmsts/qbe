@@ -104,9 +104,30 @@
 (defun be-emitcon (con e)
   (ecase (con-kind con)
     (:bits (es-out e "~d" (con-rawbits con)))   ; raw bits (a stored fp const)
-    (:addr (write-string (be-sym-prefix (con-symname con)) (es-stream e))
+    (:addr (when (and (thrcon-p con) (tg-elf)) (es-out e "%fs:"))
+           (write-string (be-sym-prefix (con-symname con)) (es-stream e))
            (write-string (con-symname con) (es-stream e))
+           (when (and (thrcon-p con) (tg-elf)) (es-out e "@tpoff"))
            (unless (zerop (con-off con)) (es-out e "~@d" (con-off con))))))
+
+(defun tg-elf () (not (or (tg-apple) (tg-windows))))
+
+(defun rip-con-p (con)
+  "Is CON's symbol addressed from RIP?  Not an `abs` constant, and not a
+thread-local on ELF, which is an offset from %fs (amd64/emit.c, SThr)."
+  (not (or (abscon-p con) (and (thrcon-p con) (tg-elf)))))
+
+(defun thr-addr-con (i)
+  "The thread-local symbol whose address instruction I (:addr, :copy) puts in a
+register, on ELF: no `lea` can (it ignores %fs), so the thread's base is read
+from %fs:0 first, as amd64/emit.c does.  Nil for any other I."
+  (let ((c (ins-arg0 i)))
+    (when (tg-elf)
+      (when (and (mem-p c) (eq (ins-op i) :addr) (thrcon-p (mem-offset c)))
+        (error "emit: address of a thread-local with a register beside it"))
+      (when (and (thrcon-p c) (or (eq (ins-op i) :addr) (reg-p (ins-to i))))
+        (unless (reg-p (ins-to i)) (error "emit: address of a thread-local into ~s" (ins-to i)))
+        c))))
 
 (defun getarg (ch i)
   (ecase ch (#\0 (ins-arg0 i)) (#\1 (ins-arg1 i)) (#\= (ins-to i))))
@@ -125,7 +146,7 @@
   (write-char #\( (es-stream e))
   (cond ((mem-base m) (es-out e "%~a" (regtoa (reg-id (mem-base m)) +slong+)))
         ;; an `abs` displacement is absolute, never RIP-relative
-        ((let ((o (mem-offset m))) (and o (eq (con-kind o) :addr) (not (abscon-p o))))
+        ((let ((o (mem-offset m))) (and o (eq (con-kind o) :addr) (rip-con-p o)))
          (es-out e "%~a" "rip")))
   (when (mem-index m)
     (es-out e ", %~a, ~d" (regtoa (reg-id (mem-index m)) +slong+) (mem-scale m)))
@@ -146,7 +167,7 @@
     ((mem-p ref) (emit-addr ref e))
     ((slot-ref-p ref) (es-out e "~d(%~a)" (be-slot ref e) (regtoa (es-fp e) +slong+)))
     ((con-p ref) (be-emitcon ref e)
-     (when (and (eq (con-kind ref) :addr) (not (abscon-p ref))) (es-out e "(%~a)" "rip")))
+     (when (and (eq (con-kind ref) :addr) (rip-con-p ref)) (es-out e "(%~a)" "rip")))
     ((reg-p ref) (es-out e "(%~a)" (regtoa (reg-id ref) +slong+)))
     (t (error "emit-mem: unhandled ~s" ref))))
 
@@ -238,6 +259,10 @@ wide test; else I's own class.  SBCL writes its tag tests so (test dl, 15)."
   "Emit one instruction (amd64/emit.c emitins), handling special cases."
   (let ((op (ins-op i)))
     (cond
+      ((and (member op '(:copy :addr)) (thr-addr-con i))
+       (let ((c (ins-arg0 i)) (r (regtoa (reg-id (ins-to i)) +slong+)))
+         (es-out e "~Cmovq %fs:0, %~a~%~Cleaq ~a~a@tpoff~:[~@d~;~*~](%~a), %~a~%" (tab-char) r (tab-char)
+                 (be-sym-prefix (con-symname c)) (con-symname c) (zerop (con-off c)) (con-off c) r r)))
       ;; keepalive: gcroots.lisp; hold, holdready: backend.lisp (qbcl #11)
       ((member op '(:nop :keepalive :hold :holdready)))
       ((target-op op)                    ; declared target ops (target-ops.lisp)

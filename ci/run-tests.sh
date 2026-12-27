@@ -96,6 +96,7 @@ case "$OS" in
     run amd64-gcmtail
     run amd64-bitops
     run amd64-cpuid
+    run amd64-tls                             # thread-local symbols on ELF: bytes vs `as`, a run
     ;;
   macos)
     # arm64/Apple: executes native arm64 / diffs vs Apple's `as`

@@ -63,6 +63,8 @@
 ;;; as `as` does with a RELA R_X86_64_32S / R_X86_64_32 (which of the two
 ;;; depends only on the operand size; both are :abs32 here).  The consumer
 ;;; (qbcl) writes the value in the field.
+;;; A thread-local symbol on ELF takes the same field, relative to %fs, with a
+;;; :tpoff32 fixup (R_X86_64_TPOFF32).
 (defun enc-note-fixup (e offset symbol kind addend)
   "Record a fixup or pseudo-fixup at byte OFFSET of E's buffer (a function's
 chunk: emit-items moves it to the function's offsets).  The public way for a
@@ -147,7 +149,7 @@ for it.  The public entry for a target op's encoder."
     ((slot-ref-p ref) (values (be-slot ref es) (aref *reg-hw* (es-fp es)) nil 1 nil nil))
     ((reg-p ref)      (values 0 (rhw ref) nil 1 nil nil))          ; (%reg)
     ((con-p ref) (if (eq (con-kind ref) :addr)
-                     (values (con-off ref) nil nil 1 (not (abscon-p ref)) ref) ; sym(%rip)
+                     (values (con-off ref) nil nil 1 (rip-con-p ref) ref) ; sym(%rip)
                      (values (con-rawbits ref) nil nil 1 nil nil)))  ; absolute disp32
     ((mem-p ref)
      (let ((disp 0) (base nil) (index (mem-index ref)) (sym nil) (off (mem-offset ref)))
@@ -157,7 +159,7 @@ for it.  The public entry for a target op's encoder."
        (when off (ecase (con-kind off)
                    (:undef) (:bits (incf disp (con-rawbits off)))
                    (:addr (setf sym off) (incf disp (con-off off)))))
-       (let ((rip (and sym (null base) (null index) (not (abscon-p sym)))))
+       (let ((rip (and sym (null base) (null index) (rip-con-p sym))))
          (values disp base (and index (rhw index)) (mem-scale ref) rip sym))))
     (t (error "enc: bad mem operand ~s" ref))))
 
@@ -172,6 +174,7 @@ for it.  The public entry for a target op's encoder."
    symbol was dropped here before (qbcl docs/fasl-path-design.md 1.5)."
   (multiple-value-bind (disp base index scale rip sym) (resolve-mem rm-ref (enc-es e))
    (incf disp disp-add)
+    (when (and (thrcon-p sym) (not rip)) (e8 e #x64)) ; %fs:
     (when prefix (e8 e prefix))
     (let ((rexr (ash reg-hw -3)) (rexx (if index (ash index -3) 0))
           (rexb (if base (ash base -3) 0)))
@@ -201,8 +204,15 @@ for it.  The public entry for a target op's encoder."
   "The disp32 field of a non-RIP memory operand with symbol SYM: 0 and an
 :abs32 fixup whose addend is the whole displacement DISP (SYM's offset plus
 any slot or DISP-ADD part)."
-  (enc-note-fixup e (here e) (con-symname sym) :abs32 disp)
+  (enc-note-fixup e (here e) (con-symname sym) (if (thrcon-p sym) :tpoff32 :abs32) disp)
   (e32 e 0))
+
+(defun enc-thr-addr (e to c)
+  "movq %fs:0, %to; leaq sym@tpoff(%to), %to (see thr-addr-con)"
+  (let* ((hw (rhw to)) (hi (ash hw -3)) (lo (logand hw 7)))
+    (e8 e #x64) (maybe-rex e 1 hi 0 0) (e8 e #x8b) (e8 e (modrm 0 hw 4)) (e8 e (sib 1 4 5)) (e32 e 0)
+    (maybe-rex e 1 hi 0 hi) (e8 e #x8d) (e8 e (modrm 2 hw lo)) (when (= lo 4) (e8 e (sib 1 4 4)))
+    (enc-sym-disp32 e c (con-off c))))
 
 (defun mem-operand-p (r) (or (mem-p r) (slot-ref-p r)))
 
@@ -210,6 +220,7 @@ any slot or DISP-ADD part)."
   (unless (or (null to) (null a0) (ref= to a0))
     (cond
       ((and (reg-p to) (con-bits-p a0)) (enc-load-imm e (con-rawbits a0) to cls))
+      ((and (reg-p to) (thrcon-p a0) (tg-elf)) (enc-thr-addr e to a0))
       ;; an `abs` constant: movq $s (C7 /0, sign-extended) or movl $s (B8+r),
       ;; the forms `as` gives `mov%k $s, %reg`, both with a 4-byte field
       ((and (reg-p to) (abscon-p a0))
@@ -789,6 +800,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       ((eq op :extuh) (enc-ext2 e i #x0f #xb7))                  ; movzw%k
       ((member op '(:load :loaduw :loadsw :loadsh :loaduh :loadsb :loadub)) (enc-load e i))
       ((member op '(:storel :storew :storeh :storeb :stores :stored :storev)) (enc-store e i))   ; :storev: qbcl #41
+      ((and (eq op :addr) (thr-addr-con i)) (enc-thr-addr e (ins-to i) (ins-arg0 i)))
       ((eq op :addr) (enc-rm-mem e (rhw (ins-to i)) (ins-arg0 i) (wbit (ins-cls i)) '(#x8d)))
       ((eq op :sign) (enc-sign e i))
       ((eq op :xdiv) (enc-xdiv e i 6))

@@ -276,6 +276,10 @@ Read by target-independent passes too (cfg, gvn, spill), so defined here."
   "Is R an `abs` constant (con symtype :abs, see con)?"
   (and (con-p r) (eq (con-kind r) :addr) (member :abs (con-symtype r)) t))
 
+(defun thrcon-p (r)
+  "Is R a thread-local symbol (con symtype :thr)?"
+  (and (con-p r) (eq (con-kind r) :addr) (member :thr (con-symtype r)) t))
+
 ;;; UNDEF, the value of a temp read where no definition reaches (ssa.c's
 ;;; getstk) or of a load from a slot never stored (load.c).  As upstream
 ;;; (parse.c: con[0] = CBits 0xdeaddead): an ordinary integer constant with
