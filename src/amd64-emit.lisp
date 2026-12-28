@@ -72,10 +72,7 @@
     (:exts :d "cvtss2sd %0, %=") (:truncd :s "cvtsd2ss %0, %=")
     (:stosi :i "cvttss2si%k %0, %=") (:dtosi :i "cvttsd2si%k %0, %=")
     (:swtof :a "cvtsi2%k %W0, %=") (:sltof :a "cvtsi2%k %L0, %=")
-    ;; not upstream (qbcl #41, decision 247): a word cast to a single is movd,
-    ;; 32 bits, the lanes above it 0 (QBE's movq put the word's high half in
-    ;; lane 1: a sign-extended MAKE-SINGLE-FLOAT argument, run221)
-    (:cast :i "movq %D0, %L=") (:cast :s "movd %W0, %S=") (:cast :a "movq %L0, %D=")
+    (:cast :i "movq %D0, %L=") (:cast :a "movq %L0, %D=")
     (:addr :i "lea%k %M0, %=") (:swap :i "xchg%k %0, %1")
     (:sign :l "cqto") (:sign :w "cltd")
     (:xdiv :i "div%k %0") (:xidiv :i "idiv%k %0")
@@ -94,7 +91,18 @@
       (return (third e)))))
 
 ;;; emit state
-(defstruct (es (:conc-name es-)) stream fn (fp +rsp+) (fsz 0) (nclob 0) leaf (xsave '()))
+(defstruct (es (:conc-name es-)) stream fn (fp +rsp+) (fsz 0) (nclob 0) leaf (xsave '())
+  zero-lanes)                           ; fn-zero-lanes-p
+
+(defun fn-zero-lanes-p (fn)
+  "Not upstream (qbcl #41, decision 247): must the lanes above a single or a
+double in an XMM register be 0?  SBCL's float code relies on it, and so does a
+function that also uses the register whole (class v).  Everywhere else the
+scalar moves and conversions are upstream's (movss / movsd, a bare cvt*)."
+  (or (lisp-target-p)
+      (some (lambda (b) (some (lambda (i) (or (eq (ins-cls i) :v) (eq (ins-op i) :storev)))
+                              (blk-ins b)))
+            (fn-blocks fn))))
 
 (defvar *amd64-refptrs* nil
   "Extern symbols this module reached through a COFF `.refptr` indirection.")
@@ -290,8 +298,12 @@ wide test; else I's own class.  SBCL writes its tag tests so (test dl, 15)."
       ((and (eq op :xtest) (not (eq (test-imm-class i) (ins-cls i))))
        (when (con-p (ins-arg1 i)) (rotatef (ins-arg0 i) (ins-arg1 i)))
        (be-emitf (if (eq (test-imm-class i) :b) "testb %B0, %B1" "testl %W0, %W1") i e))
-      ((and (member op '(:swtof :sltof :exts :truncd)) (member (ins-cls i) '(:s :d)))
+      ((and (es-zero-lanes e) (member op '(:swtof :sltof :exts :truncd)) (member (ins-cls i) '(:s :d)))
        (be-emit-fconv i e))
+      ;; not upstream (qbcl #41, decision 247): a word cast to a single is movd,
+      ;; 32 bits, the lanes above it 0 (QBE's movq puts the word's high half in
+      ;; lane 1: a sign-extended MAKE-SINGLE-FLOAT argument)
+      ((and (es-zero-lanes e) (eq op :cast) (eq (ins-cls i) :s)) (be-emitf "movd %W0, %S=" i e))
       ((find op *xsel-ops*) (be-emit-xsel i e))
       ((gethash op *flag-op-code*)
        (let ((suf (aref (aref *cc-suffix* (gethash op *flag-op-code*)) 0)))
@@ -345,7 +357,7 @@ wide test; else I's own class.  SBCL writes its tag tests so (test dl, 15)."
           ;; not upstream (qbcl #41, decision 247): a float between registers
           ;; moves the whole register, movaps / movapd as SBCL's float moves
           ;; (enc-fcopy), so the lanes above a single or a double stay 0
-          ((and (member (ins-cls i) '(:s :d)) (reg-p to) (reg-p t0))
+          ((and (es-zero-lanes e) (member (ins-cls i) '(:s :d)) (reg-p to) (reg-p t0))
            (be-emitf (if (eq (ins-cls i) :s) "movaps %0, %=" "movapd %0, %=") i e))
           (t (be-emitf "mov%k %0, %=" i e)))))))
 
@@ -745,7 +757,7 @@ a Win64 function saves, see be-win-xsave)."
                    ;; not upstream (qbcl #41, worklog 283; the encoder's
                    ;; plan-term likewise): neither falls through and s1 is a
                    ;; loop's back edge, s2 not -- the jcc takes the back edge
-                   (and (not (tg-windows))
+                   (and (lisp-target-p)
                         (not (eq (blk-fallthrough b) (blk-s1 b)))
                         (<= (blk-id (blk-s1 b)) (blk-id b))
                         (> (blk-id (blk-s2 b)) (blk-id b))))
@@ -761,7 +773,7 @@ a Win64 function saves, see be-win-xsave)."
   "Emit one function's assembly; returns the next label counter (id0)."
   (let* ((leaf (notany (lambda (b) (some (lambda (i) (eq (ins-op i) :call)) (blk-ins b)))
                        (fn-blocks fn)))
-         (e (make-es :stream stream :fn fn :leaf leaf)))
+         (e (make-es :stream stream :fn fn :leaf leaf :zero-lanes (fn-zero-lanes-p fn))))
     (format stream ".text~%.balign 16~%")
     (let ((pfx (be-sym-prefix (fn-name fn))))
       (when (fn-export fn) (format stream ".globl ~a~a~%" pfx (fn-name fn)))
@@ -834,9 +846,10 @@ a Win64 function saves, see be-win-xsave)."
         (when (or lbl (> (length (blk-preds b)) 1) (member b entries))
           ;; amd64_winabi_emitfn has no loop-header alignment; only the SysV
           ;; emitter pads a block that a back edge reaches.
-          ;; not upstream (qbcl #41, worklog 283): only after a block that
-          ;; does not fall through (LBL), so the padding is never executed
-          (when (and (not (tg-windows)) lbl
+          ;; not upstream (qbcl #41, worklog 283): on amd64_sbcl only after a
+          ;; block that does not fall through (LBL), so the padding is never
+          ;; executed
+          (when (and (not (tg-windows)) (or lbl (not (lisp-target-p)))
                      (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
             (format stream ".p2align 4~%"))
           (format stream "~abb~d:~%" l (+ id0 (blk-id b))))

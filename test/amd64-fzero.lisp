@@ -11,6 +11,8 @@
 ;;;; in place clears the double's upper half after (shufps $252).  Checked
 ;;;; natively (each result written whole, after the registers were filled with
 ;;;; non-zero bits), the shapes, and the encoder against `as`.
+;;;; Only on amd64_sbcl and in functions that use class v (fn-zero-lanes-p):
+;;;; elsewhere the scalar code is upstream's.
 (require :asdf)
 (push (truename (merge-pathnames "../" (directory-namestring *load-pathname*))) asdf:*central-registry*)
 (handler-bind ((warning #'muffle-warning))
@@ -243,6 +245,25 @@ int main(void) {
       (want "castw" "movd %e" 1)
       (want "moves" "movsd %xmm" 0)         ; no register-to-register movsd
       (want "moves" "movapd %xmm" 1 #'>=)))
+  ;; only where the lanes matter: a function without class v on another target
+  ;; is upstream's (a bare cvtsi2sd, movsd between registers, movq for a cast)
+  (let ((il "export function d $plain(l %i, w %w, d %x, d %y) {
+@s
+  %a =d sltof %i
+  %f =s cast %w
+  %g =d exts %f
+  %b =d add %a, %g
+  %r =d sub %y, %b
+  ret %r
+}"))
+    (dolist (c (list (list *amd64-sysv-target* nil) (list *amd64-win-target* nil)
+                     (list *amd64-apple-target* nil) (list *amd64-sbcl-target* t)))
+      (destructuring-bind (tg zeroed) c
+        (let ((asm (be-emit-module (parse-string il) tg)))
+          (dolist (m '("xorp" "movapd" "movd "))
+            (unless (eq zeroed (and (search m asm) t))
+              (format t "~&~a: ~:[no ~;~]~a wanted:~%~a" (target-name tg) zeroed m asm)
+              (setf ok nil)))))))
   (let ((pass 0) (bad '()))
     (dolist (fn (module-funcs (parse-string *module*)))
       (handler-case

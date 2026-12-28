@@ -283,6 +283,10 @@ memory through xmm15."
        (let ((x15 (rg (+ +xmm0+ 15)))) (enc-vcopy e x15 a0) (enc-vcopy e to x15)))
       (t (error "enc: copy of class v ~s <- ~s" to a0)))))
 
+(defun enc-zero-lanes-p (e)
+  "fn-zero-lanes-p of the function E encodes (amd64-emit.lisp)."
+  (and (enc-es e) (es-zero-lanes (enc-es e))))
+
 (defun enc-fcopy (e to a0 cls)
   "Float copy/load/store: movss/movsd (F3/F2 0F 10 load-form, 0F 11 store-form)."
   (when (eq cls :v) (return-from enc-fcopy (enc-vcopy e to a0)))   ; qbcl #41
@@ -293,7 +297,10 @@ memory through xmm15."
         ;; register, movaps / movapd (0F 28, 66 0F 28) as SBCL's float moves,
         ;; so the lanes above a single or a double stay 0 (movss / movsd would
         ;; keep the destination's)
-        ((and (reg-p to) (reg-p a0)) (sse-rr e (if (eq cls :s) nil #x66) #x28 to a0))
+        ((and (reg-p to) (reg-p a0))
+         (if (enc-zero-lanes-p e)
+             (sse-rr e (if (eq cls :s) nil #x66) #x28 to a0)
+             (sse-rr e pfx #x10 to a0)))                           ; movss / movsd, as upstream
         ((and (reg-p to) (or (mem-operand-p a0) (con-p a0)))       ; load (incl .Lfp rip)
          (enc-rm-mem e (rhw to) a0 0 (list #x0f #x10) :prefix pfx))
         ((and (mem-operand-p to) (reg-p a0))                       ; store
@@ -431,11 +438,11 @@ function again, or emitting its text after, sees what isel and rega made."
     ;; destination is zeroed first (xorps / xorpd: cvt* keep its upper lanes)
     ;; unless it is the source; a cvtsd2ss in place clears the double's
     ;; upper half after (shufps $252).  The context is the cvt's.
-    (when (fconv-zero-first-p i) (sse-rr e (if (eq cls :s) nil #x66) #x57 to to))
+    (when (and (enc-zero-lanes-p e) (fconv-zero-first-p i)) (sse-rr e (if (eq cls :s) nil #x66) #x57 to to))
     (enc-note-ctx e i to cls a0 (ecase (ins-op i)
                                   (:swtof :w) (:sltof :l) ((:stosi :exts) :s) ((:dtosi :truncd) :d)))
     (enc-fconv-op e i)
-    (when (fconv-shuf-after-p i) (sse-rr e nil #xc6 to to) (e8 e 252))))
+    (when (and (enc-zero-lanes-p e) (fconv-shuf-after-p i)) (sse-rr e nil #xc6 to to) (e8 e 252))))
 
 (defun enc-fconv-op (e i)
   (let ((cls (ins-cls i)) (to (ins-to i)) (a0 (ins-arg0 i)))
@@ -452,9 +459,9 @@ function again, or emitting its text after, sees what isel and rega made."
    moves the full 64-bit union (%D0/%L=), so REX.W is always set even for w/s."
   (let ((cls (ins-cls i)) (to (ins-to i)) (a0 (ins-arg0 i)))
     (if (fcls-p cls)
-        ;; movd for a single (qbcl #41: 32 bits, the lanes above it 0), movq
-        ;; gpr->xmm for a double  (reg=xmm to, rm=gpr a0)
-        (sse-rr e #x66 #x6e to a0 (if (eq cls :s) 0 1))
+        ;; movq gpr->xmm (reg=xmm to, rm=gpr a0); movd for a single where the
+        ;; lanes above it must be 0 (qbcl #41)
+        (sse-rr e #x66 #x6e to a0 (if (and (eq cls :s) (enc-zero-lanes-p e)) 0 1))
         (sse-rr e #x66 #x7e a0 to 1))))   ; movq xmm->gpr  (reg=xmm a0, rm=gpr to)
 
 ;;; group-1 ALU: op -> (values reg-opcode  imm-/digit  commutative)
@@ -789,13 +796,6 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       ((eq op :shr) (enc-shift e i 5))
       ((eq op :sar) (enc-shift e i 7))
       ((eq op :mul) (enc-mul e i))
-      ((eq op :neg) (enc-unary-digit e i #xF7 3))
-      ((eq op :xcmp) (enc-cmp e i))
-      ((eq op :xscmp) (enc-cmp e i t))
-      ((eq op :extsw) (enc-movslq e i))
-      ((eq op :extuw) (rr e #x89 (ins-arg0 i) (ins-to i) :w))    ; movl zero-extends
-      ((eq op :extsb) (enc-ext2 e i #x0f #xbe :byte t))          ; movsb%k
-      ((eq op :extub) (enc-ext2 e i #x0f #xb6 :byte t))          ; movzb%k
       ((and (eq op :neg) (fcls-p (ins-cls i)))                   ; xorps / xorpd mask, %to
        (enc-fcopy e (ins-to i) (ins-arg0 i) (ins-cls i))
        (sse-op e (if (eq (ins-cls i) :s) nil #x66) #x57 (ins-to i)
@@ -803,6 +803,13 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
                                            :symname (format nil "\"~afp~d\"" (tg-asloc)
                                                             (neg-mask (ins-cls i))))
                          :base nil :index nil :scale 0)))
+      ((eq op :neg) (enc-unary-digit e i #xF7 3))
+      ((eq op :xcmp) (enc-cmp e i))
+      ((eq op :xscmp) (enc-cmp e i t))
+      ((eq op :extsw) (enc-movslq e i))
+      ((eq op :extuw) (rr e #x89 (ins-arg0 i) (ins-to i) :w))    ; movl zero-extends
+      ((eq op :extsb) (enc-ext2 e i #x0f #xbe :byte t))          ; movsb%k
+      ((eq op :extub) (enc-ext2 e i #x0f #xb6 :byte t))          ; movzb%k
       ((eq op :extsh) (enc-ext2 e i #x0f #xbf))                  ; movsw%k
       ((eq op :extuh) (enc-ext2 e i #x0f #xb7))                  ; movzw%k
       ((member op '(:load :loaduw :loadsw :loadsh :loaduh :loadsb :loadub)) (enc-load e i))
@@ -1045,7 +1052,8 @@ not through enc-copy, which would pick the shorter movl."
                ;; not upstream (qbcl #41, worklog 283): neither falls through
                ;; and s1 is a loop's back edge (s2 is not): the jcc takes it,
                ;; so an iteration runs one branch and the jmp is the exit's
-               ((and (not (eq (blk-fallthrough b) (blk-s1 b)))
+               ((and (lisp-target-p)
+                     (not (eq (blk-fallthrough b) (blk-s1 b)))
                      (<= (blk-id (blk-s1 b)) (blk-id b))
                      (> (blk-id (blk-s2 b)) (blk-id b)))
                 (setf s1 (blk-s2 b) s2 (blk-s1 b) n 0))
@@ -1207,7 +1215,7 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
   "Encode a backend-pipelined FN to (values code-bytes symbols fixups)."
   (let* ((leaf (notany (lambda (b) (some (lambda (i) (eq (ins-op i) :call)) (blk-ins b)))
                        (fn-blocks fn)))
-         (es (make-es :fn fn :leaf leaf))
+         (es (make-es :fn fn :leaf leaf :zero-lanes (fn-zero-lanes-p fn)))
          (items '()) (lbl nil))
     ;; a non-leaf, vararg, or dynalloc function needs the rbp frame (be-emit-fn)
     (setf (es-fp es) (if (and leaf (not (fn-vararg fn)) (not (fn-dynalloc fn)) (not (be-win-xsave fn))
@@ -1238,7 +1246,9 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
       ;; does not fall through (LBL), so the padding is never executed -- a
       ;; loop body falling into its 16-aligned header ran up to 15 bytes of
       ;; NOPs every iteration
-      (when (and lbl (not (tg-windows)) ; nor on Win64, as be-emit-fn
+      ;; (amd64_sbcl only; upstream aligns every one, but none on Win64)
+      (when (and (or lbl (and (not (lisp-target-p)) (> (length (blk-preds b)) 1)))
+                 (not (tg-windows))
                  (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
         (push (make-item :kind :align) items))
       (push (make-item :kind :label :id (blk-id b)) items)
