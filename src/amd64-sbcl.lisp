@@ -903,7 +903,7 @@ registers the pseudo-call defines (*lisp-nlx-entry-regs*)."
                         ins))))))))
 
 ;;; ------------------------------------- the entry's argument-count check (qbcl #11)
-;;; Not upstream (docs/debug-info-study.md 17.6, the user's option 1).  The
+;;; Not upstream (qbcl docs/debug-info-study.md 17.6).  The
 ;;; start block of a `lisp` function may end in `argcheck MIN, MAX, @bad,
 ;;; @ok` (parse.lisp; fn-argcheck = (MIN . MAX), MAX NIL for no upper bound).
 ;;; The prologue checks the incoming argument count right after `popq

@@ -866,7 +866,7 @@ a Win64 function saves, see be-win-xsave)."
 (defun be-backend-pipeline (fn)
   "Full amd64 backend (mirrors main.c for T.cansel=1), through simpljmp."
   (fill-cfg fn) (fill-use fn)
-  ;; not upstream (qbcl (ロ)): class `o` as written, before copies go away
+  ;; not upstream (class o, gcroots.lisp): class `o` as written, before copies go away
   (when (gcr-has-o-p fn) (gcr-check-classes fn t))
   ;; not upstream (qbcl #14/#18): a function with jump-in entries keeps its
   ;; stack slots in memory.  An entry sees what was live at its blkaddr;
@@ -892,7 +892,7 @@ a Win64 function saves, see be-win-xsave)."
   (simplcfg fn)
   (fill-use fn) (fill-dom fn) (gcm fn) (fill-use fn)
   (ifconvert fn) (fill-cfg fn) (fill-use fn) (fill-dom fn)
-  ;; not upstream (qbcl (ロ)): objects and derived pointers, `o` lowered to `l`
+  ;; not upstream (class o, gcroots.lisp): objects and derived pointers, `o` lowered to `l`
   (gcroots fn)
   ;; not upstream (qbcl #41, worklog 285): after gcroots, where mkobj /
   ;; objbits are copies; not with jump-in entries (memory is how a value
@@ -916,7 +916,7 @@ a Win64 function saves, see be-win-xsave)."
   (flag-exact-subs fn) ; not upstream (qbcl #41 P6b): an overflow jump's sub
   (when (string= (target-name *target*) "amd64_sbcl") (adds-by-lea fn)) ; not upstream (qbcl #41)
   (argholds-check fn) ; not upstream (qbcl #11): nothing wrote a held home
-  ;; not upstream (qbcl (ロ), confirmation 3): measurement only
+  ;; not upstream (gcroots.lisp): measurement only
   (gcr-write-stats fn)
   (fill-cfg fn) (simpljmp fn) (fill-cfg fn)
   ;; not upstream (qbcl #41, worklog 291): amd64_sbcl only

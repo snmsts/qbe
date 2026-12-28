@@ -7,7 +7,8 @@
 #                           # (needs an Apple Silicon host)
 #   ci/run-tests.sh windows # host-agnostic golden/unit + arm64_win native-exec
 #                           # (needs a Windows ARM64 host whose `cc` is an
-#                           #  aarch64-*-windows one -- e.g. MSYS2 CLANGARM64.
+#                           #  aarch64-*-windows one -- e.g. MSYS2 CLANGARM64;
+#                           #  on x64 only amd64_win's programs run.
 #                           #  The amd64 tests are SysV + ELF pseudo-ops, which
 #                           #  a native Windows `as` cannot assemble at all, so
 #                           #  they are simply not part of this group.)
@@ -18,7 +19,7 @@
 # baseline instead of exit code.  See commit 57daab8.
 set -uo pipefail
 cd "$(dirname "$0")/.."                       # repo root
-OS="${1:?usage: run-tests.sh (linux or macos)}"
+OS="${1:?usage: run-tests.sh (linux, macos or windows)}"
 REGA_BASELINE="${REGA_BASELINE:-154}"         # of 180 functions
 
 pass=0; fail=0; failed=()

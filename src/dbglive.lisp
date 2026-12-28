@@ -1,7 +1,6 @@
 ;;;; dbglive.lisp --- where the live values are at marked points (not upstream)
 ;;;;
-;;;; qbcl #11 S3 (option (A) of qbcl docs/debug-info-study.md, the user's
-;;;; decision of 2026-11-13).  SBCL's debugger shows a frame's variables from
+;;;; (qbcl #11 S3, qbcl docs/debug-info-study.md.)  SBCL's debugger shows a frame's variables from
 ;;;; a table the compiler writes: at each code location (a call's return, a
 ;;;; trap) which variables are live and where each is (a register or a stack
 ;;;; slot).  qbcl's translator knows which variables SBCL would show at a
@@ -51,8 +50,7 @@
 ;;;; point whose mark ended up on more than one machine instruction is not
 ;;;; reported: its locations could differ.
 ;;;;
-;;;; Start points (qbcl #11, docs/debug-info-study.md 12.6 option (ii), the
-;;;; user's decision of 2026-11-13): SBCL also has variables valid at every pc
+;;;; Start points (qbcl #11, qbcl docs/debug-info-study.md 12.6): SBCL also has variables valid at every pc
 ;;;; past a debug fun's start, without code locations or live sets (its
 ;;;; environment-live ones, whose TN keeps one location for the whole
 ;;;; function).  A target op declared :ctx :start and marked is the function's

@@ -221,7 +221,7 @@ Read by target-independent passes too (cfg, gvn, spill), so defined here."
   (hint-w 0)                ; hint weight (loop level of last set)
   (hint-m 0)                ; bitmask of registers to avoid
   (alias nil)               ; alias analysis (alias.c); filled by fill-alias
-  ;; not upstream (qbcl (ロ)): the temp held a Lisp object (class `o`) before
+  ;; not upstream (class o, gcroots.lisp): the temp held a Lisp object (class `o`) before
   ;; gcroots lowered it to `l` (gcroots.lisp).  Kept across fill-use.
   (boxed nil)
   ;; not upstream (qbcl #41, P7): on a target with register banks, for a word

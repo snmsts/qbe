@@ -2,7 +2,7 @@
 ;;;;
 ;;;; usage:  ros -Q run -- --script test/gcroots.lisp
 ;;;;
-;;;; Not upstream QBE: qbcl option (ロ), stage 1.  Checks that
+;;;; Not upstream QBE: class `o` (src/gcroots.lisp).  Checks that
 ;;;;  - `o` parses and prints, and a function without derived pointers compiles
 ;;;;    to the same code whether its objects are written `o` or `l`;
 ;;;;  - every way an `o` may not arise, or a derived pointer may not go, is

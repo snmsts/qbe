@@ -81,8 +81,14 @@ mismatch) that a checked-signature stack machine cannot express.
 There is also an **`amd64_sbcl` target** (`src/amd64-sbcl.lisp`, no upstream
 counterpart). It is `amd64_sysv` plus SBCL's x86-64 Lisp-to-Lisp calling
 convention, and it exists to let qbe-cl generate code for SBCL
-([qbcl](https://github.com/snmsts/qbcl)). Everything added for SBCL -- this
-target, and the target-agnostic mechanisms beside it (declared target ops,
+(the qbcl project; its repository is not public yet). `arm64_sbcl`
+(`src/arm64-sbcl.lisp`) is the same for SBCL's arm64 convention; what follows
+describes `amd64_sbcl`.
+
+**If you do not work on SBCL, skip the rest of this section.** None of it acts
+on the other targets: on them the output for ordinary QBE IL is what it would
+be without it, and they refuse the Lisp forms with an error. Everything added
+for SBCL -- these targets, and the target-agnostic mechanisms beside it (declared target ops,
 Lisp objects and `gcroots`, the float-trap rules, `ctx` marks and the
 encoder's reports) -- is catalogued in
 [`SBCL-EXTENSIONS.md`](SBCL-EXTENSIONS.md): what each is, why SBCL needs it,
@@ -92,7 +98,8 @@ call site:
 - `call lisp $f(...)` calls one.
 - Unmarked functions and calls stay SysV.
 
-The other targets refuse the `lisp` mark rather than lower it as SysV.
+Targets other than `amd64_sbcl` and `arm64_sbcl` refuse the `lisp` mark rather
+than lower it as an ordinary function.
 
 The convention is SBCL's, unchanged, so SBCL's C runtime, debugger and
 conservative GC keep working:
@@ -308,6 +315,36 @@ directories come out the same. Capture them on Linux: the `-dM`, `-dR` and
 order `qsort` leaves equal elements in, which differs between glibc and
 Windows' C runtime, and qbe-cl follows glibc's.
 
+### Before a push
+
+There is no hosted CI: each host's group is run by hand from a clean checkout.
+Every line ends in `N passed, 0 failed` and exit status 0.
+
+- **Linux x86-64**: `ci/run-tests.sh linux` (SBCL under Roswell, `cc`, `as`,
+  `objcopy`; the arm64 natives need `aarch64-linux-gnu-gcc` and `qemu-aarch64`,
+  and skip without them).
+- **Windows**: in an MSYS2 shell, `ci/run-tests.sh windows`. On x64 the
+  `amd64_win` programs run natively with UCRT64's gcc; set
+  `AMD64_CC=/path/to/x86_64-w64-mingw32-gcc` if it is not found. On ARM64 use a
+  CLANGARM64 shell, whose `cc` also runs the `arm64_win` programs.
+- **Windows from Linux**, a stand-in for the above, with mingw-w64 and wine:
+  `AMD64_CC=$PWD/ci/mingw-wine-cc`, then `test/amd64-win.lisp` and
+  `test/amd64-win-corpus-e2e.lisp`.
+- **macOS, Apple Silicon**: `ci/run-tests.sh macos`, with the Xcode command
+  line tools and Rosetta 2; docker for the arm64, rv64 and wasm containers.
+
+A test that lacks a tool says `skip` and passes, so read the log
+(`${TMPDIR:-/tmp}/ci-NAME.log`) for `skip` before calling a host done.
+
+## Using it as a library
+
+`qbe:parse-string` / `qbe:parse-file` give a module and
+`qbe:be-emit-module` (amd64), `qbe:a64-be-emit-module` (arm64) and
+`qbe::rv64-emit-module` (rv64) its assembly. The structure nodes are
+structs: build them with the exported `qbe:make-module`, `make-fn`, `make-blk`,
+`make-ins`, `make-phi` and `make-typ`. (`make-instance` on them worked while they
+were CLOS classes and does not any more; the accessors are the same.)
+
 ## Design
 
 - **Structs for structure, data tables for opcodes.** `module` / `fn` / `blk` /
@@ -340,10 +377,14 @@ src/
   arm64.lisp arm64-abi.lisp             ; AArch64 register model, AAPCS64/Apple
   arm64-isel.lisp arm64-emit.lisp       ;   selection, asm output
   arm64-encode.lisp arm64-targ.lisp     ;   machine code, target instances
+  rv64-*.lisp                           ; RISC-V 64: ABI, selection, asm output
+  wasm.lisp                             ; wasm64, straight from the IL (not upstream)
   target-ops.lisp                       ; declared target ops, abi1 refusals (not upstream)
   gcroots.lisp dbglive.lisp             ; Lisp objects; debug points (not upstream)
   amd64-sbcl.lisp amd64-sbcl-ops.lisp   ; amd64_sbcl: SBCL's Lisp convention (not upstream)
-  amd64-ops.lisp                        ; umulh/smulh on every amd64 target (not upstream)
+  arm64-sbcl.lisp                       ; arm64_sbcl: the same on arm64 (not upstream)
+  amd64-ops.lisp arm64-ops.lisp         ; umulh/smulh and other one-instruction ops (not upstream)
+  amd64-vec.lisp arm64-vec.lisp         ; class v, a 128-bit SIMD register (not upstream)
   driver.lisp
 test/
   corpus/  minic/                       ; QBE test/*.ssa + minic-generated IL (MIT)
@@ -363,10 +404,9 @@ None of these affect the correctness of what is generated today.
 - **Register selection parity** (154/180) — benign, see above. Closing it would
   need a trace of the real QBE's allocator.
 - **TLS** — unimplemented on the Windows targets, where upstream QBE also
-  `die`s, and on `amd64_sysv`, where the emit path (`%fs:sym@tpoff`) is
-  unwritten. On `amd64_apple` (the mach-o `@tlvp` descriptor-call sequence)
-  and `arm64` (local-exec `tpidr_el0` + `:tprel_*`) it is implemented and
-  `tls.ssa` runs natively on both.
+  `die`s. It is implemented on `amd64_sysv` (`%fs:sym@tpoff`, see
+  `test/amd64-tls.lisp`), `amd64_apple` (the mach-o `@tlvp` descriptor-call
+  sequence), `arm64` (local-exec `tpidr_el0` + `:tprel_*`) and `rv64` (tprel).
 - **`extern` data through the GOT** on `amd64_sysv` — no corpus program uses
   it. (On both Windows targets `extern` addresses do work, through a COFF
   `.refptr` COMDAT, and on `amd64_apple` through `@gotpcrel`, checked against
@@ -374,7 +414,8 @@ None of these affect the correctness of what is generated today.
 - **Large frames** on the Windows targets — a frame that reaches a guard page
   needs a `__chkstk` probe, which is a frame-layout change, not a prologue
   tweak. `arm64_win` refuses such frames rather than emitting code that faults.
-- **The JIT encoders assume SysV**, so they are not usable from the Windows
-  targets yet.
+- **The machine-code encoders on Windows**: the amd64 one follows `amd64_win`'s
+  callee-saved set and names (checked against `as` in `test/amd64-win.lisp`);
+  the arm64 one has not been checked for `arm64_win`.
 
 License: MIT, the same as QBE.

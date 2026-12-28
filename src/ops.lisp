@@ -23,7 +23,7 @@
     "ceql" "cnel" "csgel" "csgtl" "cslel" "csltl" "cugel" "cugtl" "culel" "cultl"
     "ceqs" "cges" "cgts" "cles" "clts" "cnes" "cos" "cuos"
     "ceqd" "cged" "cgtd" "cled" "cltd" "cned" "cod" "cuod"
-    ;; not upstream (qbcl #41, the user's decision 2026-11-28): signaling
+    ;; not upstream (qbcl #41): signaling
     ;; ordered compares (comis: invalid on any NaN), as SBCL's < > <= >=;
     ;; QBE's own clt etc. stay quiet (ucomis)
     "sclts" "scles" "scgts" "scges" "scltd" "scled" "scgtd" "scged"
@@ -40,10 +40,10 @@
     "vaarg" "vastart"
     "copy"
     "dbgloc"
-    ;; not upstream (qbcl (ロ)): `keepalive %obj` keeps a Lisp object live
+    ;; not upstream (class o, gcroots.lisp): `keepalive %obj` keeps a Lisp object live
     ;; where a pointer derived from it is (gcroots.lisp); it emits nothing
     "keepalive"
-    ;; not upstream (qbcl (ロ)): the two conversions between a word and a Lisp
+    ;; not upstream (class o, gcroots.lisp): the two conversions between a word and a Lisp
     ;; object (gcroots.lisp).  `%o =o mkobj %w`: from here on the word is a
     ;; Lisp object (a fresh allocation just tagged, or an immediate).
     ;; `%w =l objbits %o`: the object's bits as a word that is no pointer (an
@@ -126,7 +126,7 @@ by an alias prints that alias."
 (defun class-char (cls)
   "The ktoc[] character for a base class."
   (ecase cls (:w #\w) (:l #\l) (:s #\s) (:d #\d)
-         ;; not upstream (qbcl (ロ)): a Lisp object, `l` on the machine (gcroots.lisp)
+         ;; not upstream (class o, gcroots.lisp): a Lisp object, `l` on the machine (gcroots.lisp)
          (:o #\o) (:i #\i)
          ;; not upstream (qbcl #41): a whole 128-bit vector register
          (:v #\v)))

@@ -1,6 +1,6 @@
 ;;;; gcroots.lisp --- class `o` (Lisp objects): checks, derived pointers, lowering
 ;;;;
-;;;; Not upstream QBE.  qbcl option (ロ), stage 1 (qbcl docs/portability-option-ro.md):
+;;;; Not upstream QBE (qbcl docs/portability-option-ro.md):
 ;;;; qbe-cl tells Lisp objects (class `o`) from raw words (class `l`), so that
 ;;;; the code it emits keeps SBCL's GC contract instead of the GC being changed
 ;;;; to fit the code.

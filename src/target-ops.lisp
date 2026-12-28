@@ -188,7 +188,7 @@ setthread (:l :e :e :e) (:x :e :e :e)."
   (when (> (length args) 2)
     (error "qbe: target op with ~d arguments (at most 2)" (length args)))
   (let ((allowed (cond ((null result) '(:w)) ((listp result) result) (t (list result)))))
-    ;; not upstream (qbcl (ロ)): a result class :o (a Lisp object, gcroots.lisp)
+    ;; not upstream (class o, gcroots.lisp): a result class :o (a Lisp object, gcroots.lisp)
     ;; reads l's row, as every :o instruction does (cls-idx)
     (when (or (member :o allowed) (member :i allowed)) (setf allowed (adjoin :l allowed)))
     ;; not upstream (qbcl #41): the float classes and class v too, for the

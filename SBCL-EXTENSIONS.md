@@ -1,11 +1,16 @@
 # What qbe-cl adds for SBCL
 
 qbe-cl is a port of QBE. Everything in this file is **not upstream QBE**. It was
-added so that qbe-cl can generate code for SBCL
-([qbcl](https://github.com/snmsts/qbcl), which replaces SBCL's x86-64 VOP
-backend with qbe-cl). "qbcl #N" below is an issue in that repository; the
-longer reasoning behind each item is there. In the source, these changes carry
-a `not upstream` comment, most of them naming the same issue.
+added so that qbe-cl can generate code for SBCL, for the qbcl project, which
+replaces SBCL's x86-64 VOP backend with qbe-cl. In the source, these changes
+carry a `not upstream` comment.
+
+**About the references.** The qbcl repository is not public yet. "qbcl #N"
+(an issue there), "decision N", "worklog N", "runN" and "qbcl docs/..." in this
+file, the source, the tests and the commit messages say where a change came
+from, for those who can look it up; nothing needed to understand or change the
+code should be only there. If a comment leans on one of them, that is a defect
+of the comment.
 
 This file is the map: what each extension is, why SBCL needs it, where it lives,
 which tests guard it, and whether it is target-agnostic or amd64-only. The
@@ -26,9 +31,12 @@ describes the parts and how they hang together.
 2. *amd64 code shared by every amd64 target* (`amd64-abi`, `amd64-isel`,
    `amd64-emit`, `amd64-encode`). The branches for SBCL here are keyed by the
    function's convention (`lisp-fn-p`), by an RCall mask bit that only
-   `amd64_sbcl`'s abi1 produces, or by an op only `amd64_sbcl` accepts. On
-   `amd64_sysv` / `_apple` / `_win` none of them is taken, which the fidelity
-   tests (golden `-d` dumps) and the corpus `as`-diff confirm.
+   `amd64_sbcl`'s abi1 produces, by an op only `amd64_sbcl` accepts, by the
+   target (`lisp-target-p`), or, for keeping the upper lanes of an XMM register
+   0, by `fn-zero-lanes-p` (`amd64_sbcl`, or a function that uses class v). On
+   `amd64_sysv` / `_apple` / `_win` none of them is taken for ordinary QBE IL,
+   which the fidelity tests (golden `-d` dumps), the corpus `as`-diff and
+   `test/amd64-fzero.lisp` confirm.
 3. *`amd64_sbcl` only*: `src/amd64-sbcl.lisp` (the Lisp calling convention:
    abi1 for Lisp functions and calls, RCall masks, register sets) and
    `src/amd64-sbcl-ops.lisp` (its declared target ops). The target instance is
@@ -546,7 +554,7 @@ declared op. Moving it into optab later changes only where it is declared.
 
 ### C. The garbage collector
 
-**C1. Class `o`, `mkobj`, `objbits`, `keepalive`: the `gcroots` pass (qbcl (ロ)).**
+**C1. Class `o`, `mkobj`, `objbits`, `keepalive`: the `gcroots` pass.**
 What: `o` is a 64-bit class whose value is always a valid Lisp object. `%o =o
 mkobj %w` makes a word an object (a fresh allocation just tagged, or an
 immediate); `%w =l objbits %o` takes an immediate's bits, or bits the producer
@@ -820,6 +828,17 @@ that SBCL's code happened to hit first.
   gets a register; a constant past imm32 copied into a slot is two `movl`
   (as emit.c); a float `sub` whose result takes the second operand's register
   goes through xmm15 (`src/amd64-isel.lisp`, `src/amd64-emit.lisp`).
+- Integer uses of a constant read its bits (`con-rawbits`), not `con-value`: a
+  float and an integer of equal bits are one `con`. `stored d_1000.3125` was
+  `movq $imm64, mem`, which `as` rejects (`noimm`, `addcon`, `isconbits`, ...).
+- amd64 float `neg` is `xorps`/`xorpd` with a sign mask from the pool, as
+  emit.c; the text emitter refused it and the encoder negated a general
+  register.
+- Constant folding runs with the float traps masked (0/0 is a NaN, not a Lisp
+  error), a conversion out of the integer's range folds to what `cvttsd2si`
+  gives, and an ordered/unordered compare asks for a NaN (`src/gvn.lisp`).
+  Tests for these three: `test/e2e.lisp` (float-bits), `test/encode.lisp`.
+- Thread-local symbols on `amd64_sysv` (`%fs:sym@tpoff`; `test/amd64-tls.lisp`).
 - The amd64 encoder gained `cmp $imm, mem` and `imul` from a spill slot
   (`src/amd64-encode.lisp`).
 - print: an op known only by an alias prints the alias, so `-d` dumps parse

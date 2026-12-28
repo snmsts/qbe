@@ -415,7 +415,7 @@ next `{ ... }` group (handles nested braces, e.g. unions)."
       (:typ (values :c (intern-type mod (cdr tok))))
       (:word
        (values
-        ;; :o and :i are not upstream (qbcl (ロ)): a Lisp object, a tagged
+        ;; :o and :i are not upstream (class o, gcroots.lisp): a Lisp object, a tagged
         ;; immediate (gcroots.lisp)
         (cond ((and (= (length (cdr tok)) 1)
                     (case (char (cdr tok) 0) (#\w :w) (#\l :l) (#\o :o) (#\i :i) (#\s :s) (#\d :d))))

@@ -1,0 +1,14 @@
+#!/bin/bash
+# An AMD64_CC for a Linux host: x86_64-w64-mingw32-gcc, whose OUT.exe becomes a
+# script that starts the real program (OUT.exe.real) under wine.  A stand-in for
+# a Windows host: wine's C runtime rounds some printf ties up where glibc rounds
+# them to even.
+#   AMD64_CC=$PWD/ci/mingw-wine-cc ros -Q run -- --script test/amd64-win.lisp
+x86_64-w64-mingw32-gcc "$@" || exit $?
+out=
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
+case "$out" in
+  *.exe) mv "$out" "$out.real" &&
+         printf '#!/bin/sh\nWINEDEBUG=-all exec wine "%s" "$@"\n' "$(realpath "$out.real")" > "$out" &&
+         chmod +x "$out" ;;
+esac

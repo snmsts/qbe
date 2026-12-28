@@ -80,7 +80,7 @@
       (member op '(:extsb :extub :extsh :extuh :extsw :extuw :exts :truncd
                    :stosi :stoui :dtosi :dtoui :swtof :uwtof :sltof :ultof
                    :cast :copy :dbgloc :nop :addr
-                   ;; not upstream (qbcl (ロ), gcroots.lisp): emits nothing.
+                   ;; not upstream (gcroots.lisp): emits nothing.
                    ;; gcroots puts one after a compare, before the jnz (qbcl
                    ;; #41 P6b: fixnum tests were and/cmp/setne/cmp/jne)
                    :keepalive))
@@ -539,7 +539,7 @@ was spilled over every call and loaded again at every use.")
   '(:copy :add :sub :neg :mul :and :or :xor :xtest
     :stosi :dtosi :swtof :sltof :exts :truncd :cast
     :extsb :extub :extsh :extuh :extsw :extuw :call :dbgloc :salloc
-    ;; not upstream (qbcl (ロ)): emits nothing; its use keeps the base live
+    ;; not upstream (class o, gcroots.lisp): emits nothing; its use keeps the base live
     :keepalive
     ;; not upstream: amd64_sbcl's blkaddr (its target ops are declared:
     ;; target-ops.lisp)
@@ -861,7 +861,7 @@ was spilled over every call and loaded again at every use.")
           ((op-lflag (ins-op i)))
           (t (return nil)))))
 
-;;; Signed overflow (qbcl #41 P6b, the user's decision 2026-11-26).  The
+;;; Signed overflow (qbcl #41 P6b).  The
 ;;; producer writes the overflow test of an add or sub as plain IL, the same
 ;;; on every target:
 ;;;   r =l add x, y ; a =l xor x, r ; b =l xor y, r ; c =l and a, b ; o =w csltl c, 0
