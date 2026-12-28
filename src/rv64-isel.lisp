@@ -183,7 +183,7 @@ TODO (upstream): replace cmp+jnz with beq/bne/blt[u]/bge[u]."
         (dolist (i (blk-ins b))
           (when (eq (ins-op i) al)
             (unless (con-p (ins-arg0 i)) (return-from per-op))
-            (let ((sz (con-value (ins-arg0 i))))
+            (let ((sz (con-rawbits (ins-arg0 i))))
               (when (or (< sz 0) (>= sz (- most-positive-fixnum 15)))
                 (abi-unsupported "invalid alloc size"))
               (setf sz (floor (logand (+ sz n -1) (- n)) 4))

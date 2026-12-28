@@ -796,6 +796,13 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
       ((eq op :extuw) (rr e #x89 (ins-arg0 i) (ins-to i) :w))    ; movl zero-extends
       ((eq op :extsb) (enc-ext2 e i #x0f #xbe :byte t))          ; movsb%k
       ((eq op :extub) (enc-ext2 e i #x0f #xb6 :byte t))          ; movzb%k
+      ((and (eq op :neg) (fcls-p (ins-cls i)))                   ; xorps / xorpd mask, %to
+       (enc-fcopy e (ins-to i) (ins-arg0 i) (ins-cls i))
+       (sse-op e (if (eq (ins-cls i) :s) nil #x66) #x57 (ins-to i)
+               (make-mem :offset (make-con :kind :addr :symtype nil :off 0
+                                           :symname (format nil "\"~afp~d\"" (tg-asloc)
+                                                            (neg-mask (ins-cls i))))
+                         :base nil :index nil :scale 0)))
       ((eq op :extsh) (enc-ext2 e i #x0f #xbf))                  ; movsw%k
       ((eq op :extuh) (enc-ext2 e i #x0f #xb7))                  ; movzw%k
       ((member op '(:load :loaduw :loadsw :loadsh :loaduh :loadsb :loadub)) (enc-load e i))
@@ -1325,5 +1332,6 @@ digits (the last two count), and any other character for itself."
       (destructuring-bind (bits . size) (aref *stash* i)
         (loop until (zerop (mod (fill-pointer buf) size)) do (vector-push-extend 0 buf))
         (push (cons (format nil "\"~afp~d\"" (tg-asloc) i) (fill-pointer buf)) syms)
-        (push-int buf bits size)))
+        ;; a negative 16-byte entry is a 64-bit sign mask (neg-mask): the rest 0
+        (push-int buf (if (minusp bits) (ldb (byte 64 0) bits) bits) size)))
     (values (coerce buf '(simple-array (unsigned-byte 8) (*))) (nreverse syms))))

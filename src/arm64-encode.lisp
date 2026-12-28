@@ -437,7 +437,7 @@ logical-immediate ORR, then MOVZ+MOVK lanes."
     (:udiv . #b000010) (:div . #b000011)))                  ; udiv sdiv
 (defun aenc-shift-div (e i op)
   (when (con-p (ins-arg1 i))            ; not upstream (sa-sel-imm): ubfm, sbfm
-    (let* ((cls (ins-cls i)) (w (if (kwide cls) 64 32)) (n (con-value (ins-arg1 i))))
+    (let* ((cls (ins-cls i)) (w (if (kwide cls) 64 32)) (n (con-rawbits (ins-arg1 i))))
       (return-from aenc-shift-div
         (a64-bfm e (if (eq op :sar) #b00 #b10) cls (ins-to i) (ins-arg0 i)
                  (if (eq op :shl) (mod (- n) w) n) (if (eq op :shl) (- w 1 n) (1- w)) (a64-sf cls)))))

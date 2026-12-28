@@ -98,7 +98,7 @@
                        :size (* 16 (ceiling used 16)))))))
 
 (defun a64-const-size (r)
-  (if (and (con-p r) (eq (con-kind r) :bits)) (con-value r)
+  (if (and (con-p r) (eq (con-kind r) :bits)) (con-rawbits r)
       (error "arm64: alloc size must be a constant")))
 
 ;;; ------------------------------------------------------------ operands
@@ -140,7 +140,7 @@ low 16 bits then movk the rest)."
       ((con-p r)
        (unless (eq (con-kind r) :bits)
          (error "arm64: non-integer-constant operand ~s" r))
-       (a64-loadcon (con-value r) cls reg stream))
+       (a64-loadcon (con-rawbits r) cls reg stream))
       (t (error "arm64: bad operand ~s" r)))))
 
 (defun a64-store-a (to cls fr stream)

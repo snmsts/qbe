@@ -210,7 +210,14 @@ export function l $calldl(l %p) { @s %q =:dl call $retdl(:dl %p) %r =l loadl %q 
           ;; a register (Km is Kl in fixarg); it used to stay a disp32 operand
           ;; that `as` rejects for non-RAX and the encoder truncated
           "absld"  "export function l $absld() { @s %x =l load 790268803352 ret %x }"
-          "absst"  "export function w $absst(l %v) { @s storel %v, 790268803352 ret 0 }")))
+          "absst"  "export function w $absst(l %v) { @s storel %v, 790268803352 ret 0 }"
+          ;; a float neg flips the sign bit with a 16-byte mask (xorps / xorpd);
+          ;; it used to negate a general register
+          "negs"   "export function s $negs(s %x) { @s %r =s neg %x ret %r }"
+          "negd"   "export function d $negd(d %x, d %y) { @s %r =d neg %y ret %r }"
+          ;; a float constant stored: its bits, through a register past imm32
+          "stdc"   "export function $stdc(l %p) { @s stored d_1000.3125, %p ret }"
+          "stsc"   "export function $stsc(l %p) { @s stores s_0.1, %p ret }")))
   (dolist (kv cases)
     (unless (oracle-check (car kv) (cdr kv)) (setf ok nil)))
   ;; the `.ascii` escapes of a data string, as gas reads them (checked against

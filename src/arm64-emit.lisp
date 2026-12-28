@@ -175,7 +175,7 @@ ordinary slots, sp; arm64-sbcl.lisp)."
                         (if (reg-p r)
                             (write-string (a64-rname (reg-id r) k) s)
                             (if (member (ins-op i) '(:and :or :xor :shl :shr :sar)) ; not upstream (sa-sel-imm)
-                                (ae-out e "#~d" (ldb (byte (if (kwide k) 64 32) 0) (con-value r)))
+                                (ae-out e "#~d" (ldb (byte (if (kwide k) 64 32) 0) (con-rawbits r)))
                                 (a64-emit1-imm r e k))))
                       (return))
                  (#\M (let* ((mc (char fmt p)) (r (a64-getarg mc i)))

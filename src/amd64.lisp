@@ -94,7 +94,7 @@
                     :size (* 16 (ceiling used 16)))))))
 
 (defun const-size (r)
-  (if (and (con-p r) (eq (con-kind r) :bits)) (con-value r)
+  (if (and (con-p r) (eq (con-kind r) :bits)) (con-rawbits r)
       (error "amd64: alloc size must be a constant")))
 
 ;;; ------------------------------------------------------------ operands
@@ -106,7 +106,7 @@
 (defun const-imm (r cls)
   (unless (and (con-p r) (eq (con-kind r) :bits))
     (error "amd64: non-integer-constant operand ~s" r))
-  (format nil "$~d" (if (eq cls :l) (con-value r) (logand (con-value r) #xffffffff))))
+  (format nil "$~d" (if (eq cls :l) (con-rawbits r) (logand (con-rawbits r) #xffffffff))))
 
 (defun load-operand (r cls which fr stream)
   (let ((reg (if (eq which :a) (reg-a cls) (reg-c cls))))

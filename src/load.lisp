@@ -154,7 +154,7 @@
                  (when (con-p (ins-arg0 i))
                    (let ((c (ins-arg0 i)))
                      (when (eq (con-kind c) :bits)
-                       (let ((x (con-value c)))
+                       (let ((x (con-rawbits c)))
                          (when (<= 0 x +nbit+) (setf (alias-loc-sz a) x)))))))
                 (t (setf (alias-type a) :unk (alias-slot a) nil)))
               (setf (alias-base a) (tmp-id (ins-to i)) (alias-offset a) 0))

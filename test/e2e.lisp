@@ -427,5 +427,88 @@ int main(void) {
 (check "float-fold" *float-fold-il* "0.5 0.5 0.5 0.5 | 3 3 3 3 | 1 1 1 1"
        *float-fold-driver* #'run-out)
 
+;; --- float constants where the backend wants bits, and folds that trap ---
+;; Found by comparing random programs with upstream's output.  `stored` of a
+;; constant is a storel of its bits: past imm32 they need a register (it was
+;; `movq $imm64, mem`, which `as` rejects).  A float and an integer constant
+;; of the same bits are one con, so integer uses must read the bits: $shared
+;; branches on one, and adds one.  A float neg flips the sign bit with a mask
+;; (the encoder negated the register as an integer).  0/0, 1e308*10 and
+;; dtosi of a NaN fold without a trap, to what upstream's folds give.
+(defparameter *float-bits-il* "
+export function $store(l %p) {
+@start
+  stored d_1000.3125, %p
+  %q =l add %p, 8
+  stores s_0.1, %q
+  %r =l add %p, 16
+  storel 4652010057620258816, %r
+  ret
+}
+export function l $copied() {
+@start
+  %a =l alloc8 16
+  stored d_1000.3125, %a
+  %x =l loadl %a
+  ret %x
+}
+export function w $shared(l %p) {
+@start
+  %d =d copy d_-1
+  stored %d, %p
+  %c =l copy -4616189618054758400
+  %t =w cnel %c, 0
+  jnz %t, @yes, @no
+@yes
+  jnz -4616189618054758400, @yes2, @no
+@yes2
+  ret 7
+@no
+  ret 8
+}
+export function d $dneg(d %x) {
+@start
+  %y =d neg %x
+  ret %y
+}
+export function s $sneg(s %x) {
+@start
+  %y =s neg %x
+  ret %y
+}
+export function w $nan() {
+@start
+  %n =d div d_0, d_0
+  %c =w cuod %n, %n
+  ret %c
+}
+export function w $nani() {
+@start
+  %n =d div d_0, d_0
+  %i =w dtosi %n
+  ret %i
+}
+export function d $inf() {
+@start
+  %n =d mul d_1e308, d_10
+  ret %n
+}
+")
+(check "float-bits" *float-bits-il*
+       "1000.31 0.1 1000.31 408f428000000000 7 -1 -2.5 1.5 -0 1 -2147483648 inf" "
+#include <stdio.h>
+void store(void *); long copied(void); int shared(double *); double dneg(double); float sneg(float);
+int nan_(void) __asm__(\"nan\"); int nani(void); double inf(void);
+int main(void) {
+  struct { double d; float s; int pad; double e; } b; double m;
+  store(&b);
+  printf(\"%g %g %g \", b.d * 1.0, b.s, b.e);
+  printf(\"%lx \", copied());
+  printf(\"%d \", shared(&m));
+  printf(\"%g %g %g %g %d %d %g\\n\", m, dneg(2.5), sneg(-1.5f), dneg(0.0), nan_(), nani(), inf());
+  return 0;
+}
+" #'run-out)
+
 (format t "~&=== M4 e2e (full backend -> run) ===~%  ~d passed, ~d failed~%" *pass* *fail*)
 (sb-ext:exit :code (if (zerop *fail*) 0 1))

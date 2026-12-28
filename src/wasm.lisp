@@ -771,7 +771,7 @@ merged) entry when present, else the site's own."
        (wa-out f "~Cglobal.get~C__stack_pointer~%" #\Tab #\Tab)
        (if (con-p (ins-arg0 i))
            (wa-out f "~Ci64.const~C~d~%" #\Tab #\Tab
-                   (wa-round16 (con-value (ins-arg0 i))))
+                   (wa-round16 (con-rawbits (ins-arg0 i))))
            (progn                                    ; dynamic size: round it
              (wa-push f (ins-arg0 i) :l)
              (wa-out f "~Ci64.const~C15~%~Ci64.add~%~Ci64.const~C-16~%~Ci64.and~%"

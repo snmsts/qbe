@@ -94,7 +94,9 @@
   (and (con-p r)
        (ecase (con-kind r)
          (:addr nil)
-         (:bits (let ((v (con-value r)))
+         ;; the payload, not the value: sel-store turns `stored d_1.5` into a
+         ;; storel of the float's bits (upstream compares bits.i too)
+         (:bits (let ((v (con-rawbits r)))
                   (or (< v #x-80000000) (> v #x7fffffff)))))))
 
 (defun chuse (r du)
@@ -309,15 +311,17 @@ was spilled over every call and loaded again at every use.")
 (defun addcon (c0 c1 m)
   "util.c addcon: fold constant/symbol C1 (scaled by M) into accumulator C0.
    Returns NIL (0) on an impossible combination, else T."
-  (labels ((biti (c) (ecase (con-kind c) (:bits (con-value c)) (:addr (con-off c)) (:undef 0)))
+  (labels ((biti (c) (ecase (con-kind c) (:bits (con-rawbits c)) (:addr (con-off c)) (:undef 0)))
            (set-biti (c v) (ecase (con-kind c)
                              (:bits (setf (con-value c) (norm-i64 v)))
                              (:addr (setf (con-off c) (norm-i64 v))))))
     (cond
       ((and (/= m 1) (eq (con-kind c1) :addr)) nil)
       ((eq (con-kind c0) :undef)
-       (setf (con-kind c0) (con-kind c1) (con-flt c0) (con-flt c1)
-             (con-value c0) (con-value c1) (con-off c0) (con-off c1)
+       ;; as an integer: C1 may be the float constant of the same bits
+       (setf (con-kind c0) (con-kind c1) (con-flt c0) nil
+             (con-value c0) (if (eq (con-kind c1) :bits) (con-rawbits c1) (con-value c1))
+             (con-off c0) (con-off c1)
              (con-symname c0) (con-symname c1) (con-symtype c0) (con-symtype c1))
        (set-biti c0 (* (biti c0) m))
        t)
@@ -471,7 +475,7 @@ was spilled over every call and loaded again at every use.")
         (when (amatch a tn rb fn)
           (return-from amatch (addcon (mem-offset a) co 1))))
       (when ro (unless (addcon co ro 1) (return-from amatch nil)))
-      (when rs (setf s (con-value rs)))
+      (when rs (setf s (con-rawbits rs)))
       (setf ri (adisp co tn ri fn s))
       (setf (mem-offset a) co (mem-base a) rb (mem-index a) ri (mem-scale a) s)
       ;; a stack slot can only be the base, and only at scale 1
@@ -517,7 +521,7 @@ was spilled over every call and loaded again at every use.")
 (defun salloc (rt rs fn)
   (setf (fn-dynalloc fn) t)
   (if (con-p rs)
-      (let ((sz (con-value rs)))
+      (let ((sz (con-rawbits rs)))
         (when (or (< sz 0) (>= sz (- most-positive-fixnum 15)))
           (abi-unsupported "invalid alloc size"))
         (setf sz (logand (+ sz 15) -16))
@@ -1166,7 +1170,7 @@ them (cmp; load; add ...; sel0), so the cmovs read its flags."
            ;; touches the flags (moves and reloads only, as for SELJMP's jo).
            ;; the shape read past moves that leave the flags alone (qbcl's
            ;; mkobj of the doubled word sits between the add and its xor)
-           (ovf (let ((tests (and (= 1 (tmp-nuse rt)) fi (eq (ins-to fi) r)
+           (ovf (let ((tests (and (tmp-p rt) (= 1 (tmp-nuse rt)) fi (eq (ins-to fi) r)
                                   (overflow-tests (remove-if (lambda (i) (member (ins-op i) '(:mkobj :copy :nop)))
                                                              (coerce (subseq vec 0 i0) 'list))
                                                   r))))
@@ -1283,7 +1287,7 @@ them (cmp; load; add ...; sel0), so the cmovs read its flags."
         (dolist (i (blk-ins b))
           (when (eq (ins-op i) al)
             (unless (con-p (ins-arg0 i)) (return-from scan))
-            (let ((sz (con-value (ins-arg0 i))))
+            (let ((sz (con-rawbits (ins-arg0 i))))
               (when (or (< sz 0) (>= sz (- most-positive-fixnum 15)))
                 (abi-unsupported "invalid alloc size"))
               (setf sz (truncate (logand (+ sz (1- n)) (- n)) 4))

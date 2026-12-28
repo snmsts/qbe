@@ -317,7 +317,7 @@ wide test; else I's own class.  SBCL writes its tag tests so (test dl, 15)."
                  (t (be-emitf "movupd %D0, %D=" i e))))
           ;; big / small integer constants into a register: movl for the low half
           ((and (eq (ins-cls i) :l) (con-p t0) (eq (con-kind t0) :bits)
-                (reg-p to) (<= 0 (con-value t0) #xffffffff))
+                (reg-p to) (<= 0 (con-rawbits t0) #xffffffff))
            (be-emitf "movl %W0, %W=" i e))
           ;; emit.c: a constant outside imm32 into a slot is two movl
           ((and (eq (ins-cls i) :l) (con-p t0) (eq (con-kind t0) :bits) (slot-ref-p to)
@@ -434,7 +434,7 @@ they are before it."
                  (when (and (gpr to) (gpr x) (not (ref= to x))
                             (or (and (gpr y) (not (ref= to y)))
                                 (and (con-p y) (eq (con-kind y) :bits)
-                                     (<= (- (ash 1 31)) (con-value y) (1- (ash 1 31)))))
+                                     (<= (- (ash 1 31)) (con-rawbits y) (1- (ash 1 31)))))
                             (flags-dead-p (cdr c) b))
                    (when (and (reg-p y) (= (reg-id y) +rsp+)) (rotatef x y)) ; rsp is no index
                    (setf (car c) (make-ins :op :addr :cls (ins-cls i) :to to
@@ -443,10 +443,19 @@ they are before it."
                                                      (make-mem :base x :index y)))))))))
 
 (defun be-emit-neg (i e)
-  (unless (ref= (ins-to i) (ins-arg0 i)) (be-emitf "mov%k %0, %=" i e))
-  (if (= (cls-base* (ins-cls i)) 0)
-      (be-emitf "neg%k %=" i e)
-      (error "emit: float neg needs a stashed mask (out of scope)")))
+  (cond ((= (cls-base* (ins-cls i)) 0)
+         (unless (ref= (ins-to i) (ins-arg0 i)) (be-emitf "mov%k %0, %=" i e))
+         (be-emitf "neg%k %=" i e))
+        ;; a float: flip the sign bit with a mask from the pool (emit.c Oneg)
+        (t (be-emitcopy (ins-to i) (ins-arg0 i) (ins-cls i) e)
+           (es-out e "~Cxorp~a ~afp~d(%rip), %~a~%" (tab-char)
+                   (if (eq (ins-cls i) :s) "s" "d") (tg-asloc) (neg-mask (ins-cls i))
+                   (regtoa (reg-id (ins-to i)) +slong+)))))
+
+(defun neg-mask (cls)
+  "The pool index of the sign bit of class CLS, 16 bytes for xorps / xorpd
+(emit.c negmask).  Signed, as con-rawbits gives a constant's bits."
+  (stashbits (if (eq cls :s) #x80000000 (- (ash 1 63))) 16))
 
 (defun be-emit-div (i e)
   (when (ref= (ins-to i) (ins-arg1 i))
@@ -940,8 +949,8 @@ section, so the difference is purely assembler dialect."
                     lg (tg-asloc) i)
             (ecase lg
               ;; the upper quad: a class v constant's (qbcl #41), else 0
-              (4 (format stream "~%~c.quad ~d~%~c.quad ~d~%~%" (tab-char) (ldb (byte 64 0) (car b))
-                         (tab-char) (ldb (byte 64 64) (car b))))
+              (4 (format stream "~%~c.quad ~d~%~c.quad ~d~%~%" (tab-char) (norm-i64 (ldb (byte 64 0) (car b)))
+                         (tab-char) (ldb (byte 64 64) (max 0 (car b)))))
               (3 (format stream "~%~c.quad ~d~%~%" (tab-char) (car b)))
               (2 (format stream "~%~c.int ~d~%~%" (tab-char) (s32* (car b)))))))))))
 

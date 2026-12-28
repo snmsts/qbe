@@ -270,7 +270,7 @@ other one of the two for a negative constant: the same flags)."
                     (let ((to (ins-to i)) (x (ins-arg0 i)) (y (ins-arg1 i)))
                       (cond ((not (con-p y))
                              (aw e (logior (if setsub #xeb000000 #xab000000) (ash (a64-hw y) 16) (ash (a64-hw x) 5) (a64-hw to))))
-                            (t (a64-addsub-con e (if setsub 1 0) :l to x (con-value y) 1))))))))
+                            (t (a64-addsub-con e (if setsub 1 0) :l to x (con-rawbits y) 1))))))))
   (impl :addsf "adds %=, %0, %1" nil)
   (impl :subsf "subs %=, %0, %1" t))
 (define-target-impl :negsf :arm64
@@ -331,7 +331,7 @@ into stack slots (NAlign == 3, so slot units are 4 bytes)."
           (dolist (i (blk-ins b))
             (when (eq (ins-op i) al)
               (unless (con-p (ins-arg0 i)) (return-from per-op))
-              (let ((sz (con-value (ins-arg0 i))))
+              (let ((sz (con-rawbits (ins-arg0 i))))
                 (when (or (< sz 0) (>= sz (- most-positive-fixnum 15)))
                   (abi-unsupported "invalid alloc size"))
                 (setf sz (floor (logand (+ sz n -1) (- n)) 4))

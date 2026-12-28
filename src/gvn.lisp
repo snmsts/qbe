@@ -17,8 +17,10 @@
 (defun kwide (k) (= 1 (logand (cls-code k) 1)))
 
 (defun isconbits (r)
-  "Integer value of R if it is an integer bits constant, else NIL."
-  (and (con-p r) (eq (con-kind r) :bits) (null (con-flt r)) (con-value r)))
+  "The bits of the constant R as an integer, else NIL (util.c isconbits).  Also
+of a constant interned as a float: newcon shares one con for equal bits, so an
+integer 0 can be the con of d_0.  Not of a class v constant (qbcl #41)."
+  (and (con-p r) (eq (con-kind r) :bits) (not (eql (con-flt r) 3)) (con-rawbits r)))
 
 (defun getcon (v fn)
   "Intern the integer constant V (mirrors getcon(): dedup by value)."
@@ -302,9 +304,30 @@
         ((:cgts :cgtd) (> lf rf))
         ((:cles :cled) (<= lf rf))
         ((:clts :cltd) (< lf rf))
-        ((:cos :cod)   (or (< lf rf) (>= lf rf)))       ; ordered (neither NaN)
-        ((:cuos :cuod) (not (or (< lf rf) (>= lf rf)))))  ; unordered
+        ;; not (or (< a b) (>= a b)): SBCL folds that to true, NaNs too
+        ((:cos :cod)   (not (or (sb-ext:float-nan-p lf) (sb-ext:float-nan-p rf)))) ; ordered
+        ((:cuos :cuod) (or (sb-ext:float-nan-p lf) (sb-ext:float-nan-p rf))))      ; unordered
       1 0)))
+
+;;; C casts a NaN or a value outside the integer's range as undefined;
+;;; upstream, built on x86-64, folds it to what cvttsd2si gives (the
+;;; "integer indefinite", only the top bit).  So does this.
+(defun fold-truncate (x)
+  "The float X as a 64-bit signed integer, or the integer indefinite."
+  (if (< -9223372036854777856d0 x 9223372036854775808d0) (truncate x) #x-8000000000000000))
+
+(defun fold-ftosi (x w)
+  (let ((v (fold-truncate x)))
+    (if (or w (typep v '(signed-byte 32))) v #x-80000000)))
+
+(defun fold-ftoui (x)
+  (if (and (>= x 9223372036854775808d0) (< x 18446744073709551616d0)) (truncate x) (fold-truncate x)))
+
+(defmacro with-folding-floats (&body body)
+  "Upstream folds with the C library's default environment: no traps, so 0/0 is
+a NaN and an overflow an infinity.  SBCL starts with the traps enabled."
+  `(sb-int:with-float-traps-masked (:invalid :divide-by-zero :overflow :underflow :inexact)
+     ,@body))
 
 (defun foldint (op w cl cr)
   "Fold integer/compare OP on cons CL,CR.  Returns (values ok x typ sym symt);
@@ -362,8 +385,8 @@
                  (:extsh (let ((v (logand la #xffff))) (if (>= v #x8000) (- v #x10000) v)))
                  (:extuh (logand la #xffff))
                  (:extsw (s32* la)) (:extuw (u32 la))
-                 (:stosi (truncate (con-single cl))) (:stoui (truncate (con-single cl)))
-                 (:dtosi (truncate (con-double cl))) (:dtoui (truncate (con-double cl)))
+                 (:stosi (fold-ftosi (con-single cl) w)) (:stoui (fold-ftoui (con-single cl)))
+                 (:dtosi (fold-ftosi (con-double cl) w)) (:dtoui (fold-ftoui (con-double cl)))
                  (:cast lu))))))
       (declare (ignorable la ra lu ru ls rs))
       (values t x typ sym symt))))
@@ -439,7 +462,10 @@
   (cond
     ((and (float-op-p op cls) (sbcl-float-env-p fn)) nil)
     ((member cls '(:w :l :i))           ; :i: not upstream (gcroots.lisp)
-     (multiple-value-bind (ok x typ sym symt) (foldint op (kwide cls) cl cr)
+     (multiple-value-bind (ok x typ sym symt)
+         (if (or (flt-cmp-p op) (member op '(:stosi :stoui :dtosi :dtoui)))
+             (with-folding-floats (foldint op (kwide cls) cl cr))
+             (foldint op (kwide cls) cl cr))
        (when ok
          (unless (kwide cls) (setf x (u32 x)))
          (newcon (if (eq typ :addr)
@@ -447,7 +473,7 @@
                                :off (norm-i64 x))
                      (make-con :kind :bits :value (norm-i64 x)))
                  fn))))
-    (t (newcon (foldflt op (eq cls :d) cl cr) fn))))
+    (t (newcon (with-folding-floats (foldflt op (eq cls :d) cl cr)) fn))))
 
 (defun foldref (fn i)
   "GVN constant folding: if all args of I are cons, return the folded con."
