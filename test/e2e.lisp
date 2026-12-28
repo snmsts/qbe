@@ -427,6 +427,26 @@ int main(void) {
 (check "float-fold" *float-fold-il* "0.5 0.5 0.5 0.5 | 3 3 3 3 | 1 1 1 1"
        *float-fold-driver* #'run-out)
 
+;; --- a load of what a long blit wrote: from the blit's source ---
+;; The class v guard of ld-def (a 16-byte access is not cut) also stopped at
+;; every blit of more than 8 bytes, and the store below was not seen.
+(let ((asm (asm-of "
+export function l $blitfwd(l %x) {
+@start
+  %a =l alloc16 32
+  %b =l alloc16 32
+  storel %x, %a
+  %a1 =l add %a, 8
+  storel 41, %a1
+  %b1 =l add %b, 8
+  blit %a, %b, 24
+  %r =l loadl %b1
+  ret %r
+}")))
+  (if (search "$41, %eax" asm)
+      (progn (incf *pass*) (format t "~&  ok   blit-forward~%"))
+      (progn (incf *fail*) (format t "~&  FAIL blit-forward: the load is still there:~%~a~%" asm))))
+
 ;; --- float constants where the backend wants bits, and folds that trap ---
 ;; Found by comparing random programs with upstream's output.  `stored` of a
 ;; constant is a storel of its bits: past imm32 they need a register (it was

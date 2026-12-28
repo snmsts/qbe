@@ -319,8 +319,9 @@
                   (aliasing (slice-ref sl) (slice-off sl) (slice-sz sl) r1 sz fn)
                 ;; not upstream (qbcl #41): a 16-byte access (class v) is not
                 ;; cut into or pieced from word slices here: what it overlaps
-                ;; is loaded as it is
-                (when (and (eq rel :must) (> sz 8))
+                ;; is loaded as it is.  Not a blit of more than 8 bytes: that
+                ;; one is cut, as upstream
+                (when (and (eq rel :must) (> sz 8) (not (eq op :blit0)))
                   (return-from def (go-load)))
                 (ecase rel
                   (:must
