@@ -21,7 +21,7 @@
 ;;;;   floats/SSE: movss/movsd, add/sub/mul/div, cvt* int<->float & s<->d, ucomi
 ;;;;     compares, movd/movq cast; float const loads via RIP.
 ;;;;   data (enc-data / enc-stash): a `dat` -> octets + symbols + ABS64 ptr relocs;
-;;;;     the fp-const pool -> a rodata blob of size-aligned `.LfpN` -- so the JIT's
+;;;;     the fp-const pool -> a rodata blob of size-aligned `<asloc>fpN` -- so the JIT's
 ;;;;     RIP-relative loads (globals + float consts) resolve at run time.
 ;;;;   misc: cmov (xsel), test, xchg (swap), byte/half ext, div/rem, salloc
 ;;;;     (dynalloc frame), varargs (176B reg-save area), wide-immediate
@@ -1011,6 +1011,8 @@ not through enc-copy, which would pick the shorter movl."
           for rc = (aref rclob k)
           when (logbitp rc (fn-reg fn))
             do (enc-pop e (hwid rc)))
+    (loop for x in (es-xsave es) for j from 0                  ; movups o(%rbp), %xmmN
+          do (enc-rm-mem e (- x +xmm0+) (rbp-mem (be-xsave-offset es j)) 0 '(#x0f #x10)))
     (cond ((= (es-fp es) +rbp+) (e8 e #xc9))                       ; leave
           ((> (es-fsz es) 0) (alu-imm-hw e 0 (es-fsz es) (hwid +rsp+) 1)))  ; addq $fsz,%rsp
     (e8 e #xc3)))                                                  ; ret
@@ -1188,6 +1190,8 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
     (when (> (es-fsz es) 0)
       (alu-imm-hw e 5 (es-fsz es) (hwid +rsp+) 1))        ; subq $fsz, %rsp
     (when (fn-vararg fn) (enc-vararg-save e))             ; spill arg regs (va_start)
+    (loop for x in (es-xsave es) for j from 0             ; movups %xmmN, o(%rbp)
+          do (enc-rm-mem e (- x +xmm0+) (rbp-mem (be-xsave-offset es j)) 0 '(#x0f #x11)))
     (loop for rc across (tg-rclob)                         ; callee-save pushes
           when (logbitp rc (fn-reg fn))
             do (enc-push e (hwid rc)) (incf (es-nclob es)))))
@@ -1199,7 +1203,7 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
          (es (make-es :fn fn :leaf leaf))
          (items '()) (lbl nil))
     ;; a non-leaf, vararg, or dynalloc function needs the rbp frame (be-emit-fn)
-    (setf (es-fp es) (if (and leaf (not (fn-vararg fn)) (not (fn-dynalloc fn))
+    (setf (es-fp es) (if (and leaf (not (fn-vararg fn)) (not (fn-dynalloc fn)) (not (be-win-xsave fn))
                               (not (lisp-fn-p fn)))       ; a Lisp frame always has rbp
                          +rsp+ +rbp+))
     (be-framesz es)                                       ; -> es-fsz (reuse emit.c logic)
@@ -1227,7 +1231,7 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
       ;; does not fall through (LBL), so the padding is never executed -- a
       ;; loop body falling into its 16-aligned header ran up to 15 bytes of
       ;; NOPs every iteration
-      (when (and lbl
+      (when (and lbl (not (tg-windows)) ; nor on Win64, as be-emit-fn
                  (some (lambda (p) (>= (blk-id p) (blk-id b))) (blk-preds b)))
         (push (make-item :kind :align) items))
       (push (make-item :kind :label :id (blk-id b)) items)
@@ -1314,12 +1318,12 @@ digits (the last two count), and any other character for itself."
 
 (defun enc-stash ()
   "Encode the fp-constant pool (*stash*) -> (values octets symbols) for a rodata
-   obj.  Each entry lands size-aligned under the same quoted `.LfpN` name that
-   isel's rip-relative operands reference."
+   obj.  Each entry lands size-aligned under the same quoted `<asloc>fpN` name that
+   isel's rip-relative operands reference (`.LfpN` on sysv, `LfpN` on win / apple)."
   (let ((buf (make-octets)) (syms '()))
     (dotimes (i (fill-pointer *stash*))
       (destructuring-bind (bits . size) (aref *stash* i)
         (loop until (zerop (mod (fill-pointer buf) size)) do (vector-push-extend 0 buf))
-        (push (cons (format nil "\".Lfp~d\"" i) (fill-pointer buf)) syms)
+        (push (cons (format nil "\"~afp~d\"" (tg-asloc) i) (fill-pointer buf)) syms)
         (push-int buf bits size)))
     (values (coerce buf '(simple-array (unsigned-byte 8) (*))) (nreverse syms))))

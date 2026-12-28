@@ -412,6 +412,439 @@ int main(void) {
 }
 ")))
 
+;;; ============================ 4b. the JIT encoder follows the target (any host)
+(format t "~&--- 4b. JIT encoder (enc-fn / enc-stash) ---~%")
+
+;;; rb_writable keeps %cap in a callee-saved register across the call, which on
+;;; amd64_win is rsi -- callee-saved there, caller-saved on SysV.
+(defparameter *keep-across-call* "
+function l $readable(l %rb) {
+@start
+	%p =l add %rb, 64
+	%w =l loadl %p
+	ret %w
+}
+export function l $writable(l %rb) {
+@start
+	%capp =l add %rb, 8
+	%cap =l loadl %capp
+	%n =l call $readable(l %rb)
+	%room =l sub %cap, %n
+	ret %room
+}
+")
+
+(defun encode-all (src target)
+  "enc-fn every function of SRC for TARGET, then the fp pool -> (values codes fixups pool-symbols)."
+  (let ((qbe::*target* target) (codes '()) (fixups '()))
+    (qbe::reset-stash)
+    (dolist (fn (qbe:module-funcs (qbe:parse-string src)))
+      (qbe:be-backend-pipeline fn)
+      (multiple-value-bind (bytes syms fx) (qbe::enc-fn fn)
+        (declare (ignore syms))
+        (push bytes codes) (setf fixups (append fixups fx))))
+    (multiple-value-bind (bytes syms) (qbe::enc-stash)
+      (declare (ignore bytes))
+      (values (nreverse codes) fixups (mapcar #'car syms)))))
+
+(let ((win (car (last (encode-all *keep-across-call* qbe:*amd64-win-target*))))
+      (elf (car (last (encode-all *keep-across-call* qbe:*amd64-sysv-target*))))
+      (tail (coerce '(#x5e #xc9 #xc3) '(vector (unsigned-byte 8)))))   ; pop rsi / leave / ret
+  (if (and (search "pushq %rsi" (win-asm *keep-across-call*)) (search tail win))
+      (ok "win: enc-fn saves rsi like the asm path")
+      (bad "win: enc-fn saves rsi like the asm path" "epilogue ~x" (coerce (subseq win (max 0 (- (length win) 6))) 'list)))
+  (if (search tail elf)
+      (bad "sysv: rsi is not callee-saved" "rsi popped in ~x" (coerce elf 'list))
+      (ok "sysv: rsi is not callee-saved")))
+
+(dolist (tg (list qbe:*amd64-win-target* qbe:*amd64-sysv-target* qbe::*amd64-apple-target*))
+  (multiple-value-bind (codes fixups pool) (encode-all *fp-pool* tg)
+    (declare (ignore codes))
+    (let* ((name (qbe::target-name tg))
+           (refs (remove-duplicates (loop for f in fixups for s = (getf f :symbol)
+                                          when (search "fp" s) collect s)
+                                    :test #'string=)))
+      (if (and refs (subsetp refs pool :test #'string=))
+          (ok (format nil "~a: the fp pool is named as the code refers to it" name) refs)
+          (bad (format nil "~a: the fp pool is named as the code refers to it" name)
+               "code refers to ~s, pool defines ~s" refs pool)))))
+
+;;; A sub / div whose result lands in its right operand's register (the return value is
+;;; in xmm0, where %x arrives): the copy of the left operand into the result must not
+;;; overwrite the right one first. enc-fn did, and computed y/y; the text path does it
+;;; through xmm15. Each function encoded on its own against `as` of the text path, then
+;;; the text path run.
+(defparameter *reversed-fp*
+  '(("rdivd" "export function d $rdivd(d %x, d %y) { @s %r =d div %y, %x ret %r }")
+    ("rsubd" "export function d $rsubd(d %x, d %y) { @s %r =d sub %y, %x ret %r }")
+    ("rdivs" "export function s $rdivs(s %x, s %y) { @s %r =s div %y, %x ret %r }")
+    ("rsubs" "export function s $rsubs(s %x, s %y) { @s %r =s sub %y, %x ret %r }")))
+
+(defun text-bytes (asm)
+  "ASM assembled by *cc*: its .text section's bytes."
+  (let ((sf (tmp "qbe-x64win-enc.s")) (of (tmp "qbe-x64win-enc.o")) (bf (tmp "qbe-x64win-enc.bin")))
+    (with-open-file (s sf :direction :output :if-exists :supersede) (write-string asm s))
+    (uiop:run-program (list *cc* "-c" (uiop:native-namestring sf) "-o" (uiop:native-namestring of))
+                      :error-output :string)
+    (uiop:run-program (list "objcopy" "--only-section=.text" "-O" "binary"
+                            (uiop:native-namestring of) (uiop:native-namestring bf))
+                      :error-output :string)
+    (with-open-file (s bf :element-type '(unsigned-byte 8))
+      (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8)))) (read-sequence v s) v))))
+
+(cond
+  ((not *cc*) (incf *skip* 5) (format t "~&  skip reversed sub/div (no x86_64 Windows cc)~%"))
+  (t
+   (loop for (name src) in *reversed-fp*
+         do (handler-case
+                (let* ((enc (first (encode-all src qbe:*amd64-win-target*)))
+                       (as (text-bytes (win-asm src)))
+                       (as (subseq as 0 (min (length as) (length enc)))))
+                  (if (equalp enc as)
+                      (ok (format nil "win: enc-fn ~a = as" name))
+                      (bad (format nil "win: enc-fn ~a = as" name) "enc ~x~%   as ~x"
+                           (coerce enc 'list) (coerce as 'list))))
+              (error (e) (bad (format nil "win: enc-fn ~a = as" name) "~a" e))))
+   (check "reversed sub/div (y/x, y-x with x in the result register)"
+          (format nil "~{~a~%~}" (mapcar #'second *reversed-fp*))
+          "3.000000 4.000000 3.000000 4.000000"
+          :driver "#include <stdio.h>
+double rdivd(double, double); double rsubd(double, double);
+float rdivs(float, float); float rsubs(float, float);
+int main(void) {
+  printf(\"%f %f %f %f\\n\", rdivd(2.0, 6.0), rsubd(2.0, 6.0), rdivs(2.0f, 6.0f), rsubs(2.0f, 6.0f));
+  return 0;
+}
+")))
+
+;;; A float that waits in a stack slot and gets a constant on one path (a phi of 0.15 and %x, live
+;;; across a call): the copy of the constant into the slot is mem <- mem, which x86 has no move
+;;; for. The text path goes through xmm15; enc-fcopy had no case for it and stopped with
+;;; "enc: TODO fcopy". Encoded against `as` of the text path, then the text path run.
+(defparameter *const-to-slot* "
+export function s $pick(s %x, w %c) {
+@start
+	jnz %c, @a, @b
+@a
+	jmp @m
+@b
+	jmp @m
+@m
+	%q =s phi @a s_0.15, @b %x
+	%r =s call $id(s %x)
+	%s =s add %r, %q
+	ret %s
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip* 2) (format t "~&  skip float constant into a slot (no x86_64 Windows cc)~%"))
+  (t
+   (handler-case
+       (let* ((enc (first (encode-all *const-to-slot* qbe:*amd64-win-target*)))
+              (as (text-bytes (win-asm *const-to-slot*)))
+              (as (subseq as 0 (min (length as) (length enc)))))
+         (if (equalp enc as)
+             (ok "win: enc-fn copies a float constant into a slot = as")
+             (bad "win: enc-fn copies a float constant into a slot = as" "enc ~x~%   as ~x"
+                  (coerce enc 'list) (coerce as 'list))))
+     (error (e) (bad "win: enc-fn copies a float constant into a slot = as" "~a" e)))
+   (check "a float constant into a slot (phi of 0.15 and %x across a call)" *const-to-slot*
+          "2.150000 4.000000"
+          :driver "#include <stdio.h>
+float pick(float, int);
+float id(float x) { return x; }
+int main(void) { printf(\"%f %f\\n\", pick(2.0f, 1), pick(2.0f, 0)); return 0; }
+")))
+
+;;; Win64 makes xmm6-xmm15 callee-save; QBE's register model (winabi.c) does not, and takes xmm15
+;;; as its scratch. A caller in C saw them changed. Two functions that touch them: $acc keeps ten
+;;; floats in registers through a loop (xmm6 and up), $pick goes through xmm15. A helper in
+;;; assembly fills xmm6-xmm15 with 6.0 .. 15.0, calls one of them and writes back what is left
+;;; there. Each also encoded against `as` of the text path.
+(defparameter *acc*
+  (with-output-to-string (s)
+    (format s "export function s $acc(s %x, w %n) {~%@start~%	jmp @loop~%@loop~%	%i =w phi @start 0, @loop %i1~%")
+    (dotimes (k 10) (format s "	%a~d =s phi @start s_0, @loop %b~d~%" k k))
+    (dotimes (k 10) (format s "	%t~d =s mul %x, s_~d~%	%b~d =s add %a~d, %t~d~%" k (1+ k) k k k))
+    (format s "	%i1 =w add %i, 1~%	%c =w csltw %i1, %n~%	jnz %c, @loop, @end~%@end~%	%s0 =s copy %b0~%")
+    (loop for k from 1 below 10 do (format s "	%s~d =s add %s~d, %b~d~%" k (1- k) k))
+    (format s "	ret %s9~%}~%"))
+  "Ten floats that live through a loop together: more than xmm0-xmm5 hold.")
+
+
+(defparameter *xmm-keeper* "#include <stdio.h>
+float acc(float, int); float pick(float, int);
+float id(float x) { return x; }
+float tag[10] = {6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+/* keep(f, x, n, out): xmm6-15 <- tag, f(x, n), out <- xmm6-15; its own caller's are kept. */
+float keep(float (*)(float, int), float, int, float *);
+__asm__(\".text\\n.globl keep\\nkeep:\\n\"
+        \"  pushq %rbx\\n  subq $208, %rsp\\n  movq %r9, %rbx\\n\"
+        \"  movups %xmm6, 32(%rsp)\\n  movups %xmm7, 48(%rsp)\\n  movups %xmm8, 64(%rsp)\\n\"
+        \"  movups %xmm9, 80(%rsp)\\n  movups %xmm10, 96(%rsp)\\n  movups %xmm11, 112(%rsp)\\n\"
+        \"  movups %xmm12, 128(%rsp)\\n  movups %xmm13, 144(%rsp)\\n  movups %xmm14, 160(%rsp)\\n\"
+        \"  movups %xmm15, 176(%rsp)\\n  leaq tag(%rip), %rax\\n\"
+        \"  movss 0(%rax), %xmm6\\n  movss 4(%rax), %xmm7\\n  movss 8(%rax), %xmm8\\n\"
+        \"  movss 12(%rax), %xmm9\\n  movss 16(%rax), %xmm10\\n  movss 20(%rax), %xmm11\\n\"
+        \"  movss 24(%rax), %xmm12\\n  movss 28(%rax), %xmm13\\n  movss 32(%rax), %xmm14\\n\"
+        \"  movss 36(%rax), %xmm15\\n\"
+        \"  movq %rcx, %rax\\n  movaps %xmm1, %xmm0\\n  movl %r8d, %edx\\n  callq *%rax\\n\"
+        \"  movss %xmm6, 0(%rbx)\\n  movss %xmm7, 4(%rbx)\\n  movss %xmm8, 8(%rbx)\\n\"
+        \"  movss %xmm9, 12(%rbx)\\n  movss %xmm10, 16(%rbx)\\n  movss %xmm11, 20(%rbx)\\n\"
+        \"  movss %xmm12, 24(%rbx)\\n  movss %xmm13, 28(%rbx)\\n  movss %xmm14, 32(%rbx)\\n\"
+        \"  movss %xmm15, 36(%rbx)\\n\"
+        \"  movups 32(%rsp), %xmm6\\n  movups 48(%rsp), %xmm7\\n  movups 64(%rsp), %xmm8\\n\"
+        \"  movups 80(%rsp), %xmm9\\n  movups 96(%rsp), %xmm10\\n  movups 112(%rsp), %xmm11\\n\"
+        \"  movups 128(%rsp), %xmm12\\n  movups 144(%rsp), %xmm13\\n  movups 160(%rsp), %xmm14\\n\"
+        \"  movups 176(%rsp), %xmm15\\n  addq $208, %rsp\\n  popq %rbx\\n  ret\\n\");
+static void show(const char *name, float r, const float *out) {
+  int k, kept = 0;
+  for (k = 0; k < 10; k++) if (out[k] == tag[k]) kept++;
+  printf(\"%s %g kept %d;\", name, r, kept);
+}
+int main(void) {
+  float out[10];
+  float r = keep(acc, 1.0f, 2, out); show(\"acc\", r, out);
+  r = keep(pick, 2.0f, 1, out); show(\"pick\", r, out);
+  printf(\"\\n\");
+  return 0;
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip* 3) (format t "~&  skip xmm6-xmm15 kept (no x86_64 Windows cc)~%"))
+  (t
+   (let ((asm (win-asm *acc*)))
+     (if (search ", %xmm6
+" asm)
+         (ok "win: $acc keeps floats in xmm6 and up (so the test below means something)")
+         (bad "win: $acc keeps floats in xmm6 and up (so the test below means something)" "~a" asm)))
+   (handler-case
+       (multiple-value-bind (codes fixups) (encode-all *acc* qbe:*amd64-win-target*)
+         (let* ((enc (copy-seq (first codes)))
+                (as (text-bytes (win-asm *acc*)))
+                (as (subseq as 0 (min (length as) (length enc)))))
+           ;; the constants it reads: `as` writes their place in .rodata where enc-fn leaves a fixup
+           (dolist (f fixups)
+             (loop for p from (getf f :offset) repeat 4 when (< p (length as)) do (setf (aref enc p) 0 (aref as p) 0)))
+         (if (equalp enc as)
+             (ok "win: enc-fn saves xmm6 and up = as")
+             (bad "win: enc-fn saves xmm6 and up = as" "enc ~x~%   as ~x" (coerce enc 'list) (coerce as 'list)))))
+     (error (e) (bad "win: enc-fn saves xmm6 and up = as" "~a" e)))
+   (check "xmm6-xmm15 kept for a caller in C (Win64 callee-save)"
+          (concatenate 'string *acc* *const-to-slot*)
+          "acc 110 kept 10;pick 2.15 kept 10;"
+          :driver *xmm-keeper*)))
+
+;;; A loop header: the SysV emitter pads it to 16 (.p2align 4), amd64_winabi_emitfn does not, and
+;;; enc-fn padded it on every target. Encoded against `as` of the text path.
+(cond
+  ((not *cc*) (incf *skip*) (format t "~&  skip loop header (no x86_64 Windows cc)~%"))
+  (t
+   (handler-case
+       (let* ((enc (first (encode-all *loop-sum* qbe:*amd64-win-target*)))
+              (as (text-bytes (win-asm *loop-sum*)))
+              (as (subseq as 0 (min (length as) (length enc)))))
+         (if (equalp enc as)
+             (ok "win: enc-fn leaves a loop header unaligned = as")
+             (bad "win: enc-fn leaves a loop header unaligned = as" "enc ~x~%   as ~x"
+                  (coerce enc 'list) (coerce as 'list))))
+     (error (e) (bad "win: enc-fn leaves a loop header unaligned = as" "~a" e)))))
+
+;;; A flag that waits in a stack slot and is tested there: `cmpl $0, -68(%rbp)` (cmp $imm, mem).
+;;; enc-cmp had no case for an immediate against memory and stopped with "enc: TODO cmp". The
+;;; function is daw_01-cl's device-thread loop (rtkit's rt language), cut down to what still makes
+;;; the register allocator leave the flag in its slot. Encoded against `as` of the text path
+;;; (the calls' and constants' fixups set aside).
+(defparameter *flag-in-slot* "
+export function $flag_in_slot(l %ctx, l %out, w %frames) {
+@start
+	%t1 =l add %ctx, 192
+	%t2 =l loadl %t1
+	%rb3 =l copy %t2
+	%t4 =l add %ctx, 256
+	%cmd5 =l copy %t4
+@while6
+@do7
+	%t11 =l call $rb_read(l %rb3, l %cmd5, l 32)
+	call $engine_apply(l %ctx)
+	%t12 =l add %ctx, 232
+	%t13 =l add %ctx, 232
+	%t14 =l loadl %t13
+	%t15 =l add %t14, 1
+	call $rt_store_u64(l %t12, l %t15)
+@done8
+	%k46 =l copy 0
+	%t17 =l extsw %frames
+	%frl18 =l copy %t17
+	%t22 =l add %ctx, 216
+	%t23 =w loadw %t22
+	%sr24 =w copy %t23
+	%t25 =l add %ctx, 48
+	%t26 =w loadw %t25
+	%t27 =l extuw %t26
+	%t28 =l mul %t27, 4
+	%stride29 =l copy %t28
+	%t30 =l add %ctx, 240
+	%t31 =l loadl %t30
+	%ml32 =l copy %t31
+	%t33 =l add %ml32, %stride29
+	%mr34 =l copy %t33
+	%t35 =l add %mr34, %stride29
+	%tl36 =l copy %t35
+	%t37 =l add %tl36, %stride29
+	%tr38 =l copy %t37
+	%t39 =l add %ctx, 208
+	%t40 =l loadl %t39
+	%ps41 =l copy %t40
+@while47
+	%t50 =w csltl %k46, 32
+	jnz %t50, @do48, @done49
+@do48
+	%t51 =l mul %k46, 96
+	%t52 =l add %ps41, %t51
+	%p53 =l copy %t52
+@then54
+	call $zero(l %ml32, w %frames)
+	call $zero(l %mr34, w %frames)
+	%t61 =l add %p53, 72
+	%t62 =l loadl %t61
+	%mix63 =l copy %t62
+@then64
+	%t68 =w loadw %mix63
+	%t69 =l extsw %t68
+	%n59270 =l copy %t69
+	%ti71 =l copy 0
+@while72
+	%t75 =w csltl %ti71, %n59270
+	jnz %t75, @do73, @done74
+@do73
+	%t76 =l add %mix63, 32
+	%t77 =l mul %ti71, 56
+	%t78 =l add %t76, %t77
+	%trk79 =l copy %t78
+@then80
+	%t88 =l add %trk79, 48
+	%t89 =l loadl %t88
+	%t90 =l add %trk79, 40
+	%t91 =w loadw %t90
+	%t92 =l add %tr38, %stride29
+	call $devices_run(l %t89, w %t91, l %tl36, l %tr38, w %frames, w %sr24, l %t92, l %stride29)
+@else81
+@fi82
+	%t95 =l add %ti71, 1
+	%ti71 =l copy %t95
+	jmp @while72
+@done74
+@else65
+@fi66
+@then96
+	%t103 =l add %ctx, 320
+	%t104 =l loadl %t103
+	call $scope_write(l %t104, l %ml32, l %mr34, w %frames)
+@else97
+@fi98
+@then105
+@else106
+@fi107
+	%t110 =l add %p53, 32
+	%t111 =l loadl %t110
+	%t112 =l add %t111, %frl18
+	%pos113 =l copy %t112
+	%t114 =l add %p53, 72
+	%t115 =l loadl %t114
+	%mix116 =l copy %t115
+	%t122 =w cnel %mix116, 0
+	jnz %t122, @and121, @else119
+@and121
+@and123
+	%t127 =l add %mix116, 16
+	%t128 =l loadl %t127
+	%t129 =w cugel %pos113, %t128
+	jnz %t129, @then118, @else119
+@then118
+	%t130 =l add %p53, 4
+	storew 0, %t130
+@else119
+@fi120
+@else55
+@fi56
+	%t132 =l add %k46, 1
+	%k46 =l copy %t132
+	jmp @while47
+@done49
+@then133
+@else134
+@fi135
+	ret
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip*) (format t "~&  skip a flag in a slot (no x86_64 Windows cc)~%"))
+  (t
+   (let ((asm (win-asm *flag-in-slot*)))
+     (if (search "cmpl $0, -" asm)
+         (ok "win: the flag is compared in its slot (so the test below means something)")
+         (bad "win: the flag is compared in its slot (so the test below means something)" "~a" asm)))
+   (handler-case
+       (multiple-value-bind (codes fixups) (encode-all *flag-in-slot* qbe:*amd64-win-target*)
+         (let* ((enc (copy-seq (first codes)))
+                (as (text-bytes (win-asm *flag-in-slot*)))
+                (as (subseq as 0 (min (length as) (length enc)))))
+           (dolist (f fixups)
+             (loop for p from (getf f :offset) repeat 4 when (< p (length as)) do (setf (aref enc p) 0 (aref as p) 0)))
+           (if (equalp enc as)
+               (ok "win: enc-fn compares an immediate with a slot = as")
+               (bad "win: enc-fn compares an immediate with a slot = as" "enc ~x~%   as ~x"
+                    (coerce enc 'list) (coerce as 'list)))))
+     (error (e) (bad "win: enc-fn compares an immediate with a slot = as" "~a" e)))))
+
+;;; Arguments past the fourth come on the stack. winabi.c copies such a parameter as Kl whatever
+;;; its class, so a float landed in an integer register and was used there (`movss %edx, %xmm0`,
+;;; which x86 has no encoding for). $seven reads its fifth to seventh; $callseven passes seven
+;;; floats to C. Run, and the callee encoded against `as` of the text path.
+(defparameter *seven-floats* "
+export function s $seven(s %a, s %b, s %c, s %d, s %e, s %f, s %g) {
+@start
+	%t =s mul %e, s_100
+	%u =s mul %f, s_10
+	%v =s add %t, %u
+	%w =s add %v, %g
+	ret %w
+}
+export function s $callseven() {
+@start
+	%r =s call $c7(s s_1, s s_2, s s_3, s s_4, s s_5, s s_6, s s_7)
+	ret %r
+}
+")
+
+(cond
+  ((not *cc*) (incf *skip* 2) (format t "~&  skip floats on the stack (no x86_64 Windows cc)~%"))
+  (t
+   (handler-case
+       (multiple-value-bind (codes fixups) (encode-all *seven-floats* qbe:*amd64-win-target*)
+         (let* ((enc (copy-seq (first codes)))
+                (as (text-bytes (win-asm *seven-floats*)))
+                (as (subseq as 0 (min (length as) (length enc)))))
+           (dolist (f fixups)
+             (loop for p from (getf f :offset) repeat 4 when (< p (length as)) do (setf (aref enc p) 0 (aref as p) 0)))
+           (if (equalp enc as)
+               (ok "win: enc-fn reads float parameters from the stack = as")
+               (bad "win: enc-fn reads float parameters from the stack = as" "enc ~x~%   as ~x"
+                    (coerce enc 'list) (coerce as 'list)))))
+     (error (e) (bad "win: enc-fn reads float parameters from the stack = as" "~a" e)))
+   (check "float parameters and arguments past the fourth (on the stack)" *seven-floats*
+          "567 567"
+          :driver "#include <stdio.h>
+float seven(float, float, float, float, float, float, float);
+float callseven(void);
+float c7(float a, float b, float c, float d, float e, float f, float g) { return e * 100 + f * 10 + g; }
+int main(void) { printf(\"%g %g\\n\", seven(1, 2, 3, 4, 5, 6, 7), callseven()); return 0; }
+")))
+
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)

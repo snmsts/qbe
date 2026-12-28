@@ -94,7 +94,7 @@
       (return (third e)))))
 
 ;;; emit state
-(defstruct (es (:conc-name es-)) stream fn (fp +rsp+) (fsz 0) (nclob 0) leaf)
+(defstruct (es (:conc-name es-)) stream fn (fp +rsp+) (fsz 0) (nclob 0) leaf (xsave '()))
 
 (defvar *amd64-refptrs* nil
   "Extern symbols this module reached through a COFF `.refptr` indirection.")
@@ -611,14 +611,47 @@ cvtsd2ss in place a shufps $252."
 ;;; sysv_framesz and winabi_framesz are the same computation over a different
 ;;; callee-save set, minus one term: the SysV vararg register-save area lives
 ;;; inside the frame, Win64's spill target is the caller's shadow space.
+;;; Win64 makes xmm6-xmm15 callee-save, but the register model (amd64_winabi_rsave, upstream
+;;; too) counts XMM6-XMM14 among the caller-save ones and takes xmm15 as the scratch: a function
+;;; called from C would hand back its caller's xmm6-xmm15 changed. Those of them a function
+;;; touches are saved whole (movups, 16 bytes each) below its slots, and come back before `leave`.
+;;; Calls between QBE functions do not need it (every xmm is clobbered across a call there).
+(defun be-uses-xmm15-p (fn)
+  "Whether FN may go through xmm15: every float instruction may (a reversed sub or div, a
+negation, a swap, a copy into a slot), and so does an integer copy from memory into a slot."
+  (loop for b = (fn-start fn) then (blk-link b) while b
+        thereis (some (lambda (i)
+                        (or (member (ins-cls i) '(:s :d :v))
+                            (and (eq (ins-op i) :copy) (slot-ref-p (ins-to i))
+                                 (or (slot-ref-p (ins-arg0 i)) (mem-p (ins-arg0 i))))))
+                      (blk-ins b))))
+
+(defun be-win-xsave (fn)
+  "The xmm registers (ids) FN saves in its frame: none outside Win64."
+  (when (tg-windows)
+    (append (let ((used '()))            ; fn-reg has the call-clobbered ones too: the operands
+              (loop for b = (fn-start fn) then (blk-link b) while b
+                    do (dolist (i (blk-ins b))
+                         (dolist (r (list (ins-to i) (ins-arg0 i) (ins-arg1 i)))
+                           (when (and (reg-p r) (<= (+ +xmm0+ 6) (reg-id r) (+ +xmm0+ 14)))
+                             (pushnew (reg-id r) used)))))
+              (sort used #'<))
+            (when (be-uses-xmm15-p fn) (list +xmm15+)))))
+
+(defun be-xsave-offset (e j)
+  "The rbp offset of the J-th saved xmm register: below the slots, 16 bytes each."
+  (- (* -4 (logand (+ (fn-slot (es-fn e)) 3) -4)) (* 16 (1+ j))))
+
 (defun be-framesz (e)
-  "amd64/emit.c sysv_framesz / winabi_framesz: stack bytes to reserve."
+  "amd64/emit.c sysv_framesz / winabi_framesz: stack bytes to reserve (and the xmm registers
+a Win64 function saves, see be-win-xsave)."
   (when (lisp-fn-p (es-fn e))
     ;; slot 2 + incoming stack args + locals, 16-aligned so rsp stays aligned
     ;; (rbp is 16-aligned on entry: newFP = the caller's aligned rsp - 16)
     (return-from be-framesz
       (setf (es-fsz e) (logand (+ (lisp-argarea (es-fn e)) (* 4 (fn-slot (es-fn e))) 15)
                                -16))))
+  (setf (es-xsave e) (be-win-xsave (es-fn e)))
   (let* ((fn (es-fn e)) (o 0) (f (fn-slot fn)) (rclob (tg-rclob)))
     (unless (es-leaf e)
       (loop for rc across rclob do (setf o (logxor o (ash (fn-reg fn) (- rc)))))
@@ -626,7 +659,7 @@ cvtsd2ss in place a shufps $252."
     (setf f (logand (+ f 3) -4))
     (when (and (> f 0) (= (es-fp e) +rsp+) (= (fn-salign fn) 4)) (incf f 2))
     (setf (es-fsz e)
-          (+ (* 4 f) (* 8 o)
+          (+ (* 4 f) (* 8 o) (* 16 (length (es-xsave e)))
              (if (tg-windows) 0 (* 176 (if (fn-vararg fn) 1 0)))))))
 
 (defun be-emit-epilogue (e &optional retref)
@@ -670,6 +703,8 @@ cvtsd2ss in place a shufps $252."
           for rc = (aref rclob k)
           when (logbitp rc (fn-reg fn))
           do (format s "~Cpopq %~a~%" (tab-char) (regtoa rc +slong+)))
+    (loop for x in (es-xsave e) for j from 0
+          do (format s "~Cmovups ~d(%rbp), %~a~%" (tab-char) (be-xsave-offset e j) (regtoa x +slong+)))
     (cond ((= (es-fp e) +rbp+) (format s "~Cleave~%" (tab-char)))
           ((> (es-fsz e) 0) (format s "~Caddq $~d, %rsp~%" (tab-char) (es-fsz e))))
     (format s "~Cret~%" (tab-char))))
@@ -748,7 +783,7 @@ cvtsd2ss in place a shufps $252."
            (write-string (lisp-argcheck-text (fn-argcheck fn)
                                              (format nil "~abb~d" (tg-asloc) (+ id0 (blk-id bad))))
                          stream))))
-      ((or (not leaf) (fn-vararg fn) (fn-dynalloc fn))
+      ((or (not leaf) (fn-vararg fn) (fn-dynalloc fn) (be-win-xsave fn))
        (setf (es-fp e) +rbp+)
        (format stream "~Cpushq %rbp~%~Cmovq %rsp, %rbp~%" (tab-char) (tab-char)))
       (t (setf (es-fp e) +rsp+)))
@@ -770,6 +805,8 @@ cvtsd2ss in place a shufps $252."
         (dotimes (n 8)
           (format stream "~Cmovaps %xmm~d, ~d(%rbp)~%" (tab-char) n o)
           (incf o 16))))
+    (loop for x in (es-xsave e) for j from 0
+          do (format stream "~Cmovups %~a, ~d(%rbp)~%" (tab-char) (regtoa x +slong+) (be-xsave-offset e j)))
     (unless (lisp-fn-p fn)                ; the Lisp convention saves nothing
       (loop for rc across (tg-rclob)
             when (logbitp rc (fn-reg fn))

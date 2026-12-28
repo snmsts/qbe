@@ -76,6 +76,15 @@
             (t (write-char c out) (incf i))))))
     (get-output-stream-string out)))
 
+(defun upstream-slot-class (s)
+  "OURS as winabi.c would print it: a float parameter that came on the stack is copied from its
+slot in its own class here (amd64-winabi.lisp), as Kl there, which put it in an integer register.
+The one place the port leaves winabi.c on purpose."
+  (let ((out s))
+    (dolist (k (quote ("=s copy S" "=d copy S")) out)
+      (loop for p = (search k out) while p
+            do (setf out (concatenate (quote string) (subseq out 0 p) "=l copy S" (subseq out (+ p (length k)))))))))
+
 (defun our-win-abi (fn)
   ;; Same pre-abi pipeline as the SysV twin (main.c, T.cansel=1), only the abi1
   ;; pass differs.
@@ -100,7 +109,7 @@
       (incf total)
       (let ((name (qbe:fn-name fn)))
         (handler-case
-            (let ((mine (our-win-abi fn))
+            (let ((mine (upstream-slot-class (our-win-abi fn)))
                   (ref (or (cdr (assoc name golden :test #'string=)) "")))
               (incf sup)
               (when (string= mine ref) (incf raw))

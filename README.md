@@ -301,6 +301,13 @@ git clone git://c9x.me/qbe.git && cd qbe && make
 export QBE_BIN=$PWD/qbe
 ```
 
+The checked-in goldens are upstream QBE's dumps, on Linux, of any commit from
+v1.3 (c081897) to 180d2eb (2026-10-13): recaptured with each, all 16 golden
+directories come out the same. Capture them on Linux: the `-dM`, `-dR` and
+`-dS` dumps of a few files (load3, queen, spill1, _chacha20) depend on the
+order `qsort` leaves equal elements in, which differs between glibc and
+Windows' C runtime, and qbe-cl follows glibc's.
+
 ## Design
 
 - **Structs for structure, data tables for opcodes.** `module` / `fn` / `blk` /

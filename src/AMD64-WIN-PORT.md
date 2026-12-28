@@ -160,7 +160,8 @@ ABI とコード生成は一巡した。残っているのは:
    未着手。Windows の TLS は `_tls_index` と TEB (`gs:0x58`) を辿る必要があり、
    ELF の `@tpoff` / `@gottpoff` とは別物。なお `emit.c` の ELF TLS 2 形
    (SThr / SExtThr) も qbe-cl の amd64 には無い（SThr は素の `lea` に落ちる）
-2. **`amd64-encode.lisp`（JIT/オブジェクト直吐き）は SysV 固定。** `*rclob*` を
-   直接見ているので、Windows で JIT したくなったらここも `(tg-rclob)` に回す
+2. ~~`amd64-encode.lisp`（JIT/オブジェクト直吐き）は SysV 固定。~~ 2026-12-25 に直した。
+   callee-save の push / pop は `(tg-rclob)`、fp 定数プールの名前は `(tg-asloc)` を見る
+   （test/amd64-win.lisp の 4b）
 3. 大きいフレームの `__chkstk`。arm64_win では拒否する形で決着させた
    （`:stack-probe 4096`）。amd64_win の target にはまだ入れていない
