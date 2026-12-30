@@ -90,6 +90,7 @@ emitter writes none of them; only the encoder reports them.
 | `:abs32` (a real fixup) | a 4-byte field | an `abs $name` operand | the offset added to the symbol's value |
 | `:frame-ready` | right after `popq 8(%rbp)` | every `lisp` function's prologue | nil |
 | `:ins-context` | the SSE instruction's start | a float instruction marked `ctx N` | `(N operand...)` |
+| `:call-site` | the call instruction's start (a tail call: its jump) | `call lisp ... ctx N` | `N` |
 | `:call-return` | the call's return address | `call lisp ... ctx N` (not tail) | `N` |
 | `:debug-live` | a debug point | a `ctx N` mark on a Lisp call, a `:ctx` target op, or a float instruction | `(namespace N ((name location)...))` |
 | `:debug-start` | the op's address | a target op declared `:ctx :start`, marked | `(N ((name slot)...) ((name reason)...))` |

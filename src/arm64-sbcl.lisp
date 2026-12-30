@@ -557,7 +557,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
           (setf (blk-jmp-type b) :ret0
                 (blk-jmp-arg b) (make-call-ref (logior (sa-mask :nvals 0 :tail t :via-env via-env :env (and env t))
                                                        (sa-name-regs (remove-if #'minusp places)))
-                                               callee)))))
+                                               callee (ins-ctx call))))))
     (return-from sa-sel-tail))
   (multiple-value-bind (vals env) (sa-args args)
     (multiple-value-bind (callee via-env) (sa-callee (ins-arg0 call) env vec)
@@ -567,7 +567,7 @@ incoming words, which grow to hold them; the epilogue jumps (sa-epilogue)."
         (sa-emit-stack-args vals (a64rg +sa-cfp+))
         (setf (blk-jmp-type b) :ret0
               (blk-jmp-arg b) (make-call-ref (sa-mask :nvals 0 :nreg nreg :tail t :via-env via-env :env (and env t))
-                                             callee))))))
+                                             callee (ins-ctx call)))))))
 
 (defun sa-sel-read (i)
   "`lispval %call, N` / `lispcount %call`, next to their call (lisp-prepare-block)."
@@ -806,6 +806,9 @@ offset in x9, then a load at base + x9."
   (when (ins-ctx i)
     (sa-note e :call-return (ins-ctx i))
     (sa-note-dbg e i :after)))
+(defun sa-call-site-note (ctx)
+  "The pseudo-instruction that reports the next one as the call of mark CTX."
+  `(:note ,(lambda (e) (when ctx (sa-note e :call-site ctx)))))
 (defun sa-note-arg-homes (e)
   (sa-note e :arg-homes (loop for (k home moved) in (getf (fn-argholds-plan (ae-fn (aenc-es e))) :homes)
                               collect (list k (sa-location e home :l) moved))))
@@ -895,8 +898,9 @@ never below an argument not moved yet.  x23, x22 and x10-x13 stay."
      (cond ((and (sa-tail-p mask) (sa-via-env-p mask))
             `(,@(sa-load-callee (call-ref-con ref) mask)
               (:addi ,+sa-lr+ ,+sa-lr+ 4)
+              ,(sa-call-site-note (call-ref-ctx ref))
               (:br ,+sa-lr+)))
-           ((sa-tail-p mask) `((:b ,(call-ref-con ref) 4)))
+           ((sa-tail-p mask) `(,(sa-call-site-note (call-ref-ctx ref)) (:b ,(call-ref-con ref) 4)))
            ((sa-retasm-p mask)
             (let* ((con (call-ref-con ref)) (it (sa-inline-terminator con)))
               (if it (copy-list (third it)) `((:lit ,+sa-tmp+ ,con) (:br ,+sa-tmp+)))))
@@ -952,6 +956,7 @@ the values it reads (SBCL's default-unknown-values)."
               ((not (sa-frame-p mask)) `((:str ,+sa-cfp+ ,+sa-csp+ 0))))
       ,@(when (sa-via-env-p mask) (sa-load-callee (ins-arg0 i) mask))
       (:mov ,+sa-cfp+ ,(if at-ocfp +sa-ocfp+ +sa-csp+))
+      ,(sa-call-site-note (ins-ctx i))
       ,(if (sa-via-env-p mask) `(:blr ,+sa-lr+) `(:bl ,(ins-arg0 i)))
       (:note ,(lambda (e) (sa-note-return e i)))
       ,@(when (sa-mv-p mask)            ; receive-unknown-values

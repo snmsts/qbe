@@ -3586,8 +3586,10 @@ int trap_tests(void) {
 ;;; Call return marks (qbcl #11 S2): `call lisp F(...) ctx N` reports the
 ;;; return address of the machine call as a :call-return pseudo-fixup with
 ;;; addend N: the byte right after a call instruction (E8 rel32 or FF /2),
-;;; before the receive sequence of an unknown-values call or the cmov.
-;;; Encoded only (not run).  A tail call or a C call with ctx is refused.
+;;; before the receive sequence of an unknown-values call or the cmov; and the
+;;; byte the call instruction starts at as a :call-site one.  A tail call has
+;;; the second only, at its jump.  Encoded only (not run).  A C call with ctx
+;;; is refused.
 (defparameter *call-return-module* "
 export lisp function l $cr1(l %f, l %x) {
 @start
@@ -3604,6 +3606,11 @@ export lisp function l $cr1(l %f, l %x) {
   %e =l call lisp pushed %f(l %sp) ctx 8
   call lisp %f(l %e) ctx 9
   ret %e
+}
+export lisp function l $cr2(l %f, l %x) {
+@start
+  %r =l call lisp tail %f(l %x) ctx 5
+  ret %r
 }
 ")
 
@@ -3622,9 +3629,23 @@ register (with or without REX)?"
         (qbe::be-backend-pipeline fn)
         (multiple-value-bind (code syms fixups) (qbe::enc-fn fn)
           (declare (ignore syms))
-          (let ((rets (remove :call-return fixups :key (lambda (f) (getf f :kind)) :test-not #'eq)))
-            (unless (equal (sort (mapcar (lambda (f) (getf f :addend)) rets) #'<) '(5 6 7 8 9))
-              (fail "marks ~s, expected (5 6 7 8 9)" (mapcar (lambda (f) (getf f :addend)) rets)))
+          (let* ((tail (search "cr2" (qbe::fn-name fn)))
+                 (rets (remove :call-return fixups :key (lambda (f) (getf f :kind)) :test-not #'eq))
+                 (sites (remove :call-site fixups :key (lambda (f) (getf f :kind)) :test-not #'eq))
+                 (marks (lambda (l) (sort (mapcar (lambda (f) (getf f :addend)) l) #'<))))
+            (unless (equal (funcall marks rets) (if tail '() '(5 6 7 8 9)))
+              (fail "marks ~s, expected (5 6 7 8 9)" (funcall marks rets)))
+            (unless (equal (funcall marks sites) (if tail '(5) '(5 6 7 8 9)))
+              (fail "sites ~s" (funcall marks sites)))
+            (dolist (f sites)
+              (let* ((at (getf f :offset))
+                     (ret (find (getf f :addend) rets :key (lambda (f) (getf f :addend))))
+                     (op (position-if-not (lambda (b) (= (logand b #xf0) #x40)) code :start at)))
+                (unless (if tail
+                            ;; jmpq *%r11
+                            (and (= (aref code op) #xff) (= (logand (aref code (1+ op)) #o370) #o340))
+                            (= (getf ret :offset) (+ op (if (= (aref code op) #xe8) 5 2))))
+                  (fail "site ~d at ~d is not its call instruction's start" (getf f :addend) at))))
             (dolist (f rets)
               (unless (call-insn-end-p code (getf f :offset))
                 (fail "mark ~d at ~d is not right after a call instruction" (getf f :addend) (getf f :offset))))
@@ -3632,9 +3653,8 @@ register (with or without REX)?"
             ;; the unmarked one (the third)
             (format t "ok   call returns: ~a (~d marks, each right after its call)~%"
                     (qbe::fn-name fn) (length rets))))))
-    ;; refused: a tail call, a C call
-    (dolist (bad '("export lisp function l $t(l %f) {~%@s~%  %r =l call lisp tail %f(l %f) ctx 1~%  ret %r~%}~%"
-                   "export function l $c(l %f) {~%@s~%  %r =l call %f(l %f) ctx 1~%  ret %r~%}~%"))
+    ;; refused: a C call
+    (dolist (bad '("export function l $c(l %f) {~%@s~%  %r =l call %f(l %f) ctx 1~%  ret %r~%}~%"))
       (if (ignore-errors (qbe:parse-string (format nil bad)) t)
           (progn (format t "FAIL call returns: accepted ~a~%" (format nil bad)) (uiop:quit 1))
           (format t "ok   call returns: refused ~a~%" (subseq (format nil bad) 0 30))))))

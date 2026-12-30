@@ -817,7 +817,8 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
       (funcall (emit-lisp-fixed-args vals regs (rg +rbp+)) fn)
       (setf (blk-jmp-type b) :ret0
             (blk-jmp-arg b) (make-call-ref (logior (lisp-mask :nreg 0 :tail t)
-                                                   (lisp-fixed-args-mask (remove-if #'consp regs)))))
+                                                   (lisp-fixed-args-mask (remove-if #'consp regs)))
+                                           nil (ins-ctx call)))
       (return-from sel-tail-lisp)))
   (let ((vals '()) (env nil))
     (dolist (i args)
@@ -840,7 +841,7 @@ or, unboxed, the fixed-call registers (lispval :lispfixval)."
                  (emit :storel :w nil (aref vals (+ nreg j)) a)
                  (emit :add :l a (rg +rbp+) (getcon (- (+ 16 (* 8 j))) fn))))
       (setf (blk-jmp-type b) :ret0
-            (blk-jmp-arg b) (make-call-ref (lisp-mask :nreg nreg :env env :tail t))))))
+            (blk-jmp-arg b) (make-call-ref (lisp-mask :nreg nreg :env env :tail t) nil (ins-ctx call))))))
 
 ;;; ------------------------------------------------------- non-local exits
 ;;; qbcl #18, scheme A (qbcl docs/nlx-design.md).  `%pc =l blkaddr @L` gives

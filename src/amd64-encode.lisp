@@ -856,6 +856,7 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
   (when (nlx-entry-call-p i) (return-from enc-call))   ; emits nothing (be-emit-call)
   (when (asmcall-p i)                    ; call *disp32(%r12) [; setcc %al; movzbl %al,%eax]
     (let ((cc (asmcall-cc (call-ref-val (ins-arg1 i)))))
+      (when (ins-ctx i) (enc-note-fixup e (here e) nil :call-site (ins-ctx i)))
       (e8 e #x41) (e8 e #xff) (e8 e (modrm 2 2 4)) (e8 e #x24)
       (enc-abs32 e (ins-arg0 i))        ; an integer, or `abs $name` (qbcl fasl step 3)
       ;; not upstream (qbcl #11 S3): a marked routine call reports its return
@@ -871,6 +872,9 @@ IMM is an integer, or an `abs` con for movl/movq (a 4-byte field, enc-abs32)."
     ;; a Lisp call hands the callee its frame only now (be-emit-call)
     (when (lisp-call-ins-p i)
       (rr-hw e #x89 (hwid +lisp-newfp-reg+) (hwid +rbp+) 1))      ; movq %r11, %rbp
+    ;; a marked Lisp call reports its call instruction too, where SBCL's
+    ;; stepper stops (2.7.0): rbp is the callee's already
+    (when (ins-ctx i) (enc-note-fixup e (here e) nil :call-site (ins-ctx i)))
     (cond
       ((and (con-p a0) *call-symbol-encoder* (con-symname a0)
             (funcall *call-symbol-encoder* e (con-symname a0))))
@@ -1001,6 +1005,7 @@ not through enc-copy, which would pick the shorter movl."
       (return-from enc-epilogue))
     (when (and (lisp-fn-p fn) retref (lisp-mask-tail-p (call-ref-val retref)))
       (enc-rm-mem e 6 (rbp-mem 8) 0 '(#xff))                     ; pushq 8(%rbp)
+      (when (call-ref-ctx retref) (enc-note-fixup e (here e) nil :call-site (call-ref-ctx retref)))
       (maybe-rex e 0 0 0 1) (e8 e #xff) (e8 e (modrm 3 4 (logand (hwid +r11+) 7))) ; jmpq *%r11
       (return-from enc-epilogue))
     (when (lisp-fn-p fn)

@@ -241,10 +241,11 @@ Read by target-independent passes too (cfg, gvn, spill), so defined here."
   id                         ; QBE register id (RAX=1 .. XMM15=32)
   name                       ; asm mnemonic (for emit)
   cls)
-(defstruct (call-ref (:constructor make-call-ref (val &optional con)))
+(defstruct (call-ref (:constructor make-call-ref (val &optional con ctx)))
   val      ; RCall bitmask
-  con)     ; not upstream: an `abs` con the mask cannot hold (amd64_sbcl's
+  con      ; not upstream: an `abs` con the mask cannot hold (amd64_sbcl's
            ; `lispretasm abs $name`, whose displacement is fixed at load time)
+  ctx)     ; not upstream: the `ctx N` of the tail call this return makes
 (defstruct (slot-ref (:constructor make-slot-ref (n))) n)      ; RSlot
 
 ;;; RMem: an amd64 addressing mode `[offset + base + scale*index]` (Addr in

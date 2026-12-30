@@ -71,9 +71,10 @@
   ;; its encoder.  amd64_sbcl: after `popq 8(%rbp)` (amd64-encode.lisp,
   ;; enc-prologue).  No other target has the Lisp convention, so none reports
   ;; it; a consumer must treat a missing report as "not known", never guess.
-  ;; Likewise (qbcl #11 S2) a non-tail Lisp call marked `ctx N` (parse.lisp
-  ;; call-ctx) reports its return address as (:offset n :symbol nil :kind
-  ;; :call-return :addend N); amd64_sbcl only (amd64-encode.lisp enc-call).
+  ;; Likewise (qbcl #11 S2) a Lisp call marked `ctx N` (parse.lisp call-ctx)
+  ;; reports the start of its call instruction (a tail call: of its jump) as
+  ;; (:offset n :symbol nil :kind :call-site :addend N) and, but for a tail
+  ;; call, its return address as :call-return (enc-call, sa-call).
   (lisp-conv nil)      ; not upstream: does this target implement SBCL's Lisp
                        ; calling convention (`lisp function`, `call lisp`, the
                        ; lisp* ops; amd64-sbcl.lisp)?  Read through

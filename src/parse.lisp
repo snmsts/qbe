@@ -611,14 +611,16 @@ ABI says how yet); refuse it as WHAT."
                    (t :lisp))))
          (call-ctx (lispp)
            ;; not upstream (qbcl #11 S2): `call lisp F(...) ctx N` marks a
-           ;; non-tail Lisp call with context N (ir.lisp ins-ctx); the amd64
-           ;; encoder reports its return address as a :call-return
-           ;; pseudo-fixup.  A tail call never returns here, and other calls
-           ;; have no Lisp frame to report for.
+           ;; Lisp call with context N (ir.lisp ins-ctx); the encoder reports
+           ;; where its call (or jump) instruction starts as a :call-site
+           ;; pseudo-fixup, and its return address as a :call-return one.  A
+           ;; tail call never returns here, so it has the first only; other
+           ;; calls have no Lisp frame to report for.
            (when (word= (lx-peek l) "ctx")
              (lx-pop l)
-             (unless (member lispp '(:lisp :lisp-push :lisp-counted :lisp-unboxed :lisp-fixed :lisp-fixed-unboxed))
-               (error "qbe: ctx on a call that is not a non-tail Lisp call"))
+             (unless (member lispp '(:lisp :lisp-push :lisp-counted :lisp-unboxed :lisp-fixed :lisp-fixed-unboxed
+                                    :lisp-tail :lisp-fixed-tail))
+               (error "qbe: ctx on a call that is not a Lisp call"))
              (cdr (expect l :int))))
          (do-call (to k ty)
            (let* ((lispp (lisp-call-p)) (callee (parse-ref)))

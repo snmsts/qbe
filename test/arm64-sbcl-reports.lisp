@@ -34,8 +34,9 @@
          (frame-p (loc base) (and (eq (first loc) :frame) (= (fourth loc) base))))
     (ok "frame-ready after the return address is stored" (equal (report :frame-ready) '(4 nil)))
     (ok "arg-check at the compare" (equal (report :arg-check) '(4 (3 . 3))))
-    (let ((ret (report :call-return)) (live (report :debug-live)))
+    (let ((ret (report :call-return)) (live (report :debug-live)) (site (report :call-site)))
       (ok "call-return" (eql (second ret) 7))
+      (ok "call-site at the call instruction before it" (equal site (list (- (first ret) 4) 7)))
       (ok "debug-live at the same place" (and (eql (first ret) (first live)) (equal (subseq (second live) 0 2) '(:loc 7))))
       (ok "the words live there are on the number stack"
           (let ((e (third (second live)))) (and (equal (sort (mapcar #'first e) #'string<) '("keep" "raw")) (every (lambda (x) (frame-p (second x) 31)) e)))))
