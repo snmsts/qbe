@@ -205,6 +205,14 @@ use as one) or of a declared target op."
           ((member op '(:call :arg :blit0 :blit1 :salloc :xarg)) t)
           ((target-op op) t))))
 
+(defun join-bases (a b)
+  "The union of the temps in A and B, in an order of its own: the bases' order is
+that of the keepalives, which register allocation sees, and CL:UNION's is the
+host's (it changed in SBCL 2.7.0: two hosts made two different functions)."
+  (let ((r (if (<= (length a) (length b)) a b)))
+    (dolist (x (if (eq r a) b a) r)
+      (unless (member x r) (setf r (cons x r))))))
+
 (defun tag-con-p (c)
   "May adding the constant C tag an object?  Its tag is odd, a fixnum step even."
   (or (not (integerp (con-value c))) (oddp (con-value c))))
@@ -254,7 +262,7 @@ use as one) or of a declared target op."
                      (when (and (tmp-p to) (member (ins-cls i) '(:l :w)))
                        (flet ((add (table bs)
                                 (when (and bs (set-difference bs (gethash to table)))
-                                  (setf (gethash to table) (union bs (gethash to table)) changed t))))
+                                  (setf (gethash to table) (join-bases bs (gethash to table)) changed t))))
                          (cond
                            ((and (eq (ins-op i) :copy) (eq (ins-cls i) :l) (obj-p (ins-arg0 i)))
                             (when banks    ; as a derived pointer, but it may be stored
@@ -263,9 +271,9 @@ use as one) or of a declared target op."
                            ((eq (ins-op i) :copy)
                             (add deriv (dbases (ins-arg0 i))))
                            ((member (ins-op i) *gcr-arith-ops*)
-                            (add deriv (union (dbases (ins-arg0 i)) (dbases (ins-arg1 i))))
+                            (add deriv (join-bases (dbases (ins-arg0 i)) (dbases (ins-arg1 i))))
                             (when (and (eq (ins-cls i) :l) (gcr-address-op-p i))
-                              (add taint (union (bases (ins-arg0 i)) (bases (ins-arg1 i)))))))))))))
+                              (add taint (join-bases (bases (ins-arg0 i)) (bases (ins-arg1 i)))))))))))))
       ;; 2. where a derived pointer may not go
       (dolist (b (fn-blocks fn))
         ;; a phi may not merge derived pointers: their bases need not reach it
