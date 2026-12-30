@@ -584,7 +584,8 @@ class char `o`); `src/parse.lisp` (class `o`); `src/ir.lisp` `tmp-boxed`;
 tags is dead after the mkobj leaves out words from `objbits` (qbcl #37, worklog
 165) and words a foreign (non-Lisp) `call` returned (qbcl #37 D9 (b),
 `29b6533`: the callee's memory, not an allocation of this function; both
-provisional until reviewed). Tests: gcroots (31 cases),
+provisional until reviewed), and steps by even constants only (a fixnum's 1+;
+an object's tag is odd). Tests: gcroots (33 cases),
 target-ops (keepalive with xargs). Scope: the pass is target-agnostic but
 stage 1 assumes x86-64's conservative scan of registers and stack; arm64 and
 rv64 refuse class `o` until the register-bank split (stage 3).

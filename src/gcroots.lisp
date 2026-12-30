@@ -205,6 +205,10 @@ use as one) or of a declared target op."
           ((member op '(:call :arg :blit0 :blit1 :salloc :xarg)) t)
           ((target-op op) t))))
 
+(defun tag-con-p (c)
+  "May adding the constant C tag an object?  Its tag is odd, a fixnum step even."
+  (or (not (integerp (con-value c))) (oddp (con-value c))))
+
 (defun gcroots (fn)
   "Check FN's objects and derived pointers, keep bases alive, lower `o` to `l`."
   (unless (gcr-has-o-p fn) (return-from gcroots fn))
@@ -294,7 +298,7 @@ use as one) or of a declared target op."
       (dolist (b (fn-blocks fn))
         (loop for (i . rest) on (blk-ins b)
               when (and (eq (ins-op i) :mkobj) (eq (ins-cls i) :o) (tmp-p (ins-arg0 i)))
-                do (let ((raw (loop with r = (ins-arg0 i) with acc = '()
+                do (let ((raw (loop with r = (ins-arg0 i) with acc = '() with tag = nil
                                     ;; the words the tagged word was made from by
                                     ;; adding a tag (or/add/xor with a constant),
                                     ;; through copies; not the tagged word itself,
@@ -304,11 +308,13 @@ use as one) or of a declared target op."
                                          (setf r (cond ((null d) nil)
                                                        ((eq (ins-op d) :copy) (ins-arg0 d))
                                                        ((not (member (ins-op d) '(:or :add :xor))) nil)
-                                                       ((con-p (ins-arg1 d)) (ins-arg0 d))
-                                                       ((con-p (ins-arg0 d)) (ins-arg1 d))))
+                                                       ((con-p (ins-arg1 d)) (when (tag-con-p (ins-arg1 d)) (setf tag t)) (ins-arg0 d))
+                                                       ((con-p (ins-arg0 d)) (when (tag-con-p (ins-arg0 d)) (setf tag t)) (ins-arg1 d))))
                                          (when (and (tmp-p r) (member (ins-op d) '(:or :add :xor)))
                                            (push r acc)))
-                                    finally (return acc))))
+                                    ;; an object's tag is odd: no odd constant on
+                                    ;; the way, and it is a fixnum step (add 2)
+                                    finally (return (and tag acc)))))
                      (dolist (r raw)
                        ;; a word from `objbits` (through copies) is no address
                        ;; (an immediate, NIL's static bits): a fixnum step

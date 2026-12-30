@@ -142,6 +142,20 @@
 }")))
   (check "a fixnum step from objbits: the old word may be used after the mkobj" (not (stringp r)) r))
 
+;;; the same on a word that is no longer objbits' own (a difference of fixnums):
+;;; 2 is no object's tag, which is odd
+(let ((r (mid "export lisp function o $f(o %x, l %n) {
+@s
+  %w =l objbits %x
+  %d =l sub %w, %n
+  %v =l add %d, 2
+  %o =o mkobj %v
+  %u =l sar %d, 1
+  storel %u, %v
+  ret %o
+}")))
+  (check "a fixnum step from a word: the old word may be used after the mkobj" (not (stringp r)) r))
+
 (let ((r (mid "export lisp function o $f(o %n) {
 @s
   %b =l objbits %n
