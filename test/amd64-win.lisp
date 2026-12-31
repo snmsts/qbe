@@ -25,7 +25,6 @@
 ;;;; AMD64_CC; on an ARM64 host both it and its output go through the OS's x64
 ;;;; emulation) and self-skips without one.
 (require :asdf)
-(require :sb-posix)
 (push (truename (merge-pathnames "../" (directory-namestring *load-pathname*))) asdf:*central-registry*)
 (handler-bind ((warning #'muffle-warning))
   (asdf:load-system "qbe-cl" :verbose nil))
@@ -311,8 +310,7 @@ start unless that directory is on PATH -- it exits 1 with no message at all."
     (when (amd64-windows-cc-p (triple-of cand))
       (let ((dir (directory-namestring (or (ignore-errors (truename cand)) cand))))
         (when (and (plusp (length dir)) (not (search dir (uiop:getenv "PATH"))))
-          (sb-posix:putenv (format nil "PATH=~a;~a"
-                                   (substitute #\\ #\/ dir) (uiop:getenv "PATH")))))
+          (setf (uiop:getenv "PATH") (format nil "~a;~a" (substitute #\\ #\/ dir) (uiop:getenv "PATH")))))
       (return cand))))
 
 (defvar *cc* nil)
@@ -848,4 +846,4 @@ int main(void) { printf(\"%g %g\\n\", seven(1, 2, 3, 4, 5, 6, 7), callseven()); 
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_win (dialect + Win64 rules + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
-(sb-ext:exit :code (if (zerop *fail*) 0 1))
+(uiop:quit (if (zerop *fail*) 0 1))

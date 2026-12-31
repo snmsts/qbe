@@ -121,4 +121,4 @@ norm = equal after canonicalizing temp suffixes (SSA structure only)."
   (format t "  raw  (byte-exact):        ~d/~d functions, ~d/~d files~%" raw tot files-raw nfiles)
   (format t "  norm (structure only):    ~d/~d functions, ~d/~d files~%" norm tot files-norm nfiles)
   (format t "  (raw<norm gap = preceding fns' backend %isel.N temps, awaits M3/isel)~%")
-  (sb-ext:exit :code (if (= norm tot) 0 1)))
+  (uiop:quit (if (= norm tot) 0 1)))

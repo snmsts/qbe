@@ -154,4 +154,4 @@ abi0, SSA, mid-end (loadopt/coalesce/gvn/simplcfg/gcm), then abi1."
   (format t "  supported: ~d/~d functions~%" sup tot)
   (format t "  raw  (byte-exact):   ~d/~d supported~%" raw sup)
   (format t "  norm (structure):    ~d/~d supported~%" norm sup)
-  (sb-ext:exit :code (if (= norm sup) 0 1)))
+  (uiop:quit (if (= norm sup) 0 1)))

@@ -19,4 +19,4 @@
   (let ((ok (if files
                 (qbe-test:run-corpus :files (mapcar #'pathname files) :verbose t)
                 (qbe-test:run-corpus))))
-    (sb-ext:exit :code (if ok 0 1))))
+    (uiop:quit (if ok 0 1))))

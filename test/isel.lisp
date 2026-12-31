@@ -117,4 +117,4 @@
   (format t "  supported (no structs/stack-args/varargs): ~d/~d functions~%" sup tot)
   (format t "  raw  (byte-exact):   ~d/~d supported~%" raw sup)
   (format t "  norm (structure):    ~d/~d supported~%" norm sup)
-  (sb-ext:exit :code (if (= norm sup) 0 1)))
+  (uiop:quit (if (= norm sup) 0 1)))

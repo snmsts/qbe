@@ -100,4 +100,4 @@
   (format t "~&=== coalesce / Slot coalescing ===~%")
   (format t "  raw  (byte-exact):   ~d/~d functions~%" raw tot)
   (format t "  norm (structure):    ~d/~d functions, ~d/~d files~%" norm tot files-ok nfiles)
-  (sb-ext:exit :code (if (= norm tot) 0 1)))
+  (uiop:quit (if (= norm tot) 0 1)))

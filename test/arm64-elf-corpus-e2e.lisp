@@ -27,10 +27,11 @@
 
 (defun docker-arm64-p ()
   "Is there a docker daemon that can run linux/arm64?"
-  (zerop (nth-value 2 (uiop:run-program
-                       (list "docker" "run" "--rm" "--platform" "linux/arm64"
-                             *image* "true")
-                       :ignore-error-status t))))
+  (ignore-errors                        ; no docker at all: RUN-PROGRAM signals
+   (zerop (nth-value 2 (uiop:run-program
+                        (list "docker" "run" "--rm" "--platform" "linux/arm64"
+                              *image* "true")
+                        :ignore-error-status t)))))
 
 (defun extract-block (lines start-tag)
   "Uncommented body of the `# >>> START-TAG ... # <<<` block, or NIL."
@@ -121,7 +122,7 @@ done
 
 (unless (docker-arm64-p)
   (format t "~&=== arm64 ELF corpus e2e: no docker/linux-arm64; skipping ===~%")
-  (sb-ext:exit :code 0))
+  (uiop:quit 0))
 
 (ensure-directories-exist *work*)
 (let ((names '()))
@@ -143,4 +144,4 @@ done
 
 (format t "~&=== arm64 ELF corpus e2e (linux/arm64 container) ===~%  ~d passed, ~d failed, ~d skipped~%"
         *pass* *fail* *skip*)
-(sb-ext:exit :code (if (zerop *fail*) 0 1))
+(uiop:quit (if (zerop *fail*) 0 1))

@@ -142,4 +142,4 @@ live QBE_BIN oracle."
                     "> After ABI lowering:" #'our-rv-abi))
       (b (run-stage "isel (rv64_isel) — instruction-selection dump" :di
                     "> After instruction selection:" #'our-rv-isel)))
-  (sb-ext:exit :code (if (and a b) 0 1)))
+  (uiop:quit (if (and a b) 0 1)))

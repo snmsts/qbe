@@ -154,4 +154,4 @@ here, mirroring QBE which dumps -dL inside filllive)."
   (format t "  supported: ~d/~d functions~%" sup tot)
   (format t "  -dL Liveness  raw ~d/~d  norm ~d/~d~%" dlr sup dln sup)
   (format t "  -dS SpillCost raw ~d/~d  norm ~d/~d~%" dsr sup dsn sup)
-  (sb-ext:exit :code (if (and (= dln sup) (= dsn sup)) 0 1)))
+  (uiop:quit (if (and (= dln sup) (= dsn sup)) 0 1)))

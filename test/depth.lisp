@@ -75,4 +75,4 @@
   (check "lca(inner,outerend)" (blk-name (lca (blk-by-name fn "inner") (blk-by-name fn "outerend"))) "inner"))
 
 (format t "~%=== depth/loop/lca: ~a ===~%" (if (zerop *fails*) "ALL PASS" (format nil "~d FAIL" *fails*)))
-(sb-ext:exit :code (if (zerop *fails*) 0 1))
+(uiop:quit (if (zerop *fails*) 0 1))

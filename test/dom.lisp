@@ -77,4 +77,4 @@ dom-tree children, `%10s:` name then the children (in dlink order)."
           (when bad (format t "~&~a: ~d/~d  FAIL ~{~a ~}~%" (file-namestring p) o n bad)))
       (error (e) (format t "~&~a: ERROR ~a~%" (file-namestring p) e))))
   (format t "~&=== dominators: ~d/~d functions, ~d/~d files ===~%" ok tot files-ok nfiles)
-  (sb-ext:exit :code (if (= ok tot) 0 1)))
+  (uiop:quit (if (= ok tot) 0 1)))

@@ -180,5 +180,5 @@
 (dolist (f (reverse *fails*)) (format t "~&FAIL ~a~%" f))
 (format t "~&sbcl-refusals: ~d passed, ~d failed~%" *pass* (length *fails*))
 (if *fails*
-    (sb-ext:exit :code 1)
+    (uiop:quit 1)
     (format t "=== ALL PASS ===~%"))

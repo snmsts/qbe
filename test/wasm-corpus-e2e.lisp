@@ -155,7 +155,7 @@ done
 
 (unless (docker-emsdk-p)
   (format t "~&=== wasm corpus e2e: no docker/emsdk; skipping ===~%")
-  (sb-ext:exit :code 0))
+  (uiop:quit 0))
 
 (ensure-directories-exist *work*)
 (let ((names '()))
@@ -177,4 +177,4 @@ done
 
 (format t "~&=== wasm corpus e2e (emscripten MEMORY64 container) ===~%  ~d passed, ~d failed, ~d skipped~%"
         *pass* *fail* *skip*)
-(sb-ext:exit :code (if (zerop *fail*) 0 1))
+(uiop:quit (if (zerop *fail*) 0 1))

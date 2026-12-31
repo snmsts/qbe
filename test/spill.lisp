@@ -111,7 +111,7 @@
   (let ((big qbe:+tmp0+) (reg 3))
     (unless (and (qbe::tcmp0-lt reg big) (not (qbe::tcmp0-lt big reg)))
       (format t "~&FAIL a temp of cost 10^50 ranks above a register~%")
-      (sb-ext:exit :code 1))
+      (uiop:quit 1))
     (format t "~&ok   a temp of cost 10^50 ranks below every register~%")))
 
 (let ((raw 0) (norm 0) (sup 0) (unsup 0) (tot 0))
@@ -127,4 +127,4 @@
   (format t "  supported: ~d/~d functions~%" sup tot)
   (format t "  raw  (byte-exact):   ~d/~d supported~%" raw sup)
   (format t "  norm (structure):    ~d/~d supported~%" norm sup)
-  (sb-ext:exit :code (if (= norm sup) 0 1)))
+  (uiop:quit (if (= norm sup) 0 1)))

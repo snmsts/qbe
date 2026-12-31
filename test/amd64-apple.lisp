@@ -412,4 +412,4 @@ int main(void) {
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== amd64_apple (dialect + mach-o TLS + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
-(sb-ext:exit :code (if (zerop *fail*) 0 1))
+(uiop:quit (if (zerop *fail*) 0 1))

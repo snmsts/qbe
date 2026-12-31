@@ -99,4 +99,4 @@
   (format t "~&=== gvn / After GVN (normins-only slice) ===~%")
   (format t "  raw  (byte-exact):   ~d/~d functions~%" raw tot)
   (format t "  norm (structure):    ~d/~d functions~%" norm tot)
-  (sb-ext:exit :code 0))
+  (uiop:quit 0))

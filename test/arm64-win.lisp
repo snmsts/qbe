@@ -409,4 +409,4 @@ int main(void) {
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== arm64_win (dialect + vararg guard + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
-(sb-ext:exit :code (if (zerop *fail*) 0 1))
+(uiop:quit (if (zerop *fail*) 0 1))

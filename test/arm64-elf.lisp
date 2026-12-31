@@ -285,10 +285,11 @@ export function l $call2(l %x, l %y) {
 (defparameter *image* (or (uiop:getenv "DOCKER_IMAGE") "gcc:14"))
 
 (defun docker-arm64-p ()
-  (zerop (nth-value 2 (uiop:run-program
-                       (list "docker" "run" "--rm" "--platform" "linux/arm64"
-                             *image* "true")
-                       :ignore-error-status t))))
+  (ignore-errors                        ; no docker at all: RUN-PROGRAM signals
+   (zerop (nth-value 2 (uiop:run-program
+                        (list "docker" "run" "--rm" "--platform" "linux/arm64"
+                              *image* "true")
+                        :ignore-error-status t)))))
 
 (defparameter *work*
   (merge-pathnames (format nil "qbe-a64elf-t-~d/" (random (expt 36 6) (make-random-state t)))
@@ -417,4 +418,4 @@ int main(void) {
 ;;; ------------------------------------------------------------------ verdict
 (format t "~&=== arm64 ELF (dialect + AAPCS64 + native e2e) ===~%  ~
           ~d passed, ~d failed, ~d skipped~%" *pass* *fail* *skip*)
-(sb-ext:exit :code (if (zerop *fail*) 0 1))
+(uiop:quit (if (zerop *fail*) 0 1))

@@ -139,4 +139,4 @@ The one place the port leaves winabi.c on purpose."
   (format t "  raw  (byte-exact):   ~d/~d supported~%" raw sup)
   (format t "  norm (structure):    ~d/~d supported~%" norm sup)
   (format t "  norm of all:         ~d/~d functions~%" norm tot)
-  (sb-ext:exit :code (if (= norm tot) 0 1)))
+  (uiop:quit (if (= norm tot) 0 1)))
