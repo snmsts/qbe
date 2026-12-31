@@ -322,7 +322,7 @@ Where: `src/amd64-sbcl.lisp` `asmcall-mask`, `asmcall-p`, `sbcl-retregs`;
 `src/amd64-encode.lisp` `enc-call`. Tests: sbcl-e2e (asm2, asm2live, asm2loop,
 and three refused forms), `test/sbcl-trap-op.lisp` (`tasm2`). Scope:
 amd64_sbcl only.
-Since 2026-11-25 (qbcl #37, `e5e5967`): a target op may declare
+Since 2026-11-25 (qbcl #37, `e43b56d`): a target op may declare
 `:second-result REG`, a register its machine instruction leaves a second
 result in (qbcl's `cas16`, cmpxchg16b: RDX); `asmval %v, 1` right after such
 an op reads REG instead of RSI, and `sel-asmval` collects the op's `xarg`s as
@@ -583,7 +583,7 @@ class char `o`); `src/parse.lisp` (class `o`); `src/ir.lisp` `tmp-boxed`;
 `src/amd64-emit.lisp` `be-backend-pipeline`. The check that the word mkobj
 tags is dead after the mkobj leaves out words from `objbits` (qbcl #37, worklog
 165) and words a foreign (non-Lisp) `call` returned (qbcl #37 D9 (b),
-`29b6533`: the callee's memory, not an allocation of this function; both
+`b9759ee`: the callee's memory, not an allocation of this function; both
 provisional until reviewed), and steps by even constants only (a fixnum's 1+;
 an object's tag is odd). Tests: gcroots (33 cases),
 target-ops (keepalive with xargs). Scope: the pass is target-agnostic but
