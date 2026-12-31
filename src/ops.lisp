@@ -14,6 +14,113 @@
 (declaim (inline tab-char))
 (defun tab-char () (code-char 9))
 
+;;; ---- what the standard leaves out: the only calls into the implementation ----
+;;; No other file of src/ names a package of the implementation.  On SBCL its
+;;; own functions; on dotcl its contrib dotcl-float; on any other Lisp standard
+;;; code, which reads and makes finite floats only.
+
+;;; The environment variable NAME, or NIL.  UIOP's getenv when qbe-cl was
+;;; built with UIOP (packages.lisp); without it, the implementation's own.
+(defun qbe-getenv (name)
+  #+qbe-cl-uiop (uiop:getenv name)
+  #-(or qbe-cl-uiop qbe-cl-not-sbcl) (sb-ext:posix-getenv name)
+  #+(and qbe-cl-not-sbcl (not qbe-cl-uiop)) (progn name nil))
+
+(defun process-id ()
+  "A number for this process: its id, or without a way to ask, a random one."
+  #-qbe-cl-not-sbcl (sb-unix:unix-getpid)
+  #+qbe-cl-not-sbcl (random 1000000000 (make-random-state t)))
+
+(defun utf8-octets (s i)
+  "The octets in UTF-8 of the character at I in the string S, a vector.  Where
+a Lisp's characters are UTF-16 (dotcl), a surrogate pair's four octets come at
+its first half and none at its second."
+  #-qbe-cl-not-sbcl (sb-ext:string-to-octets (string (char s i)) :external-format :utf-8)
+  #+qbe-cl-not-sbcl
+  (let ((n (char-code (char s i))))
+    (flet ((code (k) (if (< -1 k (length s)) (char-code (char s k)) 0))
+           (tail (shift) (logior #x80 (ldb (byte 6 shift) n))))
+      (cond ((and (<= #xdc00 n #xdfff) (<= #xd800 (code (1- i)) #xdbff)) (vector))
+            (t (when (and (<= #xd800 n #xdbff) (<= #xdc00 (code (1+ i)) #xdfff))
+                 (setf n (+ #x10000 (ash (- n #xd800) 10) (- (code (1+ i)) #xdc00))))
+               (cond ((< n #x80) (vector n))
+                     ((< n #x800) (vector (logior #xc0 (ash n -6)) (tail 0)))
+                     ((< n #x10000) (vector (logior #xe0 (ash n -12)) (tail 6) (tail 0)))
+                     (t (vector (logior #xf0 (ash n -18)) (tail 12) (tail 6) (tail 0)))))))))
+
+(declaim (inline vector-storage))
+(defun vector-storage (v)
+  "The elements of the adjustable vector V as a simple vector, to read from: V's
+own storage, or a copy."
+  #-qbe-cl-not-sbcl (the simple-vector (sb-ext:array-storage-vector v))
+  #+qbe-cl-not-sbcl (coerce v 'simple-vector))
+
+;;; Floats and their IEEE bits, unsigned.  FRACTION: the bits of the fraction;
+;;; BIAS: what INTEGER-DECODE-FLOAT's exponent is off by.
+#+(and qbe-cl-not-sbcl (not dotcl))
+(progn
+  (defun finite-float-bits (x fraction bias)
+    (multiple-value-bind (m e sign) (integer-decode-float x)
+      (logior (if (minusp sign) (ash 1 (if (= fraction 52) 63 31)) 0)
+              (cond ((zerop m) 0)
+                    ;; a subnormal may come with its leading zeros taken off
+                    ((or (< (+ e bias) 1) (not (logbitp fraction m))) (ash m (+ e bias -1)))
+                    (t (logior (ash (+ e bias) fraction) (ldb (byte fraction 0) m)))))))
+  (defun bits-finite-float (u fraction bias one)
+    (let* ((wide (= fraction 52))
+           (e (ldb (byte (if wide 11 8) fraction) u))
+           (m (ldb (byte fraction 0) u)))
+      (when (= e (if wide 2047 255))
+        (error "qbe-cl: an infinity or a NaN (bits ~x), which it cannot make on ~a" u (lisp-implementation-type)))
+      (let ((x (scale-float (float (if (zerop e) m (logior m (ash 1 fraction))) one) (- (max e 1) bias))))
+        (if (logbitp (if wide 63 31) u) (- x) x)))))
+
+(defun single->bits (f)
+  #-qbe-cl-not-sbcl (ldb (byte 32 0) (sb-kernel:single-float-bits f))
+  #+dotcl (dotcl-float:single-float-bits f)
+  #+(and qbe-cl-not-sbcl (not dotcl)) (finite-float-bits f 23 150))
+
+(defun double-bits (d)
+  #-qbe-cl-not-sbcl
+  (logior (ash (ldb (byte 32 0) (sb-kernel:double-float-high-bits d)) 32)
+          (sb-kernel:double-float-low-bits d))
+  #+dotcl (dotcl-float:double-float-bits d)
+  #+(and qbe-cl-not-sbcl (not dotcl)) (finite-float-bits d 52 1075))
+
+(defun bits->single (u)
+  "The single whose bits are the low 32 of the integer U."
+  (let ((u (ldb (byte 32 0) u)))
+    #-qbe-cl-not-sbcl (sb-kernel:make-single-float (if (logbitp 31 u) (- u #x100000000) u))
+    #+dotcl (dotcl-float:bits-single-float u)
+    #+(and qbe-cl-not-sbcl (not dotcl)) (bits-finite-float u 23 150 1f0)))
+
+(defun bits->double (u)
+  "The double whose bits are the low 64 of the integer U."
+  (let ((u (ldb (byte 64 0) u)))
+    #-qbe-cl-not-sbcl
+    (let ((high (ash u -32)))
+      (sb-kernel:make-double-float (if (logbitp 31 high) (- high #x100000000) high) (ldb (byte 32 0) u)))
+    #+dotcl (dotcl-float:bits-double-float u)
+    #+(and qbe-cl-not-sbcl (not dotcl)) (bits-finite-float u 52 1075 1d0)))
+
+(defun nan-p (x)
+  #-qbe-cl-not-sbcl (sb-ext:float-nan-p x)
+  #+dotcl (dotcl-float:float-nan-p x)
+  #+(and qbe-cl-not-sbcl (not dotcl)) (progn x nil))
+
+(defun infinity-p (x)
+  #-qbe-cl-not-sbcl (sb-ext:float-infinity-p x)
+  #+dotcl (dotcl-float:float-infinity-p x)
+  #+(and qbe-cl-not-sbcl (not dotcl)) (progn x nil))
+
+(defmacro with-folding-floats (&body body)
+  "Upstream folds with the C library's default environment: no traps, so 0/0 is
+a NaN and an overflow an infinity.  SBCL starts with the traps enabled."
+  #-qbe-cl-not-sbcl
+  `(sb-int:with-float-traps-masked (:invalid :divide-by-zero :overflow :underflow :inexact)
+     ,@body)
+  #+qbe-cl-not-sbcl `(progn ,@body))
+
 ;;; Public operations a user may write as instructions (ops.h, before Onop).
 ;;; Order preserved for reference; only names matter at M0.
 (defparameter *public-op-names*

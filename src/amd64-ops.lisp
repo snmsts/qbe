@@ -340,7 +340,7 @@ INPUTS, whose copies into them come before it and define them)."
 XMM but the global ones and the op's result right after the op, before the
 restores -- what a routine that does clobber every register would leave.
 A value live across the op that the saves missed then shows as wrong."
-  (when (sb-ext:posix-getenv "QBE_SAVES_TRASH")
+  (when (qbe-getenv "QBE_SAVES_TRASH")
     (let ((to (and (reg-p (ins-to i)) (reg-id (ins-to i)))))
       (loop for r from +rax+ to +r15+
             unless (or (eql r to) (logbitp r (tg-rglob)))

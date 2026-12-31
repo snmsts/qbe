@@ -428,8 +428,8 @@ SSA, mid-end, abi1, isel, then spill/rega and simpljmp."
 (defun rv64-fmt-double (x)
   "printf %f for the fp-pool comments, including the glibc nan/inf spellings."
   (cond
-    ((sb-ext:float-nan-p x) (if (minusp (float-sign x)) "-nan" "nan"))
-    ((sb-ext:float-infinity-p x) (if (plusp x) "inf" "-inf"))
+    ((nan-p x) (if (logbitp 63 (double-bits x)) "-nan" "nan"))
+    ((infinity-p x) (if (plusp x) "inf" "-inf"))
     (t (format nil "~,6F" x))))
 
 (defun rv64-emit-fin (stream)

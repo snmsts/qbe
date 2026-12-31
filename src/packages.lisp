@@ -12,6 +12,16 @@
       (pushnew :qbe-cl-uiop *features*)
       (setf *features* (remove :qbe-cl-uiop *features*))))
 
+;;; :qbe-cl-not-sbcl is on *features* when the Lisp is not SBCL.  What qbe-cl
+;;; needs beyond the standard is at the head of ops.lisp, which tests this
+;;; feature and not sbcl itself: SBCL's own build, which compiles qbe-cl too,
+;;; forbids #+sbcl (qbcl #41, P6e e3) and does not load this file.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (if (string= (lisp-implementation-type) "SBCL")
+      (setf *features* (remove :qbe-cl-not-sbcl *features*))
+      (pushnew :qbe-cl-not-sbcl *features*))
+  #+dotcl (require "dotcl-float"))
+
 (defpackage #:qbe
   (:use #:cl)
   (:documentation "QBE IL: data model, parser, printer.")

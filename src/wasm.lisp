@@ -923,8 +923,7 @@ the assembler will expand (\\n, \\ooo, \\xhh, ...)."
                      do (incf i)))
               (t (incf i 2))))
           (progn
-            (incf n (length (sb-ext:string-to-octets (string (char s i))
-                                                     :external-format :utf-8)))
+            (incf n (length (utf8-octets s i)))
             (incf i))))
     n))
 

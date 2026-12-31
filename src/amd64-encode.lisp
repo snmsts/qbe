@@ -1280,7 +1280,7 @@ the check's compares; the jump to @bad is an item of enc-fn's) or :tail."
     ;; measurement only (qbcl #41): QBE_PAD_FN=N puts N int3 bytes after the
     ;; function's last block (never reached), to move the code that follows
     ;; without changing any instruction -- a placement experiment
-    (let ((pad (let ((v (sb-ext:posix-getenv "QBE_PAD_FN"))) (and v (parse-integer v :junk-allowed t)))))
+    (let ((pad (let ((v (qbe-getenv "QBE_PAD_FN"))) (and v (parse-integer v :junk-allowed t)))))
       (when (and pad (plusp pad))
         (push (chunk-item es (lambda (e) (dotimes (k pad) (e8 e #xcc)))) items)))
     (emit-items fn (nreverse items))))
@@ -1308,7 +1308,7 @@ digits (the last two count), and any other character for itself."
         (let ((c (char s i)))
           (incf i)
           (cond ((char/= c #\\)
-                 (loop for b across (sb-ext:string-to-octets (string c) :external-format :utf-8)
+                 (loop for b across (utf8-octets s (1- i))
                        do (vector-push-extend b out)))
                 ((digit-char-p (char s i) 8) (digits 8 3))
                 (t (let ((e (char s i)))

@@ -345,6 +345,12 @@ structs: build them with the exported `qbe:make-module`, `make-fn`, `make-blk`,
 `make-ins`, `make-phi` and `make-typ`. (`make-instance` on them worked while they
 were CLOS classes and does not any more; the accessors are the same.)
 
+The Lisp is SBCL in all of the above.  [dotcl](https://github.com/dotcl/dotcl)
+loads `src/` as it is, too, and gives the same assembly and machine code over the
+corpus; what qbe-cl needs beyond the standard is at the head of `src/ops.lisp`,
+and nowhere else.  A Lisp that is neither gets standard code there, which has no
+infinities or NaNs: folding a constant to one is an error.
+
 ## Design
 
 - **Structs for structure, data tables for opcodes.** `module` / `fn` / `blk` /

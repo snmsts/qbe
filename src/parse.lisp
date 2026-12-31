@@ -164,14 +164,10 @@
   (let ((m (logand x #xFFFFFFFFFFFFFFFF)))
     (if (>= m #x8000000000000000) (- m #x10000000000000000) m)))
 
-(defun double-bits (d)
-  (logior (ash (ldb (byte 32 0) (sb-kernel:double-float-high-bits d)) 32)
-          (sb-kernel:double-float-low-bits d)))
-
 (defun con-rawbits (c)
   "The 64-bit union payload QBE compares on (bits.i)."
   (case (con-flt c)
-    (1 (ldb (byte 32 0) (sb-kernel:single-float-bits (con-value c))))
+    (1 (single->bits (con-value c)))
     (2 (norm-i64 (double-bits (con-value c))))
     (3 (con-value c))                     ; not upstream (qbcl #41): 128 bits
     (t (norm-i64 (con-value c)))))
@@ -353,8 +349,6 @@
          (setf (typ-fields ty) (vector (parse-fields l mod ty))
                (typ-nunion ty) 1))))
     ty))
-
-(defun single->bits (f) (ldb (byte 32 0) (sb-kernel:single-float-bits f)))
 
 (defun parse-data (l mod export thread)
   "data $NAME = [align N] { items }  (parse.c parsedat)."

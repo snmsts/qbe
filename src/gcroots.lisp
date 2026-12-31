@@ -124,12 +124,6 @@ load, compare or call yields a new value."
   "Which values keep their bases alive: :c or :a (see the header); nil reads
 QBE_GCROOTS_DERIVED (\"a\" or \"c\"), default :c.")
 
-;;; The environment variable NAME, or NIL.  UIOP's getenv when qbe-cl was
-;;; built with UIOP (packages.lisp); without it, the implementation's own.
-(defun qbe-getenv (name)
-  #+qbe-cl-uiop (uiop:getenv name)
-  #-qbe-cl-uiop (sb-ext:posix-getenv name))
-
 (defun gcroots-variant ()
   (or *gcroots-derived*
       (let ((e (qbe-getenv "QBE_GCROOTS_DERIVED")))
@@ -426,7 +420,7 @@ gcroots saw objects in FN."
   (let ((path (qbe-getenv "QBE_GCROOTS_STATS")))
     (when (and path (plusp (length path)) (equal *gcr-stat-fn* (fn-name fn)))
       ;; one file per process (PATH.<pid>): the suite runs many at once
-      (with-open-file (s (format nil "~a.~d" path (sb-unix:unix-getpid))
+      (with-open-file (s (format nil "~a.~d" path (process-id))
                          :direction :output :if-exists :append :if-does-not-exist :create)
         (format s "~a ~(~a~) keepalives=~d misses=~d spills=~d~%"
                 (fn-name fn) (gcroots-variant) *gcr-stat-keepalives* *gcr-stat-misses*

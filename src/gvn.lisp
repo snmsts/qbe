@@ -240,10 +240,6 @@ integer 0 can be the con of d_0.  Not of a class v constant (qbcl #41)."
 (defun s32* (x) (let ((v (u32 x))) (if (>= v #x80000000) (- v #x100000000) v)))
 (defun s64* (x) (norm-i64 x))
 
-(defun bits->single (u) (sb-kernel:make-single-float (s32* u)))
-(defun bits->double (u)
-  (sb-kernel:make-double-float (s32* (ash (u64* u) -32)) (u32 u)))
-
 (defun con-ibits (c)
   "The 64-bit integer union payload bits.i of con C (offset for addr)."
   (ecase (con-kind c)
@@ -305,8 +301,8 @@ integer 0 can be the con of d_0.  Not of a class v constant (qbcl #41)."
         ((:cles :cled) (<= lf rf))
         ((:clts :cltd) (< lf rf))
         ;; not (or (< a b) (>= a b)): SBCL folds that to true, NaNs too
-        ((:cos :cod)   (not (or (sb-ext:float-nan-p lf) (sb-ext:float-nan-p rf)))) ; ordered
-        ((:cuos :cuod) (or (sb-ext:float-nan-p lf) (sb-ext:float-nan-p rf))))      ; unordered
+        ((:cos :cod)   (not (or (nan-p lf) (nan-p rf)))) ; ordered
+        ((:cuos :cuod) (or (nan-p lf) (nan-p rf))))      ; unordered
       1 0)))
 
 ;;; C casts a NaN or a value outside the integer's range as undefined;
@@ -322,12 +318,6 @@ integer 0 can be the con of d_0.  Not of a class v constant (qbcl #41)."
 
 (defun fold-ftoui (x)
   (if (and (>= x 9223372036854775808d0) (< x 18446744073709551616d0)) (truncate x) (fold-truncate x)))
-
-(defmacro with-folding-floats (&body body)
-  "Upstream folds with the C library's default environment: no traps, so 0/0 is
-a NaN and an overflow an infinity.  SBCL starts with the traps enabled."
-  `(sb-int:with-float-traps-masked (:invalid :divide-by-zero :overflow :underflow :inexact)
-     ,@body))
 
 (defun foldint (op w cl cr)
   "Fold integer/compare OP on cons CL,CR.  Returns (values ok x typ sym symt);
